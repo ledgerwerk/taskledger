@@ -8,16 +8,12 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from taskledger.api.plans import propose_plan, start_planning
+from taskledger.api.tasks import activate_task, create_task
 from taskledger.services.task_reports import (
     TaskReportOptions,
     render_task_report,
     resolve_report_sections,
-)
-from taskledger.services.tasks import (
-    activate_task,
-    create_task,
-    propose_plan,
-    start_planning,
 )
 from tests.support.builders import (
     create_approved_task,
@@ -373,7 +369,7 @@ class TestCLIReport:
         ws = init_workspace(tmp_path)
         task_id = create_done_task(ws, allow_lint_errors=True)
 
-        from taskledger.services.tasks import activate_task
+        from taskledger.api.tasks import activate_task
 
         activate_task(ws, task_id, reason="test")
 

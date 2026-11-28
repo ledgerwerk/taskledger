@@ -722,7 +722,7 @@ def plan_command_command(
         payload,
         human=f"ran planning command exit={payload['exit_code']}",
     )
-    exit_code = int(payload.get("exit_code", 0))
+    exit_code = cast(int, payload.get("exit_code", 0))
     if exit_code != 0 and not allow_failure:
         from taskledger.services.agent_logging import note_error
 

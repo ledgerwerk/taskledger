@@ -32,19 +32,26 @@ from taskledger.domain.states import (
     EXIT_CODE_APPROVAL_REQUIRED,
     EXIT_CODE_BAD_INPUT,
     EXIT_CODE_MISSING,
+    EXIT_CODE_VALIDATION_FAILED,
     normalize_file_link_kind,
 )
-from taskledger.ids import next_project_id
-from taskledger.services import tasks as _tasks
-from taskledger.services.file_links import (
-    file_status as build_file_status,
-)
+from taskledger.errors import LaunchError
+from taskledger.ids import next_project_id, slugify_project_ref
+from taskledger.refs import global_ref_for_local_id, local_id_from_ref
+from taskledger.services.file_links import file_status as build_file_status
 from taskledger.services.file_links import (
     refresh_file_baseline as refresh_file_link_baseline,
 )
-from taskledger.services.file_links import (
-    with_baseline,
-)
+from taskledger.services.file_links import with_baseline
+from taskledger.services.next_action_payload import _todo_command_hints
+from taskledger.services.run_store import _lock_for_mutation, renew_lock_lease
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_events import default_actor as _default_actor
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_policy import enforce_decision as _enforce_decision
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
+from taskledger.services.task_queries import optional_run as _optional_run
+from taskledger.services.task_views import _task_with_sidecars
 from taskledger.storage.task_store import (
     list_introductions,
     load_requirements,
@@ -63,13 +70,38 @@ from taskledger.timeutils import utc_now_iso
 # ---------------------------------------------------------------------------
 
 
+def _unique_slug(existing: list[IntroductionRecord], value: str) -> str:
+    base = slugify_project_ref(value, empty="task")
+    taken = {item.slug for item in existing}
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base}-{suffix}" in taken:
+        suffix += 1
+    return f"{base}-{suffix}"
+
+
+def _normalize_local_id(workspace_root: Path, ref: str, prefix: str) -> str:
+    normalized = ref.strip().lower()
+    try:
+        return local_id_from_ref(workspace_root, normalized, kind=prefix)
+    except LaunchError:
+        raw_prefix = f"{prefix}-"
+        if not normalized.startswith(raw_prefix):
+            return normalized
+        suffix = normalized.removeprefix(raw_prefix)
+        if not suffix.isdigit():
+            return normalized
+        return f"{prefix}-{int(suffix):04d}"
+
+
 def _next_todo_payload(task_id: str, todo: TaskTodo) -> dict[str, object]:
     return {
         "kind": "next_todo",
         "task_id": task_id,
         "next_todo_id": todo.id,
         "next_todo": todo.to_dict(),
-        "commands": _tasks._todo_command_hints(todo.id),
+        "commands": _todo_command_hints(todo.id),
         "can_finish_implementation": False,
     }
 
@@ -90,7 +122,7 @@ def create_introduction(
     intros = list_introductions(workspace_root)
     intro = IntroductionRecord(
         id=next_project_id("intro", [item.id for item in intros]),
-        slug=_tasks._unique_slug(intros, slug or title),
+        slug=_unique_slug(intros, slug or title),
         title=title,
         body=body.strip(),
         labels=tuple(dict.fromkeys(labels)),
@@ -103,7 +135,7 @@ def link_introduction(
     workspace_root: Path, task_ref: str, introduction_ref: str
 ) -> TaskRecord:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="link introduction on")
+    _ensure_not_archived(task, operation="link introduction on")
     intro = resolve_introduction(workspace_root, introduction_ref)
     updated = replace(
         task,
@@ -111,7 +143,7 @@ def link_introduction(
         updated_at=utc_now_iso(),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "task.updated",
@@ -128,10 +160,8 @@ def link_introduction(
 def add_requirement(
     workspace_root: Path, task_ref: str, required_task_ref: str
 ) -> TaskRecord:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    _tasks._ensure_not_archived(task, operation="add requirement to")
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="add requirement to")
     required = resolve_task(workspace_root, required_task_ref)
     requirement_records = list(load_requirements(workspace_root, task.id).requirements)
     if not any(
@@ -171,10 +201,8 @@ def add_requirement(
 def remove_requirement(
     workspace_root: Path, task_ref: str, required_task_ref: str
 ) -> TaskRecord:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    _tasks._ensure_not_archived(task, operation="remove requirement from")
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="remove requirement from")
     required = resolve_task(workspace_root, required_task_ref)
     requirement_records = tuple(
         item
@@ -211,18 +239,14 @@ def waive_requirement(
     reason: str,
 ) -> TaskRecord:
     if actor_type != "user":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Only user dependency waivers can unblock implementation.",
             EXIT_CODE_APPROVAL_REQUIRED,
         )
     if not reason.strip():
-        raise _tasks._cli_error(
-            "Dependency waiver requires --reason.", EXIT_CODE_BAD_INPUT
-        )
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    _tasks._ensure_not_archived(task, operation="waive requirement on")
+        raise _cli_error("Dependency waiver requires --reason.", EXIT_CODE_BAD_INPUT)
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="waive requirement on")
     required = resolve_task(workspace_root, required_task_ref)
     sidecar = load_requirements(workspace_root, task.id)
     requirements = list(sidecar.requirements)
@@ -277,7 +301,7 @@ def waive_requirement(
         updated_at=utc_now_iso(),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "requirement.waived",
@@ -305,10 +329,8 @@ def add_file_link(
     required_for_validation: bool = False,
     snapshot: bool | None = None,
 ) -> TaskRecord:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    _tasks._ensure_not_archived(task, operation="add file link to")
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="add file link to")
     links = list(task.file_links)
     existing = next((item for item in links if item.path == path), None)
     if existing is None:
@@ -342,7 +364,7 @@ def add_file_link(
         workspace_root, LinkCollection(task_id=updated.id, links=updated.file_links)
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "file.linked",
@@ -357,10 +379,8 @@ def add_file_link(
 
 
 def remove_file_link(workspace_root: Path, task_ref: str, *, path: str) -> TaskRecord:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    _tasks._ensure_not_archived(task, operation="remove file link from")
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="remove file link from")
     remaining = tuple(item for item in task.file_links if item.path != path)
     updated = replace(
         task,
@@ -373,9 +393,7 @@ def remove_file_link(workspace_root: Path, task_ref: str, *, path: str) -> TaskR
 
 
 def list_file_links(workspace_root: Path, task_ref: str) -> dict[str, object]:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     return {
         "kind": "task_file_links",
         "task_id": task.id,
@@ -415,11 +433,9 @@ def add_todo(
     source: str | None = None,
     mandatory: bool = False,
 ) -> TaskRecord:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    _tasks._ensure_not_archived(task, operation="add todo to")
-    lock = _tasks._lock_for_mutation(workspace_root, task.id)
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="add todo to")
+    lock = _lock_for_mutation(workspace_root, task.id)
     # Infer source from active lock unless explicitly provided
     if source is not None:
         resolved_source = source
@@ -430,7 +446,7 @@ def add_todo(
     else:
         resolved_source = "user"
     actor_role = require_known_actor_role(resolved_source)
-    _tasks._enforce_decision(
+    _enforce_decision(
         todo_add_decision(
             task,
             lock,
@@ -453,7 +469,7 @@ def add_todo(
     )
     save_todos(workspace_root, TodoCollection(task_id=updated.id, todos=updated.todos))
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "todo.added",
@@ -474,21 +490,19 @@ def set_todo_done(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> TaskRecord:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    _tasks._ensure_not_archived(task, operation="update todo on")
-    normalized_todo_id = _tasks._normalize_local_id(workspace_root, todo_id, "todo")
-    lock = _tasks._lock_for_mutation(workspace_root, task.id)
-    resolved_actor = actor or _tasks._default_actor()
-    _tasks._enforce_decision(todo_toggle_decision(task, lock, actor_role="user"))
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="update todo on")
+    normalized_todo_id = _normalize_local_id(workspace_root, todo_id, "todo")
+    lock = _lock_for_mutation(workspace_root, task.id)
+    resolved_actor = actor or _default_actor()
+    _enforce_decision(todo_toggle_decision(task, lock, actor_role="user"))
     renew_implementation_lock = False
     if done and lock is not None and lock.stage == "implementing":
         from taskledger.services.lock_diagnostics import (
             lock_owned_by_current_execution,
         )
 
-        run = _tasks._optional_run(workspace_root, task, lock.run_id)
+        run = _optional_run(workspace_root, task, lock.run_id)
         renew_implementation_lock = (
             lock.task_id == task.id
             and task.status_stage == "implementing"
@@ -525,11 +539,11 @@ def set_todo_done(
         for todo in task.todos
     ]
     if not any(todo.id in {todo_id, normalized_todo_id} for todo in task.todos):
-        raise _tasks._cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
+        raise _cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
     updated = replace(task, todos=tuple(todos), updated_at=now)
     save_todos(workspace_root, TodoCollection(task_id=updated.id, todos=updated.todos))
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "todo.completed" if done else "todo.toggled",
@@ -542,7 +556,7 @@ def set_todo_done(
         },
     )
     if renew_implementation_lock and lock is not None:
-        _tasks.renew_lock_lease(
+        renew_lock_lease(
             workspace_root,
             lock,
             current_actor=resolved_actor,
@@ -552,38 +566,34 @@ def set_todo_done(
 
 
 def show_todo(workspace_root: Path, task_ref: str, todo_id: str) -> dict[str, object]:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
-    normalized_todo_id = _tasks._normalize_local_id(workspace_root, todo_id, "todo")
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    normalized_todo_id = _normalize_local_id(workspace_root, todo_id, "todo")
     for todo in task.todos:
         if todo.id == todo_id or todo.id == normalized_todo_id:
             return {
                 "kind": "task_todo",
                 "task_id": task.id,
-                "task_ref": _tasks.global_ref_for_local_id(workspace_root, task.id),
+                "task_ref": global_ref_for_local_id(workspace_root, task.id),
                 "todo": {
                     **todo.to_dict(),
-                    "global_ref": _tasks.global_ref_for_local_id(
+                    "global_ref": global_ref_for_local_id(
                         workspace_root,
                         todo.id,
                     ),
                 },
             }
-    raise _tasks._cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
+    raise _cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
 
 
 def todo_status(workspace_root: Path, task_ref: str) -> dict[str, object]:
     """Get todo status and progress for a task."""
     task = resolve_task(workspace_root, task_ref)
-    return _tasks._build_todo_gate_report(workspace_root, task)
+    return _build_todo_gate_report(workspace_root, task)
 
 
 def next_todo(workspace_root: Path, task_ref: str) -> dict[str, object]:
     """Get the next unfinished todo for a task."""
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     todos = task.todos
 
     # Prefer active todos first, then first open todo
@@ -603,3 +613,59 @@ def next_todo(workspace_root: Path, task_ref: str) -> dict[str, object]:
         "commands": [],
         "can_finish_implementation": True,
     }
+
+
+def _build_todo_gate_report(
+    workspace_root: Path, task: TaskRecord
+) -> dict[str, object]:
+    """Build a report of todo completion status for finish gate validation."""
+    task = _task_with_sidecars(workspace_root, task)
+    todos = task.todos
+    open_todos = [
+        todo.id
+        for todo in todos
+        if not todo.done
+        and todo.status not in {"done", "skipped"}
+        and (
+            not todo.mandatory
+            or todo.active_at is not None
+            or todo.source == "plan"
+            or todo.source_plan_id is not None
+        )
+    ]
+    blockers = [
+        {
+            "kind": "todo_open",
+            "ref": todo_id,
+            "message": f"Todo {todo_id} is not done.",
+            "command_hint": f'taskledger todo done {todo_id} --evidence "..."',
+        }
+        for todo_id in open_todos
+    ]
+    return {
+        "kind": "todo_gate_report",
+        "task_id": task.id,
+        "total": len(todos),
+        "done": len(todos) - len(open_todos),
+        "open_todos": open_todos,
+        "blockers": blockers,
+        "can_finish_implementation": not open_todos,
+    }
+
+
+def _require_todos_complete_for_implementation_finish(
+    workspace_root: Path, task: TaskRecord
+) -> None:
+    """Enforce that all todos are done before finishing implementation."""
+    report = _build_todo_gate_report(workspace_root, task)
+    if report["can_finish_implementation"]:
+        return
+    error = LaunchError("Cannot finish implementation because todos are incomplete.")
+    error.taskledger_exit_code = EXIT_CODE_VALIDATION_FAILED
+    error.taskledger_error_code = "IMPLEMENTATION_TODOS_INCOMPLETE"
+    error.taskledger_data = report
+    raise error
+
+
+def _normalize_todo_text(text: str) -> str:
+    return " ".join(text.casefold().split())

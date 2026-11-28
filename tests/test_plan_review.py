@@ -5,18 +5,13 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+from taskledger.api.plans import propose_plan, start_planning
+from taskledger.api.questions import add_question, answer_question
+from taskledger.api.tasks import activate_task, create_task
 from taskledger.cli import app
 from taskledger.services.plan_review import (
     build_plan_review_payload,
     render_plan_review,
-)
-from taskledger.services.tasks import (
-    activate_task,
-    add_question,
-    answer_question,
-    create_task,
-    propose_plan,
-    start_planning,
 )
 from tests.support.builders import init_workspace
 

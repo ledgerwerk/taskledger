@@ -10,10 +10,10 @@ import pytest
 from typer.testing import CliRunner
 
 from taskledger.api.storage import storage_set, storage_where
+from taskledger.api.tasks import create_task
 from taskledger.cli import app
 from taskledger.errors import CacheRecoveryFailed, LaunchError
 from taskledger.services.doctor import inspect_v2_project
-from taskledger.services.tasks import create_task
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.project_context import (
     load_project_context,

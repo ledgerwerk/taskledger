@@ -10,21 +10,20 @@ from typer.testing import CliRunner
 from taskledger.cli import app
 from taskledger.domain.models import ActorRef, HarnessRef
 from taskledger.errors import LaunchError
-from taskledger.services import tasks as task_services
-from taskledger.services.implementation_flow import finish_implementation
+from taskledger.services import run_store, task_collections
+from taskledger.services.implementation_flow import (
+    finish_implementation,
+    start_implementation,
+)
+from taskledger.services.planning_flow import start_planning
 from taskledger.services.run_store import show_lock
 from taskledger.services.task_collections import (
     add_todo,
     set_todo_done,
     show_todo,
 )
-from taskledger.services.tasks import (
-    activate_task,
-    create_task,
-    start_implementation,
-    start_planning,
-    start_validation,
-)
+from taskledger.services.task_lifecycle import activate_task, create_task
+from taskledger.services.validation_flow import start_validation
 from taskledger.storage.locks import read_lock, update_lock
 from taskledger.storage.task_store import (
     load_todos,
@@ -90,7 +89,7 @@ def test_todo_done_renews_owned_implementation_lease(
         def now(cls, tz: timezone | None = None) -> FrozenDateTime:
             return cls.fromtimestamp(completed_at.timestamp(), tz=tz)
 
-    monkeypatch.setattr(task_services, "datetime", FrozenDateTime)
+    monkeypatch.setattr(run_store, "datetime", FrozenDateTime)
     set_todo_done(
         tmp_path,
         task_id,
@@ -214,13 +213,13 @@ def test_replaced_lock_is_not_overwritten_when_renewal_fails(
     task_id, lock_path = _start_implementation(tmp_path)
     lock = _read_lock(lock_path)
     replaced_lock = replace(lock, lock_id="replacement-lock")
-    renew_lock_lease = task_services.renew_lock_lease
+    renew_lock_lease = task_collections.renew_lock_lease
 
     def replace_then_renew(*args, **kwargs):
         update_lock(lock_path, replaced_lock)
         return renew_lock_lease(*args, **kwargs)
 
-    monkeypatch.setattr(task_services, "renew_lock_lease", replace_then_renew)
+    monkeypatch.setattr(task_collections, "renew_lock_lease", replace_then_renew)
     with pytest.raises(LaunchError, match="changed before lease renewal"):
         set_todo_done(
             tmp_path,

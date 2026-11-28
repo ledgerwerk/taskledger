@@ -29,15 +29,9 @@ def _json(result) -> dict[str, object]:
 def _init_task_with_questions(tmp_path: Path) -> None:
     """Create a task with planning started and two questions."""
     init_workspace(tmp_path)
-    from taskledger.services.tasks import (
-        activate_task as svc_activate,
-    )
-    from taskledger.services.tasks import (
-        create_task as svc_create,
-    )
-    from taskledger.services.tasks import (
-        start_planning as svc_start_planning,
-    )
+    from taskledger.api.plans import start_planning as svc_start_planning
+    from taskledger.api.tasks import activate_task as svc_activate
+    from taskledger.api.tasks import create_task as svc_create
 
     svc_create(tmp_path, title="Test task", slug="test-task", description="Test task.")
     svc_activate(tmp_path, "test-task", reason="test setup")

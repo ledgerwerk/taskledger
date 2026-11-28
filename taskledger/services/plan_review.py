@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import difflib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,12 +8,12 @@ from typing import cast
 
 from taskledger.domain.models import PlanRecord
 from taskledger.errors import LaunchError
-from taskledger.services.plan_lint import lint_plan
-from taskledger.services.tasks import (
-    _latest_plan_or_none,
+from taskledger.services.next_action_payload import (
     _required_open_question_ids,
     _stale_answer_question_ids,
 )
+from taskledger.services.plan_lint import lint_plan
+from taskledger.services.task_queries import _latest_plan_or_none
 from taskledger.storage.task_store import (
     list_plans,
     list_questions,
@@ -27,6 +28,56 @@ class PlanReviewOptions:
     include_questions: bool = True
     include_next_commands: bool = True
     include_empty: bool = True
+
+
+def show_plan(
+    workspace_root: Path, task_ref: str, *, version: int | None = None
+) -> dict[str, object]:
+    task = resolve_task(workspace_root, task_ref)
+    plan = resolve_plan(
+        workspace_root,
+        task.id,
+        version=version,
+    )
+    return {
+        "kind": "plan",
+        "task_id": task.id,
+        "plan": plan.to_dict(),
+    }
+
+
+def list_plan_versions(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    task = resolve_task(workspace_root, task_ref)
+    plans = list_plans(workspace_root, task.id)
+    return {
+        "kind": "plan_list",
+        "task_id": task.id,
+        "plans": [plan.to_dict() for plan in plans],
+    }
+
+
+def diff_plan(
+    workspace_root: Path, task_ref: str, *, from_version: int, to_version: int
+) -> dict[str, object]:
+    task = resolve_task(workspace_root, task_ref)
+    earlier = resolve_plan(workspace_root, task.id, version=from_version)
+    later = resolve_plan(workspace_root, task.id, version=to_version)
+    diff = "\n".join(
+        difflib.unified_diff(
+            earlier.body.splitlines(),
+            later.body.splitlines(),
+            fromfile=f"plan-v{from_version}",
+            tofile=f"plan-v{to_version}",
+            lineterm="",
+        )
+    )
+    return {
+        "kind": "plan_diff",
+        "task_id": task.id,
+        "from_version": from_version,
+        "to_version": to_version,
+        "diff": diff,
+    }
 
 
 def build_plan_review_payload(

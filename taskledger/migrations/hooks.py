@@ -43,7 +43,7 @@ def require_no_active_taskledger_locks(workspace_root: Path) -> None:
     Raises:
         LaunchError: If active locks are found.
     """
-    from taskledger.services.tasks import list_locks
+    from taskledger.services.run_store import list_locks
 
     locks = list_locks(workspace_root)
     if locks:
@@ -163,7 +163,7 @@ def finalize_migration(
         LaunchError: If index rebuild fails.
     """
     try:
-        from taskledger.services.tasks import reindex
+        from taskledger.services.task_repair import reindex
 
         reindex(workspace_root)
     except Exception as exc:

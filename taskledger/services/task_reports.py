@@ -183,13 +183,9 @@ def build_task_report_payload(
     if options.command_log_limit < 0:
         raise LaunchError("--command-log-limit must be >= 0.")
 
-    from taskledger.services.handoff import build_task_relationship_payload
-    from taskledger.services.tasks import (
-        list_events as _list_events,
-    )
-    from taskledger.services.tasks import (
-        next_action as _next_action,
-    )
+    from taskledger.services.change_tracking import list_events as _list_events
+    from taskledger.services.navigation import next_action as _next_action
+    from taskledger.services.task_views import build_task_relationship_payload
     from taskledger.services.validation import build_validation_gate_report
     from taskledger.storage.task_store import (
         list_changes,

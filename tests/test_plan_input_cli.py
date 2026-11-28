@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from taskledger.api.plans import start_planning
+from taskledger.api.tasks import activate_task, create_task
 from taskledger.cli import app
-from taskledger.services.tasks import activate_task, create_task, start_planning
 from taskledger.storage.task_store import resolve_task
 from tests.support.builders import init_workspace
 

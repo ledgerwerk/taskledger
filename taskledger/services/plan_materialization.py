@@ -18,10 +18,27 @@ from taskledger.domain.models import (
 )
 from taskledger.domain.states import EXIT_CODE_APPROVAL_REQUIRED
 from taskledger.ids import next_project_id
-from taskledger.services import tasks as _tasks
+from taskledger.services.next_action_payload import _answer_snapshot_hash
 from taskledger.services.plan_input import (
     parse_plan_input,
     plan_input_error,
+)
+from taskledger.services.run_store import (
+    _current_lock,
+    _lock_matches_run,
+    _release_lock,
+    _running_run_conflict_error,
+    _running_runs,
+)
+from taskledger.services.task_collections import _normalize_todo_text
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_events import default_actor as _default_actor
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_queries import optional_run as _optional_run
+from taskledger.services.task_views import (
+    _lifecycle_payload,
+    _summary_line,
+    _task_with_sidecars,
 )
 from taskledger.storage.task_store import (
     list_plans,
@@ -53,14 +70,12 @@ def materialize_plan_todos(
     version: int,
     dry_run: bool = False,
 ) -> PlanTodoMaterializationPayload:
-    task = _tasks._task_with_sidecars(
-        workspace_root, resolve_task(workspace_root, task_ref)
-    )
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     plan = resolve_plan(workspace_root, task.id, version=version)
     existing_keys = {
         (
             todo.source_plan_id,
-            _tasks._normalize_todo_text(todo.text),
+            _normalize_todo_text(todo.text),
         )
         for todo in task.todos
     }
@@ -69,7 +84,7 @@ def materialize_plan_todos(
     for plan_todo in plan.todos:
         key = (
             plan.plan_id,
-            _tasks._normalize_todo_text(plan_todo.text),
+            _normalize_todo_text(plan_todo.text),
         )
         if key in existing_keys:
             continue
@@ -101,7 +116,7 @@ def materialize_plan_todos(
             TodoCollection(task_id=updated.id, todos=updated.todos),
         )
         save_task(workspace_root, updated)
-        _tasks._append_event(
+        _append_event(
             workspace_root,
             updated.id,
             "todo.added",
@@ -136,7 +151,7 @@ def regenerate_plan_from_answers(
         if item.status == "open" and item.required_for_plan
     ]
     if open_required and not allow_open_questions:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Plan regeneration is blocked by required open questions: "
             + ", ".join(open_required),
             EXIT_CODE_APPROVAL_REQUIRED,
@@ -148,17 +163,17 @@ def regenerate_plan_from_answers(
     ]
     plans = list_plans(workspace_root, task.id)
     if not answered and not plans:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Plan regeneration requires answered questions or a previous plan.",
             EXIT_CODE_APPROVAL_REQUIRED,
         )
-    running_runs = _tasks._running_runs(workspace_root, task)
-    latest_planning_run = _tasks._optional_run(
+    running_runs = _running_runs(workspace_root, task)
+    latest_planning_run = _optional_run(
         workspace_root,
         task,
         task.latest_planning_run,
     )
-    lock_to_release = _tasks._current_lock(workspace_root, task.id)
+    lock_to_release = _current_lock(workspace_root, task.id)
     run_to_finish: TaskRunRecord | None = None
     finish_orphaned_run: TaskRunRecord | None = None
     if running_runs:
@@ -168,12 +183,12 @@ def regenerate_plan_from_answers(
             and running_runs[0].run_id == latest_planning_run.run_id
             and latest_planning_run.run_type == "planning"
         ):
-            if _tasks._lock_matches_run(lock_to_release, latest_planning_run):
+            if _lock_matches_run(lock_to_release, latest_planning_run):
                 run_to_finish = latest_planning_run
             elif lock_to_release is None:
                 finish_orphaned_run = latest_planning_run
             else:
-                raise _tasks._running_run_conflict_error(
+                raise _running_run_conflict_error(
                     task,
                     latest_planning_run,
                     lock_to_release,
@@ -183,7 +198,7 @@ def regenerate_plan_from_answers(
                     ),
                 )
         else:
-            raise _tasks._running_run_conflict_error(
+            raise _running_run_conflict_error(
                 task,
                 running_runs[0],
                 lock_to_release,
@@ -202,14 +217,14 @@ def regenerate_plan_from_answers(
         plan_version=version,
         body=plan_body.strip(),
         status="proposed",
-        created_by=_tasks._default_actor(),
+        created_by=_default_actor(),
         supersedes=plans[-1].plan_version if plans else None,
         question_refs=tuple(open_required),
         criteria=parsed.criteria,
         todos=parsed.todos,
         generation_reason="after_questions",
         based_on_question_ids=tuple(item.id for item in answered),
-        based_on_answer_hash=_tasks._answer_snapshot_hash(questions),
+        based_on_answer_hash=_answer_snapshot_hash(questions),
         goal=parsed.goal,
         files=parsed.files,
         test_commands=parsed.test_commands,
@@ -229,7 +244,7 @@ def regenerate_plan_from_answers(
                 run_to_finish,
                 status="finished",
                 finished_at=finish_time,
-                summary=_tasks._summary_line(plan_body),
+                summary=_summary_line(plan_body),
             ),
         )
     if finish_orphaned_run is not None:
@@ -239,7 +254,7 @@ def regenerate_plan_from_answers(
                 finish_orphaned_run,
                 status="finished",
                 finished_at=finish_time,
-                summary=_tasks._summary_line(plan_body),
+                summary=_summary_line(plan_body),
             ),
         )
     updated = replace(
@@ -250,7 +265,7 @@ def regenerate_plan_from_answers(
     )
     save_task(workspace_root, updated)
     if run_to_finish is not None:
-        _tasks._release_lock(
+        _release_lock(
             workspace_root,
             task=updated,
             expected_stage="planning",
@@ -261,7 +276,7 @@ def regenerate_plan_from_answers(
             delete_only=True,
         )
     if finish_orphaned_run is not None:
-        _tasks._append_event(
+        _append_event(
             workspace_root,
             updated.id,
             "run.recovered",
@@ -275,7 +290,7 @@ def regenerate_plan_from_answers(
                 "plan_version": version,
             },
         )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "plan.proposed",
@@ -294,7 +309,7 @@ def regenerate_plan_from_answers(
         for issue in parsed.issues
         if issue.severity == "warning"
     )
-    payload = _tasks._lifecycle_payload(
+    payload = _lifecycle_payload(
         "plan regenerate",
         updated,
         warnings=regenerate_warnings,

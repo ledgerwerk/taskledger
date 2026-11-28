@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from taskledger.api.plans import start_planning
 from taskledger.api.repair import (
     audit_allocation_repairs,
     reconcile_allocation_tombstone,
@@ -17,6 +18,7 @@ from taskledger.api.repair import (
     repair_locks,
     repair_task_relation,
 )
+from taskledger.api.tasks import create_task
 from taskledger.domain.active_state import ActiveTaskState
 from taskledger.domain.actor import ActorRef
 from taskledger.domain.lock import TaskLock
@@ -38,7 +40,6 @@ from taskledger.services.lock_inventory import (
 )
 from taskledger.services.task_events import append_task_event
 from taskledger.services.task_lifecycle import activate_task, deactivate_task
-from taskledger.services.tasks import create_task, start_planning
 from taskledger.storage.events import load_events
 from taskledger.storage.frontmatter import (
     read_markdown_front_matter,

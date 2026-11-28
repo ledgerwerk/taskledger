@@ -14,9 +14,14 @@ from typing import TextIO
 
 import typer
 
-from taskledger.cli_common import _error_code, _task_id_from_value
 from taskledger.command_inventory import COMMAND_METADATA, HUMAN_ORIENTED
 from taskledger.domain.models import ActorRef, AgentCommandLogRecord, HarnessRef
+from taskledger.error_metadata import (
+    error_code as _error_code,
+)
+from taskledger.error_metadata import (
+    task_id_from_value as _task_id_from_value,
+)
 from taskledger.errors import LaunchError
 from taskledger.storage.agent_logs import (
     append_agent_command_log,

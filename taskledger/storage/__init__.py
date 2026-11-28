@@ -15,7 +15,6 @@ from taskledger.storage.project_context import (
     resolve_project_paths,
 )
 from taskledger.storage.project_config import (
-    DEFAULT_PROJECT_TOML,
     load_project_config_overrides,
     merge_project_config,
 )
@@ -32,7 +31,6 @@ from taskledger.storage.repos import (
 )
 
 __all__ = [
-    "DEFAULT_PROJECT_TOML",
     "TaskledgerPaths",
     "TaskledgerProjectContext",
     "TaskledgerStoragePaths",

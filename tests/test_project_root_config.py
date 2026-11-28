@@ -10,16 +10,17 @@ from typer.testing import CliRunner
 from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
 from taskledger.errors import LaunchError
+from taskledger.migrations.legacy_init import render_legacy_taskledger_toml
 from taskledger.services.doctor import inspect_v2_project
 from taskledger.storage.ledger_config import load_ledger_identity
 from taskledger.storage.meta import StorageMeta
 from taskledger.storage.project_config import (
+    REMOVED_PROJECT_CONFIG_KEYS,
     AgentLoggingConfig,
     EventLoggingConfig,
     ProjectConfig,
     PromptProfile,
     merge_project_config,
-    render_default_taskledger_toml,
 )
 from taskledger.storage.project_context import resolve_project_paths
 
@@ -184,6 +185,24 @@ def test_cli_discovers_taskledger_toml_from_subdirectory(
     )
 
 
+def test_cli_returns_migration_required_without_parsing_legacy_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    workspace = tmp_path / "legacy-project"
+    nested = workspace / "src"
+    nested.mkdir(parents=True)
+    (workspace / "taskledger.toml").write_text(
+        "unsupported_config = true\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(nested)
+
+    result = runner.invoke(app, ["--json", "task", "create", "Legacy task"])
+
+    assert result.exit_code != 0
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+
+
 # specmason: req=REQ-0041 ac=AC-0455
 def test_legacy_dot_taskledger_requires_migration(tmp_path: Path) -> None:
     _write_storage_root(tmp_path / ".taskledger")
@@ -193,12 +212,13 @@ def test_legacy_dot_taskledger_requires_migration(tmp_path: Path) -> None:
 
 
 # specmason: req=REQ-0041 ac=AC-0469
-def test_legacy_project_toml_rejects_removed_context_setting(tmp_path: Path) -> None:
+@pytest.mark.parametrize("removed_key", sorted(REMOVED_PROJECT_CONFIG_KEYS))
+def test_legacy_project_toml_rejects_removed_config_setting(
+    tmp_path: Path, removed_key: str
+) -> None:
     legacy_dir = tmp_path / ".taskledger"
     _write_storage_root(legacy_dir)
-    (legacy_dir / "project.toml").write_text(
-        "default_source_max_chars = 42\n", encoding="utf-8"
-    )
+    (legacy_dir / "project.toml").write_text(f"{removed_key} = 42\n", encoding="utf-8")
 
     from taskledger.migrations.legacy_project_context import load_legacy_project_context
 
@@ -207,17 +227,19 @@ def test_legacy_project_toml_rejects_removed_context_setting(tmp_path: Path) -> 
 
 
 # specmason: req=REQ-0041 ac=AC-0468
-def test_invalid_taskledger_toml_returns_json_error(tmp_path: Path) -> None:
+def test_legacy_taskledger_toml_returns_migration_required_json_error(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "taskledger.toml").write_text(
         "taskledger_dir = [1, 2, 3]\n", encoding="utf-8"
     )
 
     result = runner.invoke(app, ["--root", str(tmp_path), "--json", "status"])
 
-    assert result.exit_code == 1
+    assert result.exit_code == 4
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
-    assert "taskledger_dir" in payload["error"]["message"]
+    assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
 
 
 # specmason: req=REQ-0041 ac=AC-0459
@@ -520,8 +542,8 @@ def test_merge_project_config_preserves_base_agent_logging() -> None:
 
 
 # specmason: req=REQ-0041 ac=AC-0457
-def test_default_taskledger_toml_includes_commented_planning_guidance() -> None:
-    rendered = render_default_taskledger_toml()
+def test_legacy_taskledger_toml_includes_commented_planning_guidance() -> None:
+    rendered = render_legacy_taskledger_toml()
     assert "[ledger]" in rendered
     assert 'code = "tl"' in rendered
     assert 'name = "taskledger"' in rendered
@@ -562,12 +584,22 @@ def test_validate_project_name_rejects_newline() -> None:
 
 
 # specmason: req=REQ-0041 ac=AC-0479
-def test_render_default_taskledger_toml_includes_project_name_when_given() -> None:
-    rendered = render_default_taskledger_toml(
+def test_render_legacy_taskledger_toml_includes_project_name_when_given() -> None:
+    rendered = render_legacy_taskledger_toml(
         project_uuid="u",
         project_name="taskledger",
     )
     assert 'project_name = "taskledger"' in rendered
+
+
+def test_legacy_config_helpers_are_migration_only() -> None:
+    from taskledger import storage
+    from taskledger.storage import project_config
+
+    assert not hasattr(storage, "DEFAULT_PROJECT_TOML")
+    assert not hasattr(project_config, "render_default_taskledger_toml")
+    assert not hasattr(project_config, "render_legacy_taskledger_toml")
+    assert not hasattr(project_config, "load_legacy_project_config")
 
 
 # specmason: req=REQ-0041 ac=AC-0475
@@ -697,8 +729,8 @@ def test_merge_project_config_preserves_base_event_logging() -> None:
 
 
 # specmason: req=REQ-0041 ac=AC-0456
-def test_default_taskledger_toml_includes_commented_event_logging() -> None:
-    rendered = render_default_taskledger_toml()
+def test_legacy_taskledger_toml_includes_commented_event_logging() -> None:
+    rendered = render_legacy_taskledger_toml()
     assert "# [event_logging]" in rendered
     assert "# enabled = true" in rendered
 
@@ -751,5 +783,5 @@ def test_artifact_max_bytes_rejects_invalid_values(value: object) -> None:
         )
 
 
-def test_default_taskledger_toml_documents_artifact_limit() -> None:
-    assert "# artifact_max_bytes = 20000000" in render_default_taskledger_toml()
+def test_legacy_taskledger_toml_documents_artifact_limit() -> None:
+    assert "# artifact_max_bytes = 20000000" in render_legacy_taskledger_toml()

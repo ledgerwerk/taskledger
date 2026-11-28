@@ -5,9 +5,9 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+from taskledger.api.tasks import create_task
 from taskledger.cli import app
 from taskledger.domain.sidecars import FileLink
-from taskledger.services.tasks import create_task
 from taskledger.storage.task_store import load_links
 from tests.support.builders import init_workspace
 

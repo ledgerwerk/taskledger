@@ -450,7 +450,7 @@ class TestCliExport:
         ws = init_workspace(tmp_path)
         task_id = create_done_task(ws, allow_lint_errors=True)
 
-        from taskledger.services.tasks import activate_task
+        from taskledger.api.tasks import activate_task
 
         activate_task(ws, task_id, reason="test setup")
 

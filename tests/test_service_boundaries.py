@@ -9,9 +9,6 @@ MAX_MODULE_LINES = 2000
 MAX_FUNCTION_LINES = 250
 
 MODULE_LINE_WHITELIST: dict[str, str] = {
-    "taskledger/services/tasks.py": (
-        "Temporary compatibility facade while workflow services are extracted."
-    ),
     "taskledger/storage/layout_migration.py": (
         "Unified topology and internal-layout migration status/apply orchestration."
     ),
@@ -114,8 +111,8 @@ CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     "taskledger/cli_task.py:taskledger.services.task_export": (
         "Task export service for compiled LLM-ready Markdown."
     ),
-    "taskledger/cli_task.py:taskledger.services.tasks": (
-        "Task events read path still uses services.tasks list_events helper."
+    "taskledger/cli_task.py:taskledger.services.change_tracking": (
+        "Task event history reads from the change-tracking service."
     ),
     "taskledger/cli_trace.py:taskledger.services.trace": (
         "Trace CLI delegates to the trace service."
@@ -682,120 +679,91 @@ def test_validation_module_has_no_private_tasks_imports() -> None:
     for node in tree.body:
         if not isinstance(node, ast.ImportFrom):
             continue
-        if node.module != "taskledger.services.tasks":
+        if node.module is None or node.module.split(".") != [
+            "taskledger",
+            "services",
+            "tasks",
+        ]:
             continue
         for alias in node.names:
             if alias.name.startswith("_"):
                 forbidden.append(alias.name)
 
     assert not forbidden, (
-        "validation.py must not import private helpers from services.tasks: "
+        "validation.py must not import private helpers from the task service facade: "
         f"{sorted(forbidden)}"
     )
 
 
 # specmason: req=REQ-0048 ac=AC-0531
-def test_tasks_validation_gate_wrapper_has_no_local_import_workaround() -> None:
-    path = ROOT / "taskledger" / "services" / "tasks.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def test_task_service_facade_has_been_removed() -> None:
+    service_path = ROOT / "taskledger" / "services" / "tasks.py"
+    assert not service_path.exists()
 
-    target: ast.FunctionDef | ast.AsyncFunctionDef | None = None
-    for node in tree.body:
-        if (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name == "_build_validation_gate_report"
-        ):
-            target = node
-            break
-
-    assert target is not None, "_build_validation_gate_report not found"
-    local_imports = [
-        node
-        for node in ast.walk(target)
-        if isinstance(node, ast.ImportFrom)
-        and node.module == "taskledger.services.validation"
-    ]
-    assert not local_imports, (
-        "_build_validation_gate_report should call a top-level imported validation "
-        "helper instead of using a local import workaround."
+    imports: list[tuple[str, int]] = []
+    for source_path in (ROOT / "taskledger").rglob("*.py"):
+        tree = ast.parse(source_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ImportFrom)
+                and node.module is not None
+                and node.module.split(".") == ["taskledger", "services", "tasks"]
+            ) or (
+                isinstance(node, ast.Import)
+                and any(
+                    alias.name.split(".") == ["taskledger", "services", "tasks"]
+                    for alias in node.names
+                )
+            ):
+                imports.append((str(source_path.relative_to(ROOT)), node.lineno))
+    assert not imports, (
+        f"Production imports of the task service facade remain: {imports}"
     )
-
-
-def _function_node(path: Path, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name == name
-        ):
-            return node
-    raise AssertionError(f"{name} not found in {path}")
-
-
-def _assert_wrapper_imports_module(
-    path: Path,
-    *,
-    function_name: str,
-    module_name: str,
-) -> None:
-    target = _function_node(path, function_name)
-    local_imports = [
-        node
-        for node in ast.walk(target)
-        if isinstance(node, ast.ImportFrom) and node.module == module_name
-    ]
-    assert local_imports, (
-        f"{function_name} should delegate via local import from {module_name}."
-    )
-
-
-def test_tasks_planning_entrypoints_delegate_to_planning_flow() -> None:
-    path = ROOT / "taskledger" / "services" / "tasks.py"
-    for function_name in (
-        "start_planning",
-        "propose_plan",
-        "upsert_plan",
-        "approve_plan",
-    ):
-        _assert_wrapper_imports_module(
-            path,
-            function_name=function_name,
-            module_name="taskledger.services.planning_flow",
-        )
-
-
-def test_tasks_implementation_entrypoints_delegate_to_implementation_flow() -> None:
-    path = ROOT / "taskledger" / "services" / "tasks.py"
-    for function_name in (
-        "start_implementation",
-        "restart_implementation",
-        "resume_implementation",
-        "log_implementation",
-        "add_implementation_deviation",
-        "add_implementation_artifact",
-        "run_implementation_command",
-        "finish_implementation",
-    ):
-        _assert_wrapper_imports_module(
-            path,
-            function_name=function_name,
-            module_name="taskledger.services.implementation_flow",
-        )
 
 
 # specmason: req=REQ-0048 ac=AC-0531
-def test_tasks_validation_entrypoints_delegate_to_validation_flow() -> None:
-    path = ROOT / "taskledger" / "services" / "tasks.py"
-    for function_name in (
-        "start_validation",
-        "validation_status",
-        "run_validation_command",
-        "add_validation_check",
-        "waive_criterion",
-        "finish_validation",
-    ):
-        _assert_wrapper_imports_module(
-            path,
-            function_name=function_name,
-            module_name="taskledger.services.validation_flow",
+def test_task_api_modules_use_focused_service_owners() -> None:
+    checks = (
+        (
+            ROOT / "taskledger" / "api" / "tasks.py",
+            "taskledger.services.task_lifecycle",
+            {"activate_task", "create_task"},
+        ),
+        (
+            ROOT / "taskledger" / "api" / "tasks.py",
+            "taskledger.services.task_collections",
+            {"add_todo"},
+        ),
+        (
+            ROOT / "taskledger" / "api" / "tasks.py",
+            "taskledger.services.task_views",
+            {"list_task_summaries", "show_task"},
+        ),
+        (
+            ROOT / "taskledger" / "api" / "plans.py",
+            "taskledger.services.planning_flow",
+            {"propose_plan", "start_planning"},
+        ),
+        (
+            ROOT / "taskledger" / "api" / "task_runs.py",
+            "taskledger.services.implementation_flow",
+            {"finish_implementation", "start_implementation"},
+        ),
+        (
+            ROOT / "taskledger" / "api" / "task_runs.py",
+            "taskledger.services.validation_flow",
+            {"finish_validation", "start_validation"},
+        ),
+    )
+    for path, module_name, expected_names in checks:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imported_names = {
+            alias.name
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and node.module == module_name
+            for alias in node.names
+        }
+        assert expected_names <= imported_names, (
+            f"{path.relative_to(ROOT)} must import {sorted(expected_names)} "
+            f"from {module_name}"
         )

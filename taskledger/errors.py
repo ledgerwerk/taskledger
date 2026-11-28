@@ -157,6 +157,11 @@ class LaunchError(TaskledgerError):
     error_type = "LaunchError"
 
 
+def make_launch_error(message: str, exit_code: int) -> LaunchError:
+    """Create a launch error with a command-contract exit code."""
+    return LaunchError(message, exit_code=exit_code)
+
+
 class TaskledgerRegistrationMissing(LaunchError):
     """Raised when a canonical Ledger project has no Taskledger registration."""
 

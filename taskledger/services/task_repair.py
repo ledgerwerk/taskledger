@@ -8,16 +8,27 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from taskledger.domain.states import (
     EXIT_CODE_BAD_INPUT,
     EXIT_CODE_INVALID_TRANSITION,
     EXIT_CODE_LOCK_CONFLICT,
 )
-from taskledger.services import tasks as _tasks
+from taskledger.services.run_store import (
+    _current_lock,
+    _lock_matches_run,
+    _require_run,
+    _running_run_conflict_error,
+)
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_queries import optional_run as _optional_run
 from taskledger.storage.indexes import rebuild_v2_indexes
+from taskledger.storage.project_context import require_mutable_project_context
 from taskledger.storage.task_store import (
     list_changes,
+    require_v2_layout,
     resolve_task,
     resolve_v2_paths,
     save_run,
@@ -27,6 +38,22 @@ from taskledger.storage.task_store import (
 from taskledger.timeutils import utc_now_iso
 
 
+def reindex(workspace_root: Path) -> dict[str, object]:
+    context = require_mutable_project_context(workspace_root)
+    paths = require_v2_layout(workspace_root)
+    counts = rebuild_v2_indexes(paths)
+    _append_event(
+        workspace_root,
+        "*",
+        "repair.index",
+        cast(dict[str, object], counts),
+    )
+    payload: dict[str, object] = {"kind": "taskledger_reindex", "counts": counts}
+    if context.cache_recovery is not None:
+        payload["cache_recovery"] = context.cache_recovery.to_dict()
+    return payload
+
+
 def repair_task_record(
     workspace_root: Path,
     task_ref: str,
@@ -34,11 +61,11 @@ def repair_task_record(
     reason: str,
 ) -> dict[str, object]:
     if not reason.strip():
-        raise _tasks._cli_error("Task repair requires --reason.", EXIT_CODE_BAD_INPUT)
+        raise _cli_error("Task repair requires --reason.", EXIT_CODE_BAD_INPUT)
     task = resolve_task(workspace_root, task_ref)
     warnings = [("Recorded a repair inspection event only; no task state was changed.")]
     recovery_commands: list[str] = []
-    implementation_run = _tasks._optional_run(
+    implementation_run = _optional_run(
         workspace_root,
         task,
         task.latest_implementation_run,
@@ -48,7 +75,7 @@ def repair_task_record(
         and implementation_run is not None
         and implementation_run.run_type == "implementation"
         and implementation_run.status == "running"
-        and _tasks._current_lock(workspace_root, task.id) is None
+        and _current_lock(workspace_root, task.id) is None
     ):
         recovery_commands.append(
             "taskledger implement resume "
@@ -59,7 +86,7 @@ def repair_task_record(
             "taskledger task uncancel "
             '--reason "Restore the task to a safe durable stage."'
         )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "repair.task",
@@ -84,23 +111,23 @@ def repair_orphaned_planning_run(
 ) -> dict[str, object]:
     repair_reason = reason.strip()
     if not repair_reason:
-        raise _tasks._cli_error("Run repair requires --reason.", EXIT_CODE_BAD_INPUT)
+        raise _cli_error("Run repair requires --reason.", EXIT_CODE_BAD_INPUT)
     task = resolve_task(workspace_root, task_ref)
     selected_run_id = run_id or task.latest_planning_run
-    run = _tasks._require_run(workspace_root, task, selected_run_id)
+    run = _require_run(workspace_root, task, selected_run_id)
     if run.run_type != "planning":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Run repair only supports planning runs.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     if run.status != "running":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Run repair requires a running planning run.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    active_lock = _tasks._current_lock(workspace_root, task.id)
-    if _tasks._lock_matches_run(active_lock, run):
-        raise _tasks._cli_error(
+    active_lock = _current_lock(workspace_root, task.id)
+    if _lock_matches_run(active_lock, run):
+        raise _cli_error(
             (
                 "Run repair refuses to finish a planning run "
                 "with a matching active lock."
@@ -108,7 +135,7 @@ def repair_orphaned_planning_run(
             EXIT_CODE_LOCK_CONFLICT,
         )
     if active_lock is not None:
-        raise _tasks._running_run_conflict_error(
+        raise _running_run_conflict_error(
             task,
             run,
             active_lock,
@@ -127,7 +154,7 @@ def repair_orphaned_planning_run(
             summary=(f"Repaired orphaned planning run: {repair_reason}"),
         ),
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "repair.run",
@@ -162,7 +189,7 @@ def repair_planning_command_changes(
 ) -> dict[str, object]:
     repair_reason = reason.strip()
     if not repair_reason:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Planning command changes repair requires --reason.",
             EXIT_CODE_BAD_INPUT,
         )
@@ -175,7 +202,7 @@ def repair_planning_command_changes(
     for change in changes:
         if change.kind != "command":
             continue
-        run = _tasks._optional_run(workspace_root, task, change.implementation_run)
+        run = _optional_run(workspace_root, task, change.implementation_run)
         if run is None or run.run_type != "planning":
             continue
 
@@ -213,7 +240,7 @@ def repair_planning_command_changes(
                 ),
             )
 
-            _tasks._append_event(
+            _append_event(
                 workspace_root,
                 task.id,
                 "repair.change",

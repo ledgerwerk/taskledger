@@ -9,9 +9,40 @@ from taskledger.domain.models import ActorRef, HarnessRef, TaskRecord, TaskRunRe
 
 if TYPE_CHECKING:
     from taskledger.domain.lock import TaskLock
-from taskledger.domain.states import IMPLEMENTABLE_TASK_STAGES
+from taskledger.domain.policies import implementation_mutation_decision
+from taskledger.domain.states import (
+    EXIT_CODE_BAD_INPUT,
+    EXIT_CODE_INVALID_TRANSITION,
+    EXIT_CODE_LOCK_CONFLICT,
+    IMPLEMENTABLE_TASK_STAGES,
+)
+from taskledger.errors import LaunchError
 from taskledger.services import command_runner
-from taskledger.services import tasks as _tasks
+from taskledger.services.command_runner import (
+    _command_output,
+    _command_summary,
+    _write_command_artifact,
+)
+from taskledger.services.run_store import (
+    _lock_for_mutation,
+    _release_lock,
+    _require_lock,
+    _require_run,
+    _require_running_run,
+    _start_run,
+)
+from taskledger.services.task_collections import (
+    _require_todos_complete_for_implementation_finish,
+)
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_policy import enforce_decision as _enforce_decision
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
+from taskledger.services.task_queries import _require_accepted_plan_record
+from taskledger.services.task_queries import (
+    ensure_dependencies_done as _ensure_dependencies_done,
+)
+from taskledger.services.task_views import _lifecycle_payload
 from taskledger.storage.task_store import (
     list_changes,
     resolve_task,
@@ -27,7 +58,7 @@ def _active_lock_blocks_resume_error(
     *,
     current_actor: ActorRef | None,
     current_harness: HarnessRef | None,
-) -> _tasks.LaunchError:
+) -> LaunchError:
     """Build a diagnostics-aware LaunchError for resume vs non-expired active lock."""
     from taskledger.domain.lock import TaskLock
     from taskledger.services.lock_diagnostics import diagnose_lock
@@ -51,8 +82,8 @@ def _active_lock_blocks_resume_error(
     remediation = list(diagnostics.remediation) or [
         f"taskledger lock show --task {task_id}",
     ]
-    error = _tasks.LaunchError(message)
-    error.taskledger_exit_code = _tasks.EXIT_CODE_LOCK_CONFLICT
+    error = LaunchError(message)
+    error.taskledger_exit_code = EXIT_CODE_LOCK_CONFLICT
     error.taskledger_error_code = "LOCK_CONFLICT"
     error.taskledger_data = {
         "task_id": task_id,
@@ -72,7 +103,7 @@ def start_implementation(
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="start implementation for")
+    _ensure_not_archived(task, operation="start implementation for")
     return _start_implementation_for_task(
         workspace_root,
         task,
@@ -90,13 +121,13 @@ def _start_implementation_for_task(
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
     if task.status_stage not in IMPLEMENTABLE_TASK_STAGES:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation requires approved or failed_validation state.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
-    _tasks._require_accepted_plan_record(workspace_root, task, action="Implementation")
-    _tasks._ensure_dependencies_done(workspace_root, task)
-    run = _tasks._start_run(
+    _require_accepted_plan_record(workspace_root, task, action="Implementation")
+    _ensure_dependencies_done(workspace_root, task)
+    run = _start_run(
         workspace_root,
         task,
         run_type="implementation",
@@ -111,19 +142,19 @@ def _start_implementation_for_task(
         updated_at=utc_now_iso(),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "implementation.started",
         {"run_id": run.run_id},
     )
-    return _tasks._lifecycle_payload(
+    return _lifecycle_payload(
         "implement start",
         replace(updated, status_stage=task.status_stage),
         warnings=[],
         changed=True,
         run=run,
-        lock=_tasks._require_lock(workspace_root, updated.id),
+        lock=_require_lock(workspace_root, updated.id),
     )
 
 
@@ -137,58 +168,54 @@ def restart_implementation(
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="restart implementation for")
+    _ensure_not_archived(task, operation="restart implementation for")
     if task.status_stage != "failed_validation":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation restart requires failed_validation state.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
-    _tasks._require_accepted_plan_record(
+    _require_accepted_plan_record(
         workspace_root,
         task,
         action="Implementation restart",
     )
     if task.latest_validation_run is None:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation restart requires a failed validation run.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
-    validation_run = _tasks._require_run(
-        workspace_root, task, task.latest_validation_run
-    )
+    validation_run = _require_run(workspace_root, task, task.latest_validation_run)
     if (
         validation_run.run_type != "validation"
         or validation_run.status not in {"failed", "blocked"}
         or validation_run.result not in {"failed", "blocked"}
     ):
-        raise _tasks._cli_error(
+        raise _cli_error(
             (
                 "Implementation restart requires the latest validation run "
                 "to be failed or blocked."
             ),
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
     if task.latest_implementation_run is None:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation restart requires a previous implementation run.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
-    previous_run = _tasks._require_run(
-        workspace_root, task, task.latest_implementation_run
-    )
+    previous_run = _require_run(workspace_root, task, task.latest_implementation_run)
     if previous_run.run_type != "implementation":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation restart requires a previous implementation run.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
     restart_summary = summary.strip()
     if not restart_summary:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation restart requires a non-empty summary.",
-            _tasks.EXIT_CODE_BAD_INPUT,
+            EXIT_CODE_BAD_INPUT,
         )
-    _tasks._ensure_dependencies_done(workspace_root, task)
-    run = _tasks._start_run(
+    _ensure_dependencies_done(workspace_root, task)
+    run = _start_run(
         workspace_root,
         task,
         run_type="implementation",
@@ -217,7 +244,7 @@ def restart_implementation(
         updated_at=utc_now_iso(),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "implementation.started",
@@ -229,13 +256,13 @@ def restart_implementation(
             "resumes_run_id": previous_run.run_id,
         },
     )
-    return _tasks._lifecycle_payload(
+    return _lifecycle_payload(
         "implement restart",
         replace(updated, status_stage=task.status_stage),
         warnings=[],
         changed=True,
         run=restarted,
-        lock=_tasks._require_lock(workspace_root, updated.id),
+        lock=_require_lock(workspace_root, updated.id),
     )
 
 
@@ -250,29 +277,29 @@ def resume_implementation(
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="resume implementation for")
+    _ensure_not_archived(task, operation="resume implementation for")
     resume_reason = reason.strip()
     if not resume_reason:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation resume requires --reason.",
-            _tasks.EXIT_CODE_BAD_INPUT,
+            EXIT_CODE_BAD_INPUT,
         )
     if task.status_stage not in {"approved", "implementing"}:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation resume requires approved or implementing state.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
-    _tasks._require_accepted_plan_record(
+    _require_accepted_plan_record(
         workspace_root,
         task,
         action="Implementation resume",
     )
     selected_run_id = run_id or task.latest_implementation_run
-    run = _tasks._require_run(workspace_root, task, selected_run_id)
+    run = _require_run(workspace_root, task, selected_run_id)
     if run.run_type != "implementation" or run.status != "running":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation resume requires a running implementation run.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
     from taskledger.services.actors import resolve_effective_identity
 
@@ -296,7 +323,7 @@ def resume_implementation(
         repair_expired_lock=repair_expired_lock,
     )
     if resumed.already_active:
-        payload = _tasks._lifecycle_payload(
+        payload = _lifecycle_payload(
             "implement resume",
             task,
             warnings=[],
@@ -315,7 +342,7 @@ def resume_implementation(
         updated_at=utc_now_iso(),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "run.resumed",
@@ -325,7 +352,7 @@ def resume_implementation(
             "reason": resume_reason,
         },
     )
-    return _tasks._lifecycle_payload(
+    return _lifecycle_payload(
         "implement resume",
         replace(updated, status_stage=task.status_stage),
         warnings=[],
@@ -342,17 +369,17 @@ def _require_running_implementation_with_decision(
     action: str,
 ) -> tuple[TaskRecord, TaskRunRecord]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation=action + " on")
-    run = _tasks._require_running_run(
+    _ensure_not_archived(task, operation=action + " on")
+    run = _require_running_run(
         workspace_root,
         task,
         task.latest_implementation_run,
         expected_type="implementation",
     )
-    _tasks._enforce_decision(
-        _tasks.implementation_mutation_decision(
+    _enforce_decision(
+        implementation_mutation_decision(
             task,
-            _tasks._lock_for_mutation(workspace_root, task.id),
+            _lock_for_mutation(workspace_root, task.id),
             run=run,
             action=action,
         )
@@ -373,7 +400,7 @@ def log_implementation(
     )
     updated = replace(run, worklog=(*run.worklog, message.strip()))
     save_run(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "implementation.logged",
@@ -398,7 +425,7 @@ def add_implementation_deviation(
         deviations_from_plan=(*run.deviations_from_plan, message.strip()),
     )
     save_run(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "implementation.logged",
@@ -424,7 +451,7 @@ def add_implementation_artifact(
         artifact_refs=(*run.artifact_refs, f"{path}: {summary.strip()}"),
     )
     save_run(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "implementation.logged",
@@ -443,9 +470,9 @@ def run_implementation_command(
     from taskledger.services.agent_logging import record_managed_shell_command
 
     if not argv:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "implement command requires a command to run.",
-            _tasks.EXIT_CODE_BAD_INPUT,
+            EXIT_CODE_BAD_INPUT,
         )
     task, run = _require_running_implementation_with_decision(
         workspace_root,
@@ -475,10 +502,10 @@ def run_implementation_command(
         stderr=completed.stderr,
         command_cwd=execution_cwd,
     )
-    output = _tasks._command_output(argv, completed.stdout, completed.stderr)
+    output = _command_output(argv, completed.stdout, completed.stderr)
     artifact_result = None
     if len(output) > 4000 or output.count("\n") > 50:
-        artifact_result = _tasks._write_command_artifact(
+        artifact_result = _write_command_artifact(
             workspace_root,
             task.id,
             run.run_id,
@@ -496,7 +523,7 @@ def run_implementation_command(
         argv=argv,
         command=shlex.join(argv),
         exit_code=completed.returncode,
-        summary=_tasks._command_summary(
+        summary=_command_summary(
             argv, completed.returncode, artifact_ref, artifact_result
         ),
         category=classify_check_command(argv),
@@ -538,15 +565,15 @@ def finish_implementation(
     summary: str,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="finish implementation for")
-    run = _tasks._require_running_run(
+    _ensure_not_archived(task, operation="finish implementation for")
+    run = _require_running_run(
         workspace_root,
         task,
         task.latest_implementation_run,
         expected_type="implementation",
     )
     warnings = _implementation_finish_warnings(workspace_root, task.id, run.run_id)
-    _tasks._require_todos_complete_for_implementation_finish(workspace_root, task)
+    _require_todos_complete_for_implementation_finish(workspace_root, task)
 
     from taskledger.services.git_utils import capture_workspace_snapshot
     from taskledger.services.workspace_snapshot import (
@@ -585,7 +612,7 @@ def finish_implementation(
     )
     evaluation = compare_implementation_snapshot(workspace_root, task, finished)
     if not evaluation.ok:
-        raise _tasks.LaunchError(
+        raise LaunchError(
             "Implementation finish produced an unstable snapshot baseline.",
             code="SNAPSHOT_REFRESH_UNSTABLE",
             exit_code=4,
@@ -595,7 +622,7 @@ def finish_implementation(
     save_run(workspace_root, finished)
     updated = replace(task, status_stage="implemented", updated_at=utc_now_iso())
     save_task(workspace_root, updated)
-    _tasks._release_lock(
+    _release_lock(
         workspace_root,
         task=updated,
         expected_stage="implementing",
@@ -603,13 +630,13 @@ def finish_implementation(
         target_stage="implemented",
         event_name="stage.completed",
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "implementation.finished",
         {"run_id": run.run_id},
     )
-    return _tasks._lifecycle_payload(
+    return _lifecycle_payload(
         "implement finish",
         updated,
         warnings=warnings,

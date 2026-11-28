@@ -236,7 +236,7 @@ def release_handoff(
         release_reason=reason,
     )
     save_handoff(workspace_root, updated)
-    from taskledger.services.tasks import _append_event
+    from taskledger.services.task_events import append_task_event as _append_event
 
     _append_event(
         workspace_root,
@@ -282,7 +282,7 @@ def retarget_handoff(
         retarget_reason=reason,
     )
     save_handoff(workspace_root, updated)
-    from taskledger.services.tasks import _append_event
+    from taskledger.services.task_events import append_task_event as _append_event
 
     _append_event(
         workspace_root,

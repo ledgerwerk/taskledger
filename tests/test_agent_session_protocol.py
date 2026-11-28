@@ -17,14 +17,10 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from taskledger.api.plans import propose_plan, start_planning
+from taskledger.api.tasks import activate_task, create_task
 from taskledger.cli import app
 from taskledger.services.command_runner import CommandResult
-from taskledger.services.tasks import (
-    activate_task,
-    create_task,
-    propose_plan,
-    start_planning,
-)
 from tests.support.builders import init_workspace
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]

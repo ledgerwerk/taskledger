@@ -8,9 +8,9 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from taskledger.api.handoff import create_handoff
+from taskledger.api.task_runs import start_implementation
 from taskledger.cli import app
 from taskledger.services.code_review import record_code_review
-from taskledger.services.tasks import start_implementation
 from taskledger.services.usage import usage_payload
 from taskledger.storage.locks import read_lock, update_lock
 from taskledger.storage.task_store import (
@@ -176,7 +176,8 @@ def test_usage_ready_work_human_render_shows_command_hint(
 def test_usage_ready_work_includes_command_hint_for_plan_review(
     tmp_path: Path,
 ) -> None:
-    from taskledger.services.tasks import create_task, start_planning
+    from taskledger.api.plans import start_planning
+    from taskledger.api.tasks import create_task
     from tests.support.builders import propose_plan
 
     ws = init_workspace(tmp_path)

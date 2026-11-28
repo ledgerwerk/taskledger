@@ -222,7 +222,7 @@ def test_task_list_uses_summaries_and_bounded_reference_resolution(
 
     from taskledger import refs
     from taskledger.cli import app
-    from taskledger.services import tasks
+    from taskledger.services import task_views as tasks
     from taskledger.storage import task_store
 
     ws = init_workspace(tmp_path)
@@ -260,7 +260,7 @@ def test_task_list_uses_summaries_and_bounded_reference_resolution(
 def test_task_list_reports_active_stage_from_indexes(tmp_path: Path) -> None:
     from taskledger.services.planning_flow import start_planning
     from taskledger.services.task_lifecycle import activate_task, create_task
-    from taskledger.services.tasks import list_task_summaries
+    from taskledger.services.task_views import list_task_summaries
 
     ws = init_workspace(tmp_path)
     task = create_task(ws, title="Active", description="Description.", slug="active")

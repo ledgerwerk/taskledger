@@ -7,13 +7,13 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from taskledger.cli import app
-from taskledger.services.tasks import (
-    add_todo,
+from taskledger.api.task_runs import (
     finish_implementation,
     start_implementation,
     start_validation,
 )
+from taskledger.api.tasks import add_todo
+from taskledger.cli import app
 from taskledger.storage.task_store import resolve_v2_paths, task_lock_path
 from tests.support.builders import (
     create_approved_task,
@@ -362,23 +362,6 @@ def test_user_dependency_waiver_unblocks_implementation(tmp_path: Path) -> None:
 
 
 # specmason: req=REQ-0066 ac=AC-0749
-def test_services_tasks_has_no_duplicate_top_level_function_names() -> None:
-    """Static AST check: no duplicate top-level function definitions."""
-    import ast
-
-    path = Path(__file__).resolve().parents[1] / "taskledger" / "services" / "tasks.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-
-    seen: set[str] = set()
-    duplicates: set[str] = set()
-
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef):
-            if node.name in seen:
-                duplicates.add(node.name)
-            seen.add(node.name)
-
-    assert duplicates == set(), f"Duplicate top-level functions: {duplicates}"
 
 
 # specmason: req=REQ-0015 ac=AC-0139
@@ -407,7 +390,7 @@ def test_taskledger_main_import() -> None:
 def test_resolve_criterion_ref_canonicalization(tmp_path: Path) -> None:
     """Test criterion reference canonicalization."""
     from taskledger.domain.models import AcceptanceCriterion, PlanRecord
-    from taskledger.services.tasks import _resolve_criterion_ref
+    from taskledger.services.validation_flow import _resolve_criterion_ref
 
     plan = PlanRecord(
         task_id="test-task",
@@ -419,15 +402,15 @@ def test_resolve_criterion_ref_canonicalization(tmp_path: Path) -> None:
         ),
     )
 
-    assert _resolve_criterion_ref(plan, "ac-0001") == "ac-0001"
-    assert _resolve_criterion_ref(plan, "AC-0001") == "ac-0001"
-    assert _resolve_criterion_ref(plan, "ac-1") == "ac-0001"
-    assert _resolve_criterion_ref(plan, "1") == "ac-0001"
+    assert _resolve_criterion_ref(tmp_path, plan, "ac-0001") == "ac-0001"
+    assert _resolve_criterion_ref(tmp_path, plan, "AC-0001") == "ac-0001"
+    assert _resolve_criterion_ref(tmp_path, plan, "ac-1") == "ac-0001"
+    assert _resolve_criterion_ref(tmp_path, plan, "1") == "ac-0001"
 
-    assert _resolve_criterion_ref(plan, "ac-0002") == "ac-0002"
-    assert _resolve_criterion_ref(plan, "AC-0002") == "ac-0002"
-    assert _resolve_criterion_ref(plan, "ac-2") == "ac-0002"
-    assert _resolve_criterion_ref(plan, "2") == "ac-0002"
+    assert _resolve_criterion_ref(tmp_path, plan, "ac-0002") == "ac-0002"
+    assert _resolve_criterion_ref(tmp_path, plan, "AC-0002") == "ac-0002"
+    assert _resolve_criterion_ref(tmp_path, plan, "ac-2") == "ac-0002"
+    assert _resolve_criterion_ref(tmp_path, plan, "2") == "ac-0002"
 
 
 # specmason: req=REQ-0015 ac=AC-0145
@@ -435,7 +418,7 @@ def test_resolve_criterion_ref_unknown(tmp_path: Path) -> None:
     """Test criterion resolver with unknown reference."""
     from taskledger.domain.models import AcceptanceCriterion, PlanRecord
     from taskledger.errors import LaunchError
-    from taskledger.services.tasks import _resolve_criterion_ref
+    from taskledger.services.validation_flow import _resolve_criterion_ref
 
     plan = PlanRecord(
         task_id="test-task",
@@ -447,7 +430,7 @@ def test_resolve_criterion_ref_unknown(tmp_path: Path) -> None:
     )
 
     try:
-        _resolve_criterion_ref(plan, "ac-9999")
+        _resolve_criterion_ref(tmp_path, plan, "ac-9999")
         raise AssertionError("Should have raised LaunchError")
     except LaunchError as e:
         assert "Unknown acceptance criterion" in str(e)

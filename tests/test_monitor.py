@@ -6,11 +6,12 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+from taskledger.api.task_runs import start_implementation
+from taskledger.api.tasks import create_task
 from taskledger.cli import app
 from taskledger.domain.actor import ActorRef
 from taskledger.domain.event import TaskEvent
 from taskledger.services.monitor import monitor_snapshot, render_monitor_text
-from taskledger.services.tasks import create_task, start_implementation
 from taskledger.storage.events import append_event
 from taskledger.storage.task_store import resolve_v2_paths, save_task
 from tests.support.builders import (
@@ -185,7 +186,7 @@ def test_monitor_cli_json_once_emits_monitor_snapshot(empty_workspace: Path) -> 
 # specmason: req=REQ-0033 ac=AC-0369
 def test_monitor_snapshot_includes_plan_review_in_ready(tmp_path: Path) -> None:
     ws = init_workspace(tmp_path)
-    from taskledger.services.tasks import start_planning
+    from taskledger.api.plans import start_planning
     from tests.support.builders import propose_plan
 
     pr = create_task(ws, title="PR task", slug="pr-task", description="x")

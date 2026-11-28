@@ -6,14 +6,22 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from taskledger.domain.models import ActorRef, HarnessRef, TaskRecord, TaskRunRecord
+from taskledger.domain.states import (
+    EXIT_CODE_BAD_INPUT,
+    EXIT_CODE_INVALID_TRANSITION,
+    EXIT_CODE_LOCK_CONFLICT,
+)
 from taskledger.errors import LaunchError
-from taskledger.services import tasks as _tasks
 from taskledger.services.git_utils import (
     WorkspaceSnapshot,
     capture_workspace_snapshot,
     git_root,
     run_git,
 )
+from taskledger.services.run_store import _current_lock, _require_run
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.task_store import (
     list_runs,
@@ -860,33 +868,33 @@ def refresh_implementation_snapshot(
 ) -> dict[str, object]:
     reason_text = reason.strip()
     if not reason_text:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation snapshot refresh requires --reason.",
-            _tasks.EXIT_CODE_BAD_INPUT,
+            EXIT_CODE_BAD_INPUT,
         )
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="refresh implementation snapshot for")
+    _ensure_not_archived(task, operation="refresh implementation snapshot for")
     if task.status_stage != "implemented":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation snapshot refresh requires implemented state.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
-    if _tasks._current_lock(workspace_root, task.id) is not None:
-        raise _tasks._cli_error(
+    if _current_lock(workspace_root, task.id) is not None:
+        raise _cli_error(
             "Implementation snapshot refresh requires no active lock.",
-            _tasks.EXIT_CODE_LOCK_CONFLICT,
+            EXIT_CODE_LOCK_CONFLICT,
         )
-    impl_run = _tasks._require_run(workspace_root, task, task.latest_implementation_run)
+    impl_run = _require_run(workspace_root, task, task.latest_implementation_run)
     if impl_run.run_type != "implementation" or impl_run.status != "finished":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Implementation snapshot refresh requires a finished implementation run.",
-            _tasks.EXIT_CODE_INVALID_TRANSITION,
+            EXIT_CODE_INVALID_TRANSITION,
         )
     for run in list_runs(workspace_root, task.id):
         if run.run_type == "validation" and run.status == "running":
-            raise _tasks._cli_error(
+            raise _cli_error(
                 "Implementation snapshot refresh requires no running validation run.",
-                _tasks.EXIT_CODE_INVALID_TRANSITION,
+                EXIT_CODE_INVALID_TRANSITION,
             )
 
     old_eval = compare_implementation_snapshot(workspace_root, task, impl_run)
@@ -923,7 +931,7 @@ def refresh_implementation_snapshot(
             remediation=["Run `taskledger doctor` and inspect snapshot storage."],
         )
     save_run(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "implementation.snapshot.refreshed",

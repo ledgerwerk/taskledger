@@ -9,13 +9,6 @@ constants.
 
 ## Module line budget whitelist (>2000 lines)
 
-- `taskledger/services/tasks.py`
-
-  - Current reason: Temporary compatibility facade while workflow services
-    are extracted.
-  - Target split direction: Continue reducing to a smaller compatibility
-    facade and move residual helpers into focused modules.
-
 - `taskledger/storage/layout_migration.py`
 
   - Current reason: Unified topology and internal-layout migration status/apply orchestration.
@@ -33,11 +26,9 @@ Implemented in this tranche:
 - `taskledger/services/planning_flow.py`
 - `taskledger/services/implementation_flow.py`
 - `taskledger/services/validation_flow.py`
-- `taskledger/services/tasks.py` delegates plan, implement, and validate
-  entrypoints to the new modules.
-
-Remaining target: continue reducing `taskledger/services/tasks.py` to a
-smaller compatibility facade and move residual helpers into focused modules.
+- The task service facade has been removed. Operations now live in focused service
+  owners including `task_lifecycle.py`, `task_collections.py`, `task_views.py`,
+  `task_queries.py`, and `run_store.py`.
 
 ## Function line budget whitelist (>250 lines)
 
@@ -121,8 +112,8 @@ Current sanctioned imports:
   rendering and options are service-owned.
 - `taskledger/cli_task.py:taskledger.services.task_export` — Task export service
   for compiled LLM-ready Markdown.
-- `taskledger/cli_task.py:taskledger.services.tasks` — Task events read model
-  and lifecycle mutations.
+
+- `taskledger/cli_task.py:taskledger.services.change_tracking` — Task event history reads from the change-tracking service.
 - `taskledger/cli_trace.py:taskledger.services.trace` — Trace CLI delegates to
   the trace service.
 - `taskledger/cli_migrate.py:taskledger.services.storage_migration` — Migration

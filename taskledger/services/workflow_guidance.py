@@ -12,7 +12,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from taskledger.domain.models import TaskRecord
-from taskledger.services.tasks import resolve_task
 from taskledger.storage.paths import probe_taskledger_project
 from taskledger.storage.project_config import (
     PromptProfile,
@@ -20,6 +19,7 @@ from taskledger.storage.project_config import (
     merge_project_config,
 )
 from taskledger.storage.project_context import resolve_project_paths
+from taskledger.storage.task_store import resolve_task
 
 
 def load_workflow_guidance(

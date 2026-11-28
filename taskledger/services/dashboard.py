@@ -320,7 +320,7 @@ def _recent_task_events(
     *,
     limit: int = 50,
 ) -> list[dict[str, object]]:
-    from taskledger.services.tasks import list_events
+    from taskledger.services.change_tracking import list_events
 
     events = [
         event

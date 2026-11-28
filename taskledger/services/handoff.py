@@ -26,6 +26,7 @@ from taskledger.services.check_reuse import (
     plan_command_matches_check,
     reusable_implementation_checks,
 )
+from taskledger.services.task_views import build_task_relationship_payload
 from taskledger.services.worker_context import (
     append_worker_contract as _append_worker_contract,
 )
@@ -56,7 +57,6 @@ from taskledger.storage.task_store import (
     list_plans,
     list_questions,
     list_runs,
-    list_tasks,
     load_links,
     load_requirements,
     load_todos,
@@ -1036,66 +1036,6 @@ def _append_required_output(lines: list[str], context_for: str) -> None:
     for item in section:
         lines.append(f"- {item}")
     lines.append("")
-
-
-def build_task_relationship_payload(
-    workspace_root: Path,
-    task: TaskRecord,
-) -> dict[str, object]:
-    parent_task = None
-    if task.parent_task_uuid is not None or task.parent_task_id is not None:
-        parent = resolve_task(
-            workspace_root, task.parent_task_uuid or task.parent_task_id or ""
-        )
-        parent_task = _relationship_task_summary(workspace_root, parent)
-    follow_up_tasks = [
-        _relationship_task_summary(workspace_root, child)
-        for child in list_tasks(workspace_root)
-        if child.parent_relation == "follow_up"
-        and (
-            child.parent_task_uuid == task.task_uuid
-            or (child.parent_task_uuid is None and child.parent_task_id == task.id)
-        )
-    ]
-    return {
-        "parent_task": parent_task,
-        "follow_up_tasks": follow_up_tasks,
-    }
-
-
-def _relationship_task_summary(
-    workspace_root: Path,
-    task: TaskRecord,
-) -> dict[str, object]:
-    runs = list_runs(workspace_root, task.id)
-    lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
-    active_stage = (
-        None
-        if lock is None or lock_is_expired(lock)
-        else derive_active_stage(lock, runs)
-    )
-    latest_validation = _latest_run(runs, "validation")
-    return {
-        "task_id": task.id,
-        "slug": task.slug,
-        "title": task.title,
-        "status_stage": task.status_stage,
-        "active_stage": active_stage,
-        "accepted_plan": (
-            f"plan-v{task.accepted_plan_version}"
-            if task.accepted_plan_version is not None
-            else None
-        ),
-        "accepted_plan_version": task.accepted_plan_version,
-        "latest_validation_run": (
-            latest_validation.run_id if latest_validation is not None else None
-        ),
-        "latest_validation_result": (
-            latest_validation.result or latest_validation.status
-            if latest_validation is not None
-            else None
-        ),
-    }
 
 
 def _resolve_focus(

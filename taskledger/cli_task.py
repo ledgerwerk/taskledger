@@ -39,6 +39,7 @@ from taskledger.services.actors import resolve_actor
 from taskledger.services.agent_transcripts import (
     render_task_transcript as _render_task_transcript,
 )
+from taskledger.services.change_tracking import list_events as _list_events
 from taskledger.services.task_export import (
     TaskMarkdownExportOptions,
 )
@@ -52,7 +53,6 @@ from taskledger.services.task_reports import (
 from taskledger.services.task_reports import (
     render_task_report as _render_task_report,
 )
-from taskledger.services.tasks import list_events as _list_events
 
 
 def create_command(

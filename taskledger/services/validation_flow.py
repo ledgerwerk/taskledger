@@ -26,8 +26,29 @@ from taskledger.domain.states import (
 )
 from taskledger.errors import LaunchError
 from taskledger.services import command_runner
-from taskledger.services import tasks as _tasks
 from taskledger.services.check_reuse import evaluate_implementation_check_reuse
+from taskledger.services.command_runner import (
+    _command_output,
+    _command_summary,
+    _write_command_artifact,
+)
+from taskledger.services.run_store import (
+    _lock_for_mutation,
+    _release_lock,
+    _require_lock,
+    _require_matching_active_lock,
+    _require_run,
+    _require_running_run,
+    _start_run,
+)
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_policy import enforce_decision as _enforce_decision
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
+from taskledger.services.task_views import _lifecycle_payload
+from taskledger.services.validation import (
+    build_validation_gate_report as _build_validation_gate_report,
+)
 from taskledger.storage.task_store import (
     resolve_plan,
     resolve_task,
@@ -47,15 +68,15 @@ def start_validation(
     refresh_reason: str | None = None,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="start validation for")
+    _ensure_not_archived(task, operation="start validation for")
     if task.status_stage != "implemented":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation requires implemented state.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    impl_run = _tasks._require_run(workspace_root, task, task.latest_implementation_run)
+    impl_run = _require_run(workspace_root, task, task.latest_implementation_run)
     if impl_run.run_type != "implementation" or impl_run.status != "finished":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation requires a finished implementation run.",
             EXIT_CODE_INVALID_TRANSITION,
         )
@@ -65,7 +86,7 @@ def start_validation(
         )
 
         if refresh_reason is None or not refresh_reason.strip():
-            raise _tasks._cli_error(
+            raise _cli_error(
                 "--reason is required with --refresh-implementation-snapshot.",
                 EXIT_CODE_BAD_INPUT,
             )
@@ -77,11 +98,9 @@ def start_validation(
             harness=harness,
         )
         task = resolve_task(workspace_root, task.id)
-        impl_run = _tasks._require_run(
-            workspace_root, task, task.latest_implementation_run
-        )
+        impl_run = _require_run(workspace_root, task, task.latest_implementation_run)
     _ensure_implementation_snapshot_current(workspace_root, task, impl_run)
-    run = _tasks._start_run(
+    run = _start_run(
         workspace_root,
         task,
         run_type="validation",
@@ -97,19 +116,19 @@ def start_validation(
         updated_at=utc_now_iso(),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "validation.started",
         {"run_id": updated_run.run_id},
     )
-    return _tasks._lifecycle_payload(
+    return _lifecycle_payload(
         "validate start",
         updated,
         warnings=[],
         changed=True,
         run=updated_run,
-        lock=_tasks._require_lock(workspace_root, updated.id),
+        lock=_require_lock(workspace_root, updated.id),
     )
 
 
@@ -124,35 +143,33 @@ def resume_validation(
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="resume validation for")
+    _ensure_not_archived(task, operation="resume validation for")
     resume_reason = reason.strip()
     if not resume_reason:
-        raise _tasks._cli_error(
-            "Validation resume requires --reason.", EXIT_CODE_BAD_INPUT
-        )
+        raise _cli_error("Validation resume requires --reason.", EXIT_CODE_BAD_INPUT)
     if task.status_stage != "implemented":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation resume requires implemented state.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     selected_run_id = run_id or task.latest_validation_run
     if selected_run_id is None or selected_run_id != task.latest_validation_run:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation resume requires the latest validation run.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    run = _tasks._require_run(workspace_root, task, selected_run_id)
+    run = _require_run(workspace_root, task, selected_run_id)
     if run.run_type != "validation" or run.status != "running":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation resume requires a running validation run.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     if not run.based_on_implementation_run:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation run has no implementation basis and cannot be resumed.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    implementation_run = _tasks._require_run(
+    implementation_run = _require_run(
         workspace_root, task, run.based_on_implementation_run
     )
     if (
@@ -160,7 +177,7 @@ def resume_validation(
         or implementation_run.run_type != "implementation"
         or implementation_run.status != "finished"
     ):
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation run is not based on the task's current finished "
             "implementation run.",
             EXIT_CODE_INVALID_TRANSITION,
@@ -185,7 +202,7 @@ def resume_validation(
         harness=resolved_harness,
         repair_expired_lock=repair_expired_lock,
     )
-    payload = _tasks._lifecycle_payload(
+    payload = _lifecycle_payload(
         "validate resume",
         task,
         warnings=[],
@@ -197,7 +214,7 @@ def resume_validation(
     payload["repaired_expired_lock"] = resumed.repaired_expired_lock
     payload["previous_lock_id"] = resumed.previous_lock_id
     if not resumed.already_active:
-        _tasks._append_event(
+        _append_event(
             workspace_root,
             task.id,
             "run.resumed",
@@ -227,11 +244,9 @@ def validation_status(
 
         run = resolve_run(workspace_root, task.id, run_id)
 
-    report = _tasks._build_validation_gate_report(workspace_root, task, run)
+    report = _build_validation_gate_report(workspace_root, task, run)
     if task.latest_implementation_run is not None:
-        impl_run = _tasks._require_run(
-            workspace_root, task, task.latest_implementation_run
-        )
+        impl_run = _require_run(workspace_root, task, task.latest_implementation_run)
         if impl_run.run_type == "implementation":
             from taskledger.services.workspace_snapshot import (
                 compare_implementation_snapshot,
@@ -258,17 +273,17 @@ def _require_running_validation_with_decision(
     task_ref: str,
 ) -> tuple[TaskRecord, TaskRunRecord]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="record validation checks on")
-    run = _tasks._require_running_run(
+    _ensure_not_archived(task, operation="record validation checks on")
+    run = _require_running_run(
         workspace_root,
         task,
         task.latest_validation_run,
         expected_type="validation",
     )
-    _tasks._enforce_decision(
+    _enforce_decision(
         validation_check_decision(
             task,
-            _tasks._lock_for_mutation(workspace_root, task.id),
+            _lock_for_mutation(workspace_root, task.id),
             run=run,
         )
     )
@@ -286,7 +301,7 @@ def run_validation_command(
     from taskledger.services.agent_logging import record_managed_shell_command
 
     if not argv:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "validate command requires a command to run.", EXIT_CODE_BAD_INPUT
         )
     task, run = _require_running_validation_with_decision(workspace_root, task_ref)
@@ -307,14 +322,14 @@ def run_validation_command(
         stderr=completed.stderr,
         command_cwd=execution_cwd,
     )
-    output = _tasks._command_output(argv, completed.stdout, completed.stderr)
+    output = _command_output(argv, completed.stdout, completed.stderr)
     artifact_result = None
     if len(output) > 4000 or output.count("\n") > 50:
-        artifact_result = _tasks._write_command_artifact(
+        artifact_result = _write_command_artifact(
             workspace_root, task.id, run.run_id, output
         )
     artifact_ref = artifact_result.ref if artifact_result is not None else None
-    summary = _tasks._command_summary(
+    summary = _command_summary(
         argv, completed.returncode, artifact_ref, artifact_result
     )
     updated_run = replace(
@@ -327,7 +342,7 @@ def run_validation_command(
         workspace_root,
         replace(task, updated_at=utc_now_iso()),
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "validation.command",
@@ -376,14 +391,14 @@ def add_validation_check(
     check_id = f"check-{len(run.checks) + 1:04d}"
     resolved_criterion = criterion_id.strip() if criterion_id else None
     if normalized_status != "not_run" and resolved_criterion is None:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Validation checks must reference --criterion unless status is not_run.",
             EXIT_CODE_BAD_INPUT,
         )
 
     if resolved_criterion is not None:
         if task.accepted_plan_version is None:
-            raise _tasks._cli_error(
+            raise _cli_error(
                 "Cannot add criterion check without an accepted plan. "
                 "Accept a plan first with: task accept-plan",
                 EXIT_CODE_BAD_INPUT,
@@ -448,7 +463,7 @@ def add_validation_check(
     )
     updated = replace(run, checks=(*run.checks, check))
     save_run(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "validation.check.logged",
@@ -476,7 +491,7 @@ def waive_criterion(
     task, run = _require_running_validation_with_decision(workspace_root, task_ref)
 
     if task.accepted_plan_version is None:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Cannot waive criterion without an accepted plan.",
             EXIT_CODE_BAD_INPUT,
         )
@@ -493,7 +508,7 @@ def waive_criterion(
     )
 
     if not reason.strip():
-        raise _tasks._cli_error("Waiver reason is required.", EXIT_CODE_BAD_INPUT)
+        raise _cli_error("Waiver reason is required.", EXIT_CODE_BAD_INPUT)
 
     waiver = CriterionWaiver(
         actor=ActorRef(
@@ -515,7 +530,7 @@ def waive_criterion(
 
     updated = replace(run, checks=(*run.checks, check))
     save_run(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "validation.criterion.waived",
@@ -538,15 +553,15 @@ def finish_validation(
     recommendation: str | None = None,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="finish validation for")
-    run = _tasks._require_running_run(
+    _ensure_not_archived(task, operation="finish validation for")
+    run = _require_running_run(
         workspace_root,
         task,
         task.latest_validation_run,
         expected_type="validation",
     )
     normalized_result = normalize_validation_result(result)
-    active_lock = _tasks._require_matching_active_lock(
+    active_lock = _require_matching_active_lock(
         workspace_root,
         task_id=task.id,
         expected_stage="validating",
@@ -585,7 +600,7 @@ def finish_validation(
     save_run(workspace_root, finished)
     updated = replace(task, status_stage=target_stage, updated_at=utc_now_iso())
     save_task(workspace_root, updated)
-    _tasks._release_lock(
+    _release_lock(
         workspace_root,
         task=updated,
         expected_stage="validating",
@@ -597,13 +612,13 @@ def finish_validation(
         extra_data={"result": normalized_result},
         expected_lock_id=active_lock.lock_id,
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "validation.finished",
         {"run_id": run.run_id, "result": normalized_result},
     )
-    return _tasks._lifecycle_payload(
+    return _lifecycle_payload(
         "validate finish",
         updated,
         warnings=[],
@@ -619,7 +634,7 @@ def _resolve_criterion_ref(
     criterion_ref: str,
 ) -> str:
     if not plan.criteria:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "No acceptance criteria defined in plan.",
             EXIT_CODE_BAD_INPUT,
         )
@@ -665,7 +680,7 @@ def _resolve_criterion_ref(
                 pass
 
     criterion_ids = ", ".join(sorted(c.id for c in plan.criteria))
-    raise _tasks._cli_error(
+    raise _cli_error(
         f"Unknown acceptance criterion: {criterion_ref}.\n"
         f"Known criteria: {criterion_ids}.",
         EXIT_CODE_BAD_INPUT,
@@ -677,7 +692,7 @@ def _ensure_validation_can_pass(
     task: TaskRecord,
     run: TaskRunRecord,
 ) -> None:
-    report = _tasks._build_validation_gate_report(workspace_root, task, run)
+    report = _build_validation_gate_report(workspace_root, task, run)
 
     if not cast(bool, report["can_finish_passed"]):
         blockers = cast(list[dict[str, object]], report["blockers"])

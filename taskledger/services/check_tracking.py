@@ -9,7 +9,13 @@ from typing import Literal
 from taskledger.domain.models import ImplementationCheckRecord
 from taskledger.domain.policies import implementation_mutation_decision
 from taskledger.ids import next_project_id
-from taskledger.services import tasks as _tasks
+from taskledger.services.run_store import (
+    _lock_for_mutation,
+    _require_running_run,
+)
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_policy import enforce_decision as _enforce_decision
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
 from taskledger.storage.task_store import (
     list_checks,
     resolve_task,
@@ -46,17 +52,17 @@ def add_check(
     workspace_snapshot_format: str | None = None,
 ) -> ImplementationCheckRecord:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="record checks on")
-    run = _tasks._require_running_run(
+    _ensure_not_archived(task, operation="record checks on")
+    run = _require_running_run(
         workspace_root,
         task,
         task.latest_implementation_run,
         expected_type="implementation",
     )
-    _tasks._enforce_decision(
+    _enforce_decision(
         implementation_mutation_decision(
             task,
-            _tasks._lock_for_mutation(workspace_root, task.id),
+            _lock_for_mutation(workspace_root, task.id),
             run=run,
             action="record implementation checks",
         )
@@ -103,7 +109,7 @@ def add_check(
             updated_at=utc_now_iso(),
         ),
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "implementation.check.logged",

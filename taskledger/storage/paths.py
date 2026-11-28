@@ -78,7 +78,7 @@ def resolve_taskledger_root(workspace_root: Path) -> Path:
 
 
 def discover_workspace_root(start: Path) -> Path:
-    return load_project_locator(start).workspace_root
+    return probe_taskledger_project(start).project_root
 
 
 def find_project_config(start: Path) -> Path | None:

@@ -9,7 +9,9 @@ from taskledger.domain.states import (
     EXIT_CODE_INVALID_TRANSITION,
 )
 from taskledger.ids import slugify_project_ref
-from taskledger.services import tasks as _tasks
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_events import default_actor as _default_actor
+from taskledger.services.task_policy import cli_error as _cli_error
 from taskledger.storage.locks import lock_is_expired, read_lock
 from taskledger.storage.task_store import (
     clear_active_task_state,
@@ -36,7 +38,7 @@ def archive_task(
 ) -> dict[str, object]:
     archive_reason = reason.strip()
     if not archive_reason:
-        raise _tasks._cli_error("task archive requires --reason.", EXIT_CODE_BAD_INPUT)
+        raise _cli_error("task archive requires --reason.", EXIT_CODE_BAD_INPUT)
 
     task = resolve_task(workspace_root, ref)
     if task.archived_at is not None:
@@ -50,7 +52,7 @@ def archive_task(
 
     lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
     if lock is not None and not lock_is_expired(lock):
-        raise _tasks._cli_error(
+        raise _cli_error(
             (
                 f"Cannot archive task {task.id}: active {lock.stage} lock "
                 f"from {lock.run_id} is still live."
@@ -59,13 +61,13 @@ def archive_task(
         )
 
     if task.status_stage in ACTIVE_TASK_STAGES:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Cannot archive task {task.id} while status_stage is {task.status_stage}.",
             EXIT_CODE_INVALID_TRANSITION,
         )
 
     if not _archive_allowed_status(task.status_stage) and not force:
-        raise _tasks._cli_error(
+        raise _cli_error(
             (
                 f"task archive only allows done/cancelled by default; "
                 f"{task.id} is {task.status_stage}. Use --force with --reason."
@@ -77,7 +79,7 @@ def archive_task(
     updated = replace(
         task,
         archived_at=now,
-        archived_by=_tasks._default_actor(),
+        archived_by=_default_actor(),
         archive_reason=archive_reason,
         updated_at=now,
     )
@@ -91,7 +93,7 @@ def archive_task(
     ):
         clear_active_task_state(workspace_root)
 
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "task.archived",
@@ -123,7 +125,7 @@ def unarchive_task(
 ) -> dict[str, object]:
     unarchive_reason = reason.strip()
     if not unarchive_reason:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "task unarchive requires --reason.",
             EXIT_CODE_BAD_INPUT,
         )
@@ -138,7 +140,7 @@ def unarchive_task(
         }
 
     if task.status_stage in NONTERMINAL_UNARCHIVE_STALE_STAGES and not reopen_for_work:
-        raise _tasks._cli_error(
+        raise _cli_error(
             (
                 f"Cannot unarchive non-terminal archived task {task.id} "
                 f"in status {task.status_stage} without selecting recovery mode. "
@@ -159,7 +161,7 @@ def unarchive_task(
         None,
     )
     if conflict is not None:
-        raise _tasks._cli_error(
+        raise _cli_error(
             (
                 f"Cannot unarchive {task.id}: slug '{requested_slug}' is used by "
                 f"{conflict.id}. Retry with --slug NEW_SLUG."
@@ -194,7 +196,7 @@ def unarchive_task(
         notes=(*task.notes, *extra_notes),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "task.unarchived",

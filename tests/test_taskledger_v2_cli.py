@@ -9,8 +9,8 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from taskledger.api.task_runs import add_change, start_implementation
 from taskledger.cli import app
-from taskledger.services.tasks import add_change, start_implementation
 from taskledger.storage.frontmatter import read_markdown_front_matter
 from taskledger.storage.task_store import (
     list_runs,

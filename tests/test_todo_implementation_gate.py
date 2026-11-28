@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from taskledger.api.task_runs import start_implementation
 from taskledger.cli import app
-from taskledger.services.tasks import start_implementation
 from taskledger.storage.task_store import resolve_v2_paths
 from taskledger.storage.task_store import task_dir as resolve_task_dir
 from tests.support.builders import create_approved_task, init_workspace

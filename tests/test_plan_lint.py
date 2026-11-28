@@ -415,7 +415,8 @@ class TestPlanLintPasses:
         _init_project_cli(tmp_path)
         _enable_planning_guidance(tmp_path)
         # Use service layer directly since workspace is already initialized
-        from taskledger.services.tasks import activate_task, create_task, start_planning
+        from taskledger.api.plans import start_planning
+        from taskledger.api.tasks import activate_task, create_task
 
         task = create_task(
             tmp_path,
@@ -761,7 +762,7 @@ class TestPlanLintVersioning:
 
         # Propose a second plan via another planning cycle
         # Use service layer for second planning cycle start
-        from taskledger.services.tasks import start_planning as svc_start_planning
+        from taskledger.api.plans import start_planning as svc_start_planning
 
         svc_start_planning(tmp_path, "multi")
         _propose_plan(tmp_path, _FULL_PLAN, slug="multi")

@@ -5,7 +5,18 @@ from pathlib import Path
 
 from taskledger.domain.lock import TaskLock
 from taskledger.domain.models import ActorRef, HarnessRef, TaskRecord, TaskRunRecord
-from taskledger.services import tasks as _tasks
+from taskledger.domain.states import EXIT_CODE_LOCK_CONFLICT
+from taskledger.services.run_store import (
+    _acquire_lock,
+    _current_lock,
+    _release_expired_lock,
+    _stale_lock_error,
+)
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_queries import (
+    ensure_dependencies_done as _ensure_dependencies_done,
+)
+from taskledger.storage.locks import lock_is_expired
 
 
 @dataclass(frozen=True)
@@ -28,20 +39,20 @@ def reacquire_run_lock(
     repair_expired_lock: bool,
 ) -> ResumeLockResult:
     """Reacquire the matching active-stage lock for an existing running run."""
-    existing = _tasks._current_lock(workspace_root, task.id)
+    existing = _current_lock(workspace_root, task.id)
     previous_lock_id: str | None = None
     if existing is not None:
         matches = existing.run_id == run.run_id and existing.stage == expected_stage
-        if _tasks.lock_is_expired(existing):
+        if lock_is_expired(existing):
             if not repair_expired_lock:
-                raise _tasks._stale_lock_error(task.id, existing)
+                raise _stale_lock_error(task.id, existing)
             if not matches:
-                raise _tasks._cli_error(
+                raise _cli_error(
                     "Expired lock does not match the selected running run and stage.",
-                    _tasks.EXIT_CODE_LOCK_CONFLICT,
+                    EXIT_CODE_LOCK_CONFLICT,
                 )
             previous_lock_id = existing.lock_id
-            _tasks._release_expired_lock(
+            _release_expired_lock(
                 workspace_root,
                 task.id,
                 existing,
@@ -81,10 +92,10 @@ def reacquire_run_lock(
             except (ImportError, AttributeError):
                 remediation = []
                 summary = ""
-            error = _tasks._cli_error(
+            error = _cli_error(
                 f"Cannot resume run {run.run_id}; task {task.id} has a non-expired "
                 f"{existing.stage} lock for run {existing.run_id}. {summary}",
-                _tasks.EXIT_CODE_LOCK_CONFLICT,
+                EXIT_CODE_LOCK_CONFLICT,
             )
             error.taskledger_remediation = remediation or [
                 f"taskledger lock show --task {task.id}"
@@ -92,9 +103,9 @@ def reacquire_run_lock(
             raise error
 
     if expected_stage == "implementing":
-        _tasks._ensure_dependencies_done(workspace_root, task)
+        _ensure_dependencies_done(workspace_root, task)
 
-    lock = _tasks._acquire_lock(
+    lock = _acquire_lock(
         workspace_root,
         task=task,
         stage=expected_stage,

@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import os
 import platform
+import shlex
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
+
+from taskledger.storage.artifact_policy import BoundedText, bound_text_to_bytes
+from taskledger.storage.atomic import atomic_write_text
+from taskledger.storage.task_store import resolve_v2_paths, task_artifacts_dir
 
 _IS_WINDOWS = platform.system() == "Windows"
 
@@ -167,3 +172,66 @@ def run_managed_command(
         command_cwd=cwd,
     )
     return run_command(argv, cwd=cwd, env=resolved.env)
+
+
+def _command_output(
+    argv: tuple[str, ...],
+    stdout: str,
+    stderr: str,
+) -> str:
+    return (
+        f"$ {shlex.join(argv)}\n\n"
+        f"stdout:\n{stdout or '(empty)'}\n\n"
+        f"stderr:\n{stderr or '(empty)'}\n"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactWriteResult:
+    ref: str
+    original_bytes: int
+    stored_bytes: int
+    limit_bytes: int
+    truncated: bool
+
+
+def _command_summary(
+    argv: tuple[str, ...],
+    exit_code: int,
+    artifact_ref: str | None,
+    artifact: ArtifactWriteResult | None = None,
+) -> str:
+    summary = f"Ran {shlex.join(argv)} (exit {exit_code})"
+    if artifact_ref is not None:
+        summary += f" output: @{artifact_ref}"
+    if artifact is not None and artifact.truncated:
+        summary += (
+            f" [artifact truncated: {artifact.original_bytes} -> "
+            f"{artifact.stored_bytes} bytes]"
+        )
+    return summary
+
+
+def _write_command_artifact(
+    workspace_root: Path,
+    task_id: str,
+    run_id: str,
+    output: str,
+) -> ArtifactWriteResult:
+    from taskledger.storage.project_context import load_project_context
+
+    paths = resolve_v2_paths(workspace_root)
+    limit = load_project_context(workspace_root).config.artifact_max_bytes
+    bounded: BoundedText = bound_text_to_bytes(output, max_bytes=limit)
+    artifact_dir = task_artifacts_dir(paths, task_id)
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    index = len(list(artifact_dir.glob(f"{run_id}-command-*.log"))) + 1
+    artifact_path = artifact_dir / f"{run_id}-command-{index:04d}.log"
+    atomic_write_text(artifact_path, bounded.text)
+    return ArtifactWriteResult(
+        ref=str(artifact_path.relative_to(paths.project_dir)),
+        original_bytes=bounded.original_bytes,
+        stored_bytes=bounded.stored_bytes,
+        limit_bytes=bounded.limit_bytes,
+        truncated=bounded.truncated,
+    )

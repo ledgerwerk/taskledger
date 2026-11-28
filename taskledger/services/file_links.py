@@ -7,7 +7,9 @@ from pathlib import Path
 
 from taskledger.domain.models import FileLink, LinkCollection
 from taskledger.errors import LaunchError
-from taskledger.services import tasks as _tasks
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
+from taskledger.services.task_views import _task_with_sidecars
 from taskledger.storage.task_store import (
     resolve_task,
     save_links,
@@ -153,7 +155,7 @@ def status_for_link(link: FileLink, workspace_root: Path) -> dict[str, object]:
 
 
 def file_status(workspace_root: Path, task_ref: str) -> dict[str, object]:
-    task = _tasks._task_with_sidecars(
+    task = _task_with_sidecars(
         workspace_root,
         resolve_task(workspace_root, task_ref),
     )
@@ -186,11 +188,11 @@ def refresh_file_baseline(
 ) -> dict[str, object]:
     if not reason.strip():
         raise LaunchError("file refresh requires --reason.")
-    task = _tasks._task_with_sidecars(
+    task = _task_with_sidecars(
         workspace_root,
         resolve_task(workspace_root, task_ref),
     )
-    _tasks._ensure_not_archived(task, operation="refresh file baseline on")
+    _ensure_not_archived(task, operation="refresh file baseline on")
     updated_links: list[FileLink] = []
     refreshed: FileLink | None = None
     for link in task.file_links:
@@ -211,7 +213,7 @@ def refresh_file_baseline(
         LinkCollection(task_id=updated.id, links=updated.file_links),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "file.baseline_refreshed",

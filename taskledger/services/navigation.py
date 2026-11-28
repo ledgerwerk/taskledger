@@ -40,20 +40,23 @@ from taskledger.services.next_action_logic import (
     _todo_next_item,
     _validation_progress,
 )
-from taskledger.services.tasks import (
-    _build_todo_gate_report,
-    _cli_error,
+from taskledger.services.plan_template import _planning_template_hints
+from taskledger.services.run_store import (
     _current_lock,
-    _dependency_blockers,
     _lock_matches_run,
-    _optional_run,
-    _planning_template_hints,
     _resumable_implementation_run,
     _running_run_details,
     _running_runs,
-    _task_active_stage,
-    _task_with_sidecars,
 )
+from taskledger.services.task_collections import _build_todo_gate_report
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_queries import (
+    dependency_blockers as _dependency_blockers,
+)
+from taskledger.services.task_queries import (
+    optional_run as _optional_run,
+)
+from taskledger.services.task_views import _task_active_stage, _task_with_sidecars
 from taskledger.services.validation import build_validation_gate_report
 from taskledger.services.worker_pipeline import determine_next_worker_step
 from taskledger.services.worker_pipeline_config import load_worker_pipeline_config

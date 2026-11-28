@@ -33,8 +33,31 @@ from taskledger.domain.states import (
     require_transition,
 )
 from taskledger.errors import LaunchError, LockConflict
-from taskledger.ids import next_project_id
-from taskledger.services import tasks as _tasks
+from taskledger.ids import next_project_id, slugify_project_ref
+from taskledger.services.run_store import (
+    _current_lock,
+    _release_lock,
+    _resumable_implementation_run,
+    _stale_lock_error,
+)
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_events import default_actor as _default_actor
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_policy import enforce_decision as _enforce_decision
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
+from taskledger.services.task_queries import (
+    _latest_plan_or_none,
+)
+from taskledger.services.task_queries import (
+    accepted_plan_record_or_none as _accepted_plan_record_or_none,
+)
+from taskledger.services.task_queries import optional_run as _optional_run
+from taskledger.services.task_views import (
+    _active_task_payload,
+    _lifecycle_payload,
+    _summary_line,
+    _task_with_sidecars,
+)
 from taskledger.storage.locks import lock_is_expired
 from taskledger.storage.task_identity import TaskAllocation
 from taskledger.storage.task_index import list_task_summaries
@@ -71,11 +94,11 @@ def _allocate_task_identity(paths: TaskledgerStoragePaths) -> TaskAllocation:
 
 def _actor_for_active_task(actor_type: str) -> ActorRef:
     if actor_type not in {"agent", "user", "system"}:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Unsupported actor type: {actor_type}",
             EXIT_CODE_BAD_INPUT,
         )
-    base = _tasks._default_actor()
+    base = _default_actor()
     return replace(
         base,
         actor_type=cast(Literal["agent", "user", "system"], actor_type),
@@ -89,7 +112,7 @@ def _ensure_active_switch_allowed(
     force: bool,
     reason: str | None,
 ) -> None:
-    lock = _tasks._current_lock(workspace_root, task_id)
+    lock = _current_lock(workspace_root, task_id)
     if lock is None or lock_is_expired(lock):
         return
     if force and reason and reason.strip():
@@ -157,18 +180,16 @@ def _infer_uncancel_target(
     workspace_root: Path,
     task: TaskRecord,
 ) -> TaskStatusStage:
-    validation_run = _tasks._optional_run(
-        workspace_root, task, task.latest_validation_run
-    )
+    validation_run = _optional_run(workspace_root, task, task.latest_validation_run)
     if (
         validation_run is not None
         and validation_run.run_type == "validation"
         and validation_run.status in {"failed", "blocked"}
         and validation_run.result in {"failed", "blocked"}
-        and _tasks._accepted_plan_record_or_none(workspace_root, task) is not None
+        and _accepted_plan_record_or_none(workspace_root, task) is not None
     ):
         return "failed_validation"
-    implementation_run = _tasks._optional_run(
+    implementation_run = _optional_run(
         workspace_root,
         task,
         task.latest_implementation_run,
@@ -179,9 +200,9 @@ def _infer_uncancel_target(
         and implementation_run.status == "finished"
     ):
         return "implemented"
-    if _tasks._accepted_plan_record_or_none(workspace_root, task) is not None:
+    if _accepted_plan_record_or_none(workspace_root, task) is not None:
         return "approved"
-    latest_plan = _tasks._latest_plan_or_none(workspace_root, task.id)
+    latest_plan = _latest_plan_or_none(workspace_root, task.id)
     if latest_plan is not None and latest_plan.status == "proposed":
         return "plan_review"
     return "draft"
@@ -195,22 +216,22 @@ def _validate_uncancel_target(
     if target == "draft":
         return
     if target == "plan_review":
-        latest_plan = _tasks._latest_plan_or_none(workspace_root, task.id)
+        latest_plan = _latest_plan_or_none(workspace_root, task.id)
         if latest_plan is None or latest_plan.status != "proposed":
-            raise _tasks._cli_error(
+            raise _cli_error(
                 "Uncancel to plan_review requires a proposed plan.",
                 EXIT_CODE_INVALID_TRANSITION,
             )
         return
     if target == "approved":
-        if _tasks._accepted_plan_record_or_none(workspace_root, task) is None:
-            raise _tasks._cli_error(
+        if _accepted_plan_record_or_none(workspace_root, task) is None:
+            raise _cli_error(
                 "Uncancel to approved requires an accepted plan record.",
                 EXIT_CODE_INVALID_TRANSITION,
             )
         return
     if target == "implemented":
-        implementation_run = _tasks._optional_run(
+        implementation_run = _optional_run(
             workspace_root,
             task,
             task.latest_implementation_run,
@@ -220,17 +241,15 @@ def _validate_uncancel_target(
             or implementation_run.run_type != "implementation"
             or implementation_run.status != "finished"
         ):
-            raise _tasks._cli_error(
+            raise _cli_error(
                 ("Uncancel to implemented requires a finished implementation run."),
                 EXIT_CODE_INVALID_TRANSITION,
             )
         return
     if target == "failed_validation":
-        validation_run = _tasks._optional_run(
-            workspace_root, task, task.latest_validation_run
-        )
-        if _tasks._accepted_plan_record_or_none(workspace_root, task) is None:
-            raise _tasks._cli_error(
+        validation_run = _optional_run(workspace_root, task, task.latest_validation_run)
+        if _accepted_plan_record_or_none(workspace_root, task) is None:
+            raise _cli_error(
                 "Uncancel to failed_validation requires an accepted plan record.",
                 EXIT_CODE_INVALID_TRANSITION,
             )
@@ -240,7 +259,7 @@ def _validate_uncancel_target(
             or validation_run.status not in {"failed", "blocked"}
             or validation_run.result not in {"failed", "blocked"}
         ):
-            raise _tasks._cli_error(
+            raise _cli_error(
                 (
                     "Uncancel to failed_validation requires a failed or blocked "
                     "validation run."
@@ -248,7 +267,7 @@ def _validate_uncancel_target(
                 EXIT_CODE_INVALID_TRANSITION,
             )
         return
-    raise _tasks._cli_error(f"Invalid uncancel target: {target}", EXIT_CODE_BAD_INPUT)
+    raise _cli_error(f"Invalid uncancel target: {target}", EXIT_CODE_BAD_INPUT)
 
 
 def _uncancel_resumable_implementation_error(
@@ -289,7 +308,7 @@ def create_task(
     owner: str | None = None,
 ) -> TaskRecord:
     paths = require_mutable_v2_layout(workspace_root)
-    task_slug = _tasks._unique_slug(list_task_summaries(paths), slug or title)
+    task_slug = _unique_slug(list_task_summaries(paths), slug or title)
     allocation = _allocate_task_identity(paths)
     task = TaskRecord(
         id=allocation.task_id,
@@ -297,13 +316,13 @@ def create_task(
         slug=task_slug,
         title=title,
         body=description.strip(),
-        description_summary=_tasks._summary_line(description),
+        description_summary=_summary_line(description),
         priority=priority,
         labels=tuple(dict.fromkeys(labels)),
         owner=owner,
     )
     save_task_from_paths(paths, task)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "task.created",
@@ -326,17 +345,17 @@ def create_follow_up_task(
     reason: str | None = None,
 ) -> dict[str, object]:
     paths = require_mutable_v2_layout(workspace_root)
-    parent = _tasks._task_with_sidecars(
+    parent = _task_with_sidecars(
         workspace_root,
         resolve_task(workspace_root, parent_ref),
     )
-    _tasks._ensure_not_archived(parent, operation="create follow-up for")
+    _ensure_not_archived(parent, operation="create follow-up for")
     if parent.status_stage != "done":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Follow-up tasks require a done parent task.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    task_slug = _tasks._unique_slug(list_task_summaries(paths), slug or title)
+    task_slug = _unique_slug(list_task_summaries(paths), slug or title)
     body = _follow_up_description(parent, description=description, reason=reason)
     copied_links = _copy_follow_up_links(
         parent.file_links,
@@ -350,7 +369,7 @@ def create_follow_up_task(
         slug=task_slug,
         title=title,
         body=body,
-        description_summary=_tasks._summary_line(body),
+        description_summary=_summary_line(body),
         labels=tuple(dict.fromkeys((*labels, "follow-up"))),
         file_links=copied_links,
         parent_task_id=parent.id,
@@ -360,7 +379,7 @@ def create_follow_up_task(
     save_task_from_paths(paths, child)
     if copied_links:
         save_links(workspace_root, LinkCollection(task_id=child.id, links=copied_links))
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         parent.id,
         "task.follow_up.created",
@@ -371,7 +390,7 @@ def create_follow_up_task(
             "reason": reason,
         },
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         child.id,
         "task.created",
@@ -439,11 +458,11 @@ def record_completed_task(
     acquire locks or activate the task.
     """
     if not title.strip():
-        raise _tasks._cli_error("Title must not be empty.", EXIT_CODE_BAD_INPUT)
+        raise _cli_error("Title must not be empty.", EXIT_CODE_BAD_INPUT)
     if not summary.strip():
-        raise _tasks._cli_error("Summary must not be empty.", EXIT_CODE_BAD_INPUT)
+        raise _cli_error("Summary must not be empty.", EXIT_CODE_BAD_INPUT)
     if not changes and not evidence and not allow_empty_record:
-        raise _tasks._cli_error(
+        raise _cli_error(
             (
                 "At least one --change or --evidence is required. "
                 'Use --allow-empty-record --reason "..." to record '
@@ -452,29 +471,21 @@ def record_completed_task(
             EXIT_CODE_BAD_INPUT,
         )
     if allow_empty_record and not (reason or "").strip():
-        raise _tasks._cli_error(
-            "--allow-empty-record requires --reason.", EXIT_CODE_BAD_INPUT
-        )
+        raise _cli_error("--allow-empty-record requires --reason.", EXIT_CODE_BAD_INPUT)
     # Validate change inputs
     for raw_path, raw_kind, raw_summary in changes:
         if not raw_path.strip():
-            raise _tasks._cli_error(
-                "Change path must not be empty.", EXIT_CODE_BAD_INPUT
-            )
+            raise _cli_error("Change path must not be empty.", EXIT_CODE_BAD_INPUT)
         if not raw_kind.strip():
-            raise _tasks._cli_error(
-                "Change kind must not be empty.", EXIT_CODE_BAD_INPUT
-            )
+            raise _cli_error("Change kind must not be empty.", EXIT_CODE_BAD_INPUT)
         if not raw_summary.strip():
-            raise _tasks._cli_error(
-                "Change summary must not be empty.", EXIT_CODE_BAD_INPUT
-            )
+            raise _cli_error("Change summary must not be empty.", EXIT_CODE_BAD_INPUT)
 
     paths = require_mutable_v2_layout(workspace_root)
-    task_slug = _tasks._unique_slug(list_task_summaries(paths), slug or title)
+    task_slug = _unique_slug(list_task_summaries(paths), slug or title)
     now = utc_now_iso()
-    resolved_completed_by = completed_by or _tasks._default_actor()
-    resolved_recorded_by = recorded_by or _tasks._default_actor()
+    resolved_completed_by = completed_by or _default_actor()
+    resolved_recorded_by = recorded_by or _default_actor()
 
     allocation = _allocate_task_identity(paths)
     task = TaskRecord(
@@ -483,7 +494,7 @@ def record_completed_task(
         slug=task_slug,
         title=title.strip(),
         body=(description or "").strip(),
-        description_summary=_tasks._summary_line(description or title),
+        description_summary=_summary_line(description or title),
         labels=tuple(dict.fromkeys(labels)),
         owner=owner,
         status_stage="done",
@@ -565,13 +576,13 @@ def record_completed_task(
     )
     save_task(workspace_root, updated)
 
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "task.created",
         {"slug": task.slug, "title": task.title, "task_type": "recorded"},
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "task.recorded",
@@ -582,20 +593,20 @@ def record_completed_task(
         },
     )
     for cid in change_ids:
-        _tasks._append_event(
+        _append_event(
             workspace_root,
             task.id,
             "change.logged",
             {"change_id": cid},
         )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "implementation.finished",
         {"run_id": impl_run.run_id, "recorded": True},
     )
     if validation_run is not None:
-        _tasks._append_event(
+        _append_event(
             workspace_root,
             task.id,
             "validation.finished",
@@ -629,12 +640,12 @@ def activate_task(
     force: bool = False,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, ref)
-    _tasks._ensure_not_archived(task, operation="activate")
+    _ensure_not_archived(task, operation="activate")
     previous = load_active_task_state(workspace_root)
     previous_task_id = previous.task_id if previous is not None else None
     previous_task_uuid = previous.task_uuid if previous is not None else None
     if previous_task_id == task.id and previous is not None:
-        return _tasks._active_task_payload(
+        return _active_task_payload(
             workspace_root,
             task,
             state=previous,
@@ -658,7 +669,7 @@ def activate_task(
     )
     save_active_task_state(workspace_root, state)
     if previous_task_id is not None:
-        _tasks._append_event(
+        _append_event(
             workspace_root,
             previous_task_id,
             "task.deactivated",
@@ -669,7 +680,7 @@ def activate_task(
                 "forced": force,
             },
         )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "task.activated",
@@ -680,7 +691,7 @@ def activate_task(
             "forced": force,
         },
     )
-    return _tasks._active_task_payload(
+    return _active_task_payload(
         workspace_root,
         task,
         state=state,
@@ -729,7 +740,7 @@ def clear_active_task(
                 "Forced deactivation of a missing active task requires a reason."
             )
         clear_active_task_state(workspace_root)
-        _tasks._append_event(
+        _append_event(
             workspace_root,
             state.task_id,
             "repair.active_task_cleared",
@@ -762,13 +773,13 @@ def clear_active_task(
 
     task = storage_resolve_active_task(workspace_root)
     clear_active_task_state(workspace_root)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "task.deactivated",
         {"reason": reason, "forced": force, "actor_type": actor_type},
     )
-    return _tasks._active_task_payload(
+    return _active_task_payload(
         workspace_root,
         task,
         state=state,
@@ -791,9 +802,9 @@ def edit_task(
     add_notes: tuple[str, ...] = (),
 ) -> TaskRecord:
     task = resolve_task(workspace_root, ref)
-    _tasks._ensure_not_archived(task, operation="edit")
-    _tasks._enforce_decision(
-        metadata_edit_decision(task, _tasks._current_lock(workspace_root, task.id))
+    _ensure_not_archived(task, operation="edit")
+    _enforce_decision(
+        metadata_edit_decision(task, _current_lock(workspace_root, task.id))
     )
     labels = [item for item in task.labels if item not in set(remove_labels)]
     for label in add_labels:
@@ -805,7 +816,7 @@ def edit_task(
         title=title or task.title,
         body=description.strip() if description is not None else task.body,
         description_summary=(
-            _tasks._summary_line(description)
+            _summary_line(description)
             if description is not None
             else task.description_summary
         ),
@@ -816,7 +827,7 @@ def edit_task(
         updated_at=utc_now_iso(),
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "task.updated",
@@ -832,7 +843,7 @@ def cancel_task(
     reason: str | None = None,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, ref)
-    _tasks._ensure_not_archived(task, operation="cancel")
+    _ensure_not_archived(task, operation="cancel")
     require_transition(task.status_stage, "cancelled")
     from taskledger.storage.locks import read_lock
     from taskledger.storage.task_store import task_lock_path
@@ -840,7 +851,7 @@ def cancel_task(
     lock_path = task_lock_path(resolve_v2_paths(workspace_root), task.id)
     lock = read_lock(lock_path)
     if lock is not None:
-        _tasks._release_lock(
+        _release_lock(
             workspace_root,
             task=task,
             expected_stage=lock.stage,
@@ -852,13 +863,13 @@ def cancel_task(
         task = resolve_task(workspace_root, ref)
     updated = replace(task, status_stage="cancelled", updated_at=utc_now_iso())
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "task.cancelled",
         {"reason": reason},
     )
-    return _tasks._lifecycle_payload(
+    return _lifecycle_payload(
         "task cancel",
         updated,
         warnings=[],
@@ -876,38 +887,38 @@ def uncancel_task(
     allow_agent_uncancel: bool = False,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, ref)
-    _tasks._ensure_not_archived(task, operation="uncancel")
+    _ensure_not_archived(task, operation="uncancel")
     if task.status_stage != "cancelled":
-        resumable_run = _tasks._resumable_implementation_run(
+        resumable_run = _resumable_implementation_run(
             workspace_root,
             task,
-            lock=_tasks._current_lock(workspace_root, task.id),
+            lock=_current_lock(workspace_root, task.id),
         )
         if resumable_run is not None and task.status_stage == "implementing":
             raise _uncancel_resumable_implementation_error(task, resumable_run)
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Only cancelled tasks can be uncancelled.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    lock = _tasks._current_lock(workspace_root, task.id)
+    lock = _current_lock(workspace_root, task.id)
     if lock is not None:
         if lock_is_expired(lock):
-            raise _tasks._stale_lock_error(task.id, lock)
-        raise _tasks._cli_error(
+            raise _stale_lock_error(task.id, lock)
+        raise _cli_error(
             "Cancelled task has an active lock; repair the lock first.",
             EXIT_CODE_LOCK_CONFLICT,
         )
     uncancel_reason = reason.strip()
     if not uncancel_reason:
-        raise _tasks._cli_error("Uncancel requires --reason.", EXIT_CODE_BAD_INPUT)
-    resolved_actor = actor or _tasks._default_actor()
+        raise _cli_error("Uncancel requires --reason.", EXIT_CODE_BAD_INPUT)
+    resolved_actor = actor or _default_actor()
     if resolved_actor.actor_type == "system":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "System actors cannot uncancel tasks.",
             EXIT_CODE_BAD_INPUT,
         )
     if resolved_actor.actor_type != "user" and not allow_agent_uncancel:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Agent uncancel requires --allow-agent-uncancel and --reason.",
             EXIT_CODE_APPROVAL_REQUIRED,
         )
@@ -917,14 +928,14 @@ def uncancel_task(
         else normalize_task_status_stage(target_stage)
     )
     if target in ACTIVE_TASK_STAGES or target in {"done", "cancelled"}:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Invalid uncancel target: {target}",
             EXIT_CODE_BAD_INPUT,
         )
     _validate_uncancel_target(workspace_root, task, target)
     updated = replace(task, status_stage=target, updated_at=utc_now_iso())
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "task.uncancelled",
@@ -935,9 +946,7 @@ def uncancel_task(
             "actor": resolved_actor.to_dict(),
         },
     )
-    return _tasks._lifecycle_payload(
-        "task uncancel", updated, warnings=[], changed=True
-    )
+    return _lifecycle_payload("task uncancel", updated, warnings=[], changed=True)
 
 
 def close_task(
@@ -947,27 +956,38 @@ def close_task(
     note: str | None = None,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, ref)
-    _tasks._ensure_not_archived(task, operation="close")
+    _ensure_not_archived(task, operation="close")
     if task.status_stage != "done":
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Only done tasks can be closed via task close.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     if task.closed_at is not None:
-        return _tasks._lifecycle_payload("task close", task, warnings=[], changed=False)
+        return _lifecycle_payload("task close", task, warnings=[], changed=False)
     closed_at = utc_now_iso()
     updated = replace(
         task,
         closed_at=closed_at,
-        closed_by=_tasks._default_actor(),
+        closed_by=_default_actor(),
         closure_note=note,
         updated_at=closed_at,
     )
     save_task(workspace_root, updated)
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         updated.id,
         "task.closed",
         {"closed_at": closed_at, "note": note},
     )
-    return _tasks._lifecycle_payload("task close", updated, warnings=[], changed=True)
+    return _lifecycle_payload("task close", updated, warnings=[], changed=True)
+
+
+def _unique_slug(existing: list, value: str) -> str:
+    base = slugify_project_ref(value, empty="task")
+    taken = {item.slug for item in existing}
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base}-{suffix}" in taken:
+        suffix += 1
+    return f"{base}-{suffix}"

@@ -251,7 +251,7 @@ def test_direct_uuid_task_show_reports_broken_parent_without_scanning_tasks(
 ) -> None:
     import taskledger.storage.task_identity as identity_module
     import taskledger.storage.task_store as task_store_module
-    from taskledger.services.tasks import show_task
+    from taskledger.api.tasks import show_task
 
     init_workspace(tmp_path)
     task_uuid = "00dc6acf-ac25-76b7-9c95-3e6e51ff322d"

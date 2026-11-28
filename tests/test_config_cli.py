@@ -7,6 +7,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from taskledger.cli import app
+from taskledger.storage.project_config import REMOVED_PROJECT_CONFIG_KEYS
 
 
 def _make_runner() -> CliRunner:
@@ -111,6 +112,7 @@ def test_config_keys_lists_known_paths(tmp_path: Path) -> None:
     assert "prompt_profiles.<profile>.plan_body_detail" in key_names
     assert "prompt_profiles.<profile>.question_policy" in key_names
     assert "default_memory_update_mode" not in key_names
+    assert key_names.isdisjoint(REMOVED_PROJECT_CONFIG_KEYS)
     assert "artifact_max_bytes" in key_names
 
 

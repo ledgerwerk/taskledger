@@ -9,7 +9,7 @@ import pytest
 
 from taskledger.api.handoff import create_handoff, list_all_handoffs
 from taskledger.api.project import init_project
-from taskledger.api.tasks import create_task
+from taskledger.api.tasks import add_todo, create_task
 from taskledger.domain.models import (
     ActiveActorState,
     ActiveHarnessState,
@@ -24,7 +24,6 @@ from taskledger.services.handoff_lifecycle import (
     release_handoff,
     retarget_handoff,
 )
-from taskledger.services.tasks import add_todo
 from taskledger.storage.task_store import (
     resolve_handoff,
     resolve_v2_paths,

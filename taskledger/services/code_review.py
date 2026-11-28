@@ -15,7 +15,12 @@ from taskledger.domain.states import (
 from taskledger.errors import LaunchError
 from taskledger.ids import next_project_id
 from taskledger.services import command_runner
-from taskledger.services import tasks as _tasks
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_events import default_actor as _default_actor
+from taskledger.services.task_events import default_harness as _default_harness
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
+from taskledger.services.task_views import _summary_line
 from taskledger.services.worker_pipeline import resolve_worker_pipeline_step
 from taskledger.storage.task_store import (
     list_code_reviews,
@@ -52,17 +57,15 @@ def record_code_review(
     harness: HarnessRef | None = None,
 ) -> CodeReviewRecord:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="record code review on")
+    _ensure_not_archived(task, operation="record code review on")
     if task.status_stage not in ALLOWED_REVIEW_STAGES:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Code review can be recorded only during implementing, implemented, "
             "validating, failed_validation, or done stages.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     if not body.strip():
-        raise _tasks._cli_error(
-            "Code review summary must not be empty.", EXIT_CODE_BAD_INPUT
-        )
+        raise _cli_error("Code review summary must not be empty.", EXIT_CODE_BAD_INPUT)
 
     handoff = None
     if handoff_id:
@@ -71,14 +74,14 @@ def record_code_review(
             handoff.mode != "review"
             or handoff.context_for not in ALLOWED_WORKER_REVIEW_CONTEXTS
         ):
-            raise _tasks._cli_error(
+            raise _cli_error(
                 f"{handoff.handoff_id} is an {handoff.mode} handoff (context_for={handoff.context_for or 'none'}). "  # noqa: E501
                 "It cannot be used as independent review evidence. Create a review handoff with "  # noqa: E501
                 "taskledger handoff create --mode review --for code-reviewer --run RUN_ID.",  # noqa: E501
                 EXIT_CODE_INVALID_TRANSITION,
             )
         if handoff.status != "claimed":
-            raise _tasks._cli_error(
+            raise _cli_error(
                 f"Review handoff {handoff.handoff_id} must be claimed before recording review evidence.",  # noqa: E501
                 EXIT_CODE_INVALID_TRANSITION,
             )
@@ -91,18 +94,18 @@ def record_code_review(
         or task.latest_implementation_run
     )
     if effective_run_id is None:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "Task does not have an implementation run to attach review evidence.",
             EXIT_CODE_MISSING,
         )
     if handoff is not None and run_id is not None and run_id != handoff.focus_run_id:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Review handoff {handoff.handoff_id} is focused on {handoff.focus_run_id}, not {run_id}.",  # noqa: E501
             EXIT_CODE_BAD_INPUT,
         )
     run = resolve_run(workspace_root, task.id, effective_run_id)
     if run.run_type != "implementation":
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Run {run.run_id} is {run.run_type}, not implementation.",
             EXIT_CODE_INVALID_TRANSITION,
         )
@@ -150,8 +153,8 @@ def record_code_review(
         source=source,
         body=body.strip(),
         summary=_normalize_summary(summary, body),
-        reviewer=actor if actor is not None else _tasks._default_actor(),
-        harness=harness if harness is not None else _tasks._default_harness(),
+        reviewer=actor if actor is not None else _default_actor(),
+        harness=harness if harness is not None else _default_harness(),
         worker_step_id=worker_step_id,
         handoff_id=handoff_id,
         snapshot_drift=snapshot_drift,
@@ -165,7 +168,7 @@ def record_code_review(
     )
     save_code_review(workspace_root, review)
     save_task(workspace_root, replace(task, updated_at=utc_now_iso()))
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "code_review.recorded",
@@ -184,7 +187,7 @@ def list_code_review_records(
     workspace_root: Path, task_ref: str
 ) -> list[CodeReviewRecord]:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="list code reviews on")
+    _ensure_not_archived(task, operation="list code reviews on")
     return list_code_reviews(workspace_root, task.id)
 
 
@@ -194,14 +197,14 @@ def show_code_review(
     review_ref: str,
 ) -> CodeReviewRecord:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="show code review on")
+    _ensure_not_archived(task, operation="show code review on")
     return resolve_code_review(workspace_root, task.id, review_ref)
 
 
 def _normalize_review_result(value: str) -> ReviewResult:
     normalized = value.strip().lower()
     if normalized not in {"pass", "fail", "blocked"}:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Unsupported code review result: {value}",
             EXIT_CODE_BAD_INPUT,
         )
@@ -210,7 +213,7 @@ def _normalize_review_result(value: str) -> ReviewResult:
 
 def _resolve_review_source(*, from_git: bool, commit: str | None) -> ReviewSource:
     if commit is not None and not commit.strip():
-        raise _tasks._cli_error("Git commit must not be empty.", EXIT_CODE_BAD_INPUT)
+        raise _cli_error("Git commit must not be empty.", EXIT_CODE_BAD_INPUT)
     if commit is not None:
         return "commit"
     if from_git:
@@ -221,12 +224,12 @@ def _resolve_review_source(*, from_git: bool, commit: str | None) -> ReviewSourc
 def _validate_worker_step(workspace_root: Path, worker_step_id: str) -> None:
     _, step = resolve_worker_pipeline_step(workspace_root, worker_step_id)
     if step.lifecycle_stage != "review":
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Worker step {worker_step_id} is {step.lifecycle_stage}, not review.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     if step.base_context not in ALLOWED_WORKER_REVIEW_CONTEXTS:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Worker step {worker_step_id} uses unsupported review context "
             f"{step.base_context}.",
             EXIT_CODE_BAD_INPUT,
@@ -248,12 +251,12 @@ def _validate_handoff(
         handoff.mode != "review"
         or handoff.context_for not in ALLOWED_WORKER_REVIEW_CONTEXTS
     ):
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"{handoff.handoff_id} is not a claimed review handoff; use --mode review.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     if handoff.status != "claimed":
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Review handoff {handoff.handoff_id} is {handoff.status}; claim it before recording review evidence.",  # noqa: E501
             EXIT_CODE_INVALID_TRANSITION,
         )
@@ -262,7 +265,7 @@ def _validate_handoff(
         and effective_run_id
         and handoff.focus_run_id != effective_run_id
     ):
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Review handoff {handoff.handoff_id} is focused on {handoff.focus_run_id}, not {effective_run_id}.",  # noqa: E501
             EXIT_CODE_BAD_INPUT,
         )
@@ -278,7 +281,7 @@ def _validate_handoff(
             )
         )
     ):
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Review handoff {handoff.handoff_id} is claimed by {handoff.claimed_by.actor_name} in session {handoff.claimed_by.session_id}; reviewer identity does not match.",  # noqa: E501
             EXIT_CODE_BAD_INPUT,
         )
@@ -293,13 +296,13 @@ def _validate_handoff(
             )
         )
     ):
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Review handoff {handoff.handoff_id} is claimed in harness {handoff.claimed_in_harness.name}/{handoff.claimed_in_harness.session_id}; reviewer harness does not match.",  # noqa: E501
             EXIT_CODE_BAD_INPUT,
         )
 
     if handoff.task_id != task_id:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Handoff {handoff_id} belongs to {handoff.task_id}, not {task_id}.",
             EXIT_CODE_BAD_INPUT,
         )
@@ -308,7 +311,7 @@ def _validate_handoff(
         and handoff.worker_step_id is not None
         and handoff.worker_step_id != worker_step_id
     ):
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Handoff {handoff_id} is bound to worker step "
             f"{handoff.worker_step_id}, not {worker_step_id}.",
             EXIT_CODE_BAD_INPUT,
@@ -436,11 +439,11 @@ def _dedupe_preserving_order(items: list[str]) -> list[str]:
 
 def _normalize_summary(summary: str | None, body: str) -> str | None:
     if summary is not None and summary.strip():
-        return _tasks._summary_line(summary.strip())
+        return _summary_line(summary.strip())
     first_line = next((line.strip() for line in body.splitlines() if line.strip()), "")
     if not first_line:
         return None
-    return _tasks._summary_line(first_line)
+    return _summary_line(first_line)
 
 
 def _optional_string(value: object) -> str | None:

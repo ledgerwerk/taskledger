@@ -7,6 +7,7 @@ tasks.py re-exports them for backward compatibility.
 from __future__ import annotations
 
 import shlex
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,11 +16,28 @@ from taskledger.domain.policies import (
     implementation_mutation_decision,
     plan_command_decision,
 )
-from taskledger.domain.states import EXIT_CODE_BAD_INPUT, EXIT_CODE_INVALID_TRANSITION
+from taskledger.domain.states import (
+    EXIT_CODE_BAD_INPUT,
+    EXIT_CODE_GENERIC_FAILURE,
+    EXIT_CODE_INVALID_TRANSITION,
+)
 from taskledger.errors import LaunchError
 from taskledger.ids import next_project_id
 from taskledger.services import command_runner
-from taskledger.services import tasks as _tasks
+from taskledger.services.command_runner import (
+    _command_output,
+    _command_summary,
+    _write_command_artifact,
+)
+from taskledger.services.run_store import (
+    _lock_for_mutation,
+    _require_run,
+    _require_running_run,
+)
+from taskledger.services.task_events import append_task_event as _append_event
+from taskledger.services.task_policy import cli_error as _cli_error
+from taskledger.services.task_policy import enforce_decision as _enforce_decision
+from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
 from taskledger.storage.events import load_events
 from taskledger.storage.task_store import (
     list_changes,
@@ -30,6 +48,49 @@ from taskledger.storage.task_store import (
     save_task,
 )
 from taskledger.timeutils import utc_now_iso
+
+
+def _git_change_state(workspace_root: Path) -> dict[str, str]:
+    inside = _run_command(
+        workspace_root,
+        ("git", "rev-parse", "--is-inside-work-tree"),
+        not_git_message="Git change scan requires a Git work tree.",
+    )
+    if inside.strip() != "true":
+        raise _cli_error(
+            "Git change scan requires a Git work tree.", EXIT_CODE_BAD_INPUT
+        )
+    branch = _run_command(workspace_root, ("git", "branch", "--show-current")).strip()
+    status = _run_command(workspace_root, ("git", "status", "--short")).strip()
+    diff_stat = _run_command(workspace_root, ("git", "diff", "--stat")).strip()
+    return {
+        "branch": branch or "(detached)",
+        "status": status,
+        "diff_stat": diff_stat,
+    }
+
+
+def _run_command(
+    workspace_root: Path,
+    argv: tuple[str, ...],
+    *,
+    not_git_message: str | None = None,
+) -> str:
+    completed = subprocess.run(
+        list(argv),
+        cwd=workspace_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode == 0:
+        return completed.stdout
+    if not_git_message and "not a git repository" in completed.stderr.lower():
+        raise _cli_error(not_git_message, EXIT_CODE_BAD_INPUT)
+    raise _cli_error(
+        completed.stderr.strip() or f"Command failed: {' '.join(argv)}",
+        EXIT_CODE_GENERIC_FAILURE,
+    )
 
 
 def add_change(
@@ -48,17 +109,17 @@ def add_change(
     artifact_refs: tuple[str, ...] = (),
 ) -> CodeChangeRecord:
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="record changes on")
-    run = _tasks._require_running_run(
+    _ensure_not_archived(task, operation="record changes on")
+    run = _require_running_run(
         workspace_root,
         task,
         task.latest_implementation_run,
         expected_type="implementation",
     )
-    _tasks._enforce_decision(
+    _enforce_decision(
         implementation_mutation_decision(
             task,
-            _tasks._lock_for_mutation(workspace_root, task.id),
+            _lock_for_mutation(workspace_root, task.id),
             run=run,
             action="record code changes",
         )
@@ -98,7 +159,7 @@ def add_change(
             updated_at=utc_now_iso(),
         ),
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "change.logged",
@@ -115,11 +176,11 @@ def scan_changes(
     summary: str,
 ) -> CodeChangeRecord:
     if not from_git:
-        raise _tasks._cli_error(
+        raise _cli_error(
             "scan-changes currently requires --from-git.",
             EXIT_CODE_BAD_INPUT,
         )
-    git_state = _tasks._git_change_state(workspace_root)
+    git_state = _git_change_state(workspace_root)
     diff_stat = "\n".join(
         [
             f"branch: {git_state['branch']}",
@@ -150,21 +211,19 @@ def run_planning_command(
     from taskledger.services.agent_logging import record_managed_shell_command
 
     if not argv:
-        raise _tasks._cli_error(
-            "plan command requires a command to run.", EXIT_CODE_BAD_INPUT
-        )
+        raise _cli_error("plan command requires a command to run.", EXIT_CODE_BAD_INPUT)
     task = resolve_task(workspace_root, task_ref)
-    _tasks._ensure_not_archived(task, operation="run planning command on")
-    run = _tasks._require_running_run(
+    _ensure_not_archived(task, operation="run planning command on")
+    run = _require_running_run(
         workspace_root,
         task,
         task.latest_planning_run,
         expected_type="planning",
     )
-    _tasks._enforce_decision(
+    _enforce_decision(
         plan_command_decision(
             task,
-            _tasks._lock_for_mutation(workspace_root, task.id),
+            _lock_for_mutation(workspace_root, task.id),
             run=run,
         )
     )
@@ -185,17 +244,17 @@ def run_planning_command(
         stderr=completed.stderr,
         command_cwd=execution_cwd,
     )
-    output = _tasks._command_output(argv, completed.stdout, completed.stderr)
+    output = _command_output(argv, completed.stdout, completed.stderr)
     artifact_result = None
     if len(output) > 4000 or output.count("\n") > 50:
-        artifact_result = _tasks._write_command_artifact(
+        artifact_result = _write_command_artifact(
             workspace_root,
             task.id,
             run.run_id,
             output,
         )
     artifact_ref = artifact_result.ref if artifact_result is not None else None
-    summary = _tasks._command_summary(
+    summary = _command_summary(
         argv, completed.returncode, artifact_ref, artifact_result
     )
     updated_run = replace(
@@ -208,7 +267,7 @@ def run_planning_command(
         workspace_root,
         replace(task, updated_at=utc_now_iso()),
     )
-    _tasks._append_event(
+    _append_event(
         workspace_root,
         task.id,
         "plan.command",
@@ -257,9 +316,9 @@ def show_task_run(
             selected_run_id = task.latest_validation_run
         else:
             selected_run_id = task.latest_planning_run
-    run = _tasks._require_run(workspace_root, task, selected_run_id)
+    run = _require_run(workspace_root, task, selected_run_id)
     if run.run_type != run_type:
-        raise _tasks._cli_error(
+        raise _cli_error(
             f"Run {run.run_id} is {run.run_type}, not {run_type}.",
             EXIT_CODE_INVALID_TRANSITION,
         )

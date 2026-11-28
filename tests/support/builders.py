@@ -2,22 +2,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from taskledger.services.tasks import (
-    activate_task,
+from taskledger.api.plans import approve_plan, propose_plan, start_planning
+from taskledger.api.questions import add_question, answer_question
+from taskledger.api.task_runs import (
     add_change,
-    add_question,
     add_validation_check,
-    answer_question,
-    approve_plan,
-    create_task,
     finish_implementation,
     finish_validation,
-    propose_plan,
-    set_todo_done,
     start_implementation,
-    start_planning,
     start_validation,
 )
+from taskledger.api.tasks import activate_task, create_task, set_todo_done
 from tests.support.project import ensure_project_layout
 
 DEFAULT_PLAN_TEXT = """---

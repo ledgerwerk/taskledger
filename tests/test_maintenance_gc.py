@@ -9,10 +9,11 @@ import pytest
 from typer.testing import CliRunner
 
 from taskledger.api.maintenance import garbage_collect
+from taskledger.api.plans import start_planning
+from taskledger.api.tasks import create_task
 from taskledger.cli import app
 from taskledger.errors import LaunchError
 from taskledger.services.task_lifecycle import activate_task, record_completed_task
-from taskledger.services.tasks import create_task, start_planning
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.task_store import (
     list_runs_from_paths,

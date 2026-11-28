@@ -11,6 +11,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from taskledger.command_inventory import COMMAND_METADATA
 from taskledger.compat.ledgercore import (
     LEDGERCORE_REQUIREMENT,
     inspect_ledgercore_version,
@@ -110,47 +111,31 @@ def _resolve_commit(version: str) -> str | None:
 
 
 def collect_runtime_info() -> RuntimeInfo:
-    """Collect runtime provenance from the currently imported modules."""
+    """Collect runtime provenance without importing CLI command modules."""
     import taskledger
-    import taskledger.cli as cli_module
-    import taskledger.cli_migrate as migrate_module
 
     version = taskledger.__version__
-    commit = _resolve_commit(version)
+    package_file = Path(taskledger.__file__).resolve()
+    package_directory = package_file.parent
+    available_commands = tuple(
+        sorted(
+            path.split(" ", 1)[1]
+            for path in COMMAND_METADATA
+            if path.startswith("migrate ")
+        )
+    )
 
     ledgercore_info = inspect_ledgercore_version()
 
-    # Discover available migrate commands from the typer app
-    available_commands: list[str] = []
-    try:
-        from taskledger.cli_migrate import migrate_app
-
-        if hasattr(migrate_app, "registered_commands"):
-            for cmd in migrate_app.registered_commands:
-                if hasattr(cmd, "name") and cmd.name is not None:
-                    available_commands.append(str(cmd.name))
-        # Also check for commands registered via callback
-        if hasattr(migrate_app, "commands"):
-            available_commands.extend(migrate_app.commands.keys())
-    except (ImportError, AttributeError):
-        pass
-
-    # Fallback: known commands from the source
-    if not available_commands:
-        available_commands = ["inspect", "status", "plan", "apply"]
-
-    # Console script detection
     argv0 = sys.argv[0] if sys.argv else ""
-    console_script = ""
-    if "taskledger" in Path(argv0).name:
-        console_script = argv0
+    console_script = argv0 if "taskledger" in Path(argv0).name else ""
 
     return RuntimeInfo(
         taskledger_version=version,
-        taskledger_commit=commit,
-        taskledger_package_file=str(Path(taskledger.__file__).resolve()),
-        taskledger_cli_file=str(Path(cli_module.__file__).resolve()),
-        taskledger_migrate_file=str(Path(migrate_module.__file__).resolve()),
+        taskledger_commit=_resolve_commit(version),
+        taskledger_package_file=str(package_file),
+        taskledger_cli_file=str((package_directory / "cli.py").resolve()),
+        taskledger_migrate_file=str((package_directory / "cli_migrate.py").resolve()),
         python_executable=sys.executable,
         argv0=argv0,
         console_script=console_script,
@@ -162,7 +147,7 @@ def collect_runtime_info() -> RuntimeInfo:
         ledgercore_required=LEDGERCORE_REQUIREMENT,
         ledgercore_compatible=ledgercore_is_compatible(ledgercore_info),
         migration_contract_version=3,
-        available_migrate_commands=tuple(sorted(set(available_commands))),
+        available_migrate_commands=available_commands,
     )
 
 
