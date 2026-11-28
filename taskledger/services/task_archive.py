@@ -18,7 +18,7 @@ from taskledger.storage.task_store import (
     list_tasks_by_visibility,
     load_active_task_state,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_task,
     task_lock_path,
 )
@@ -50,7 +50,7 @@ def archive_task(
             "changed": False,
         }
 
-    lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
+    lock = read_lock(task_lock_path(resolve_taskledger_paths(workspace_root), task.id))
     if lock is not None and not lock_is_expired(lock):
         raise _cli_error(
             (

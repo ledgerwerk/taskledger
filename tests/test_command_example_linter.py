@@ -57,10 +57,6 @@ _SINGLE_TOKEN_COMMANDS = {
     "can",
     "next-action",
     "--task",
-    "search",
-    "grep",
-    "symbols",
-    "deps",
     "doctor",
     "snapshot",
     "tree",
@@ -86,6 +82,13 @@ _FORBIDDEN = [
     "taskledger link link",
     "taskledger link unlink",
     "taskledger actor whoami --json",
+    "taskledger search ",
+    "taskledger grep ",
+    "taskledger symbols ",
+    "taskledger deps ",
+    "taskledger plan approve",
+    "taskledger storage move",
+    "taskledger storage migration",
 ]
 
 

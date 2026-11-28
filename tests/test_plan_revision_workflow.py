@@ -15,7 +15,7 @@ from taskledger.storage.locks import read_lock
 from taskledger.storage.task_store import (
     list_runs,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 from tests.support.builders import init_workspace
@@ -126,9 +126,11 @@ def _setup_plan_review_task(tmp_path: Path) -> None:
 
 
 def _internal_plan_path(tmp_path: Path) -> Path:
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    matches = sorted(resolve_v2_paths(tmp_path).ledger_dir.glob("**/plan-v1.md"))
+    matches = sorted(
+        resolve_taskledger_paths(tmp_path).ledger_dir.glob("**/plan-v1.md")
+    )
     assert matches
     return matches[0]
 
@@ -294,7 +296,9 @@ def test_plan_export_round_trips_after_revision(tmp_path: Path) -> None:
         run for run in list_runs(tmp_path, task.id) if run.run_id == revision_run_id
     )
     assert revision_run.status == "finished"
-    assert read_lock(task_lock_path(resolve_v2_paths(tmp_path), task.id)) is None
+    assert read_lock(
+        task_lock_path(resolve_taskledger_paths(tmp_path), task.id)
+    ) is None
     assert task.status_stage == "plan_review"
     assert task.accepted_plan_version is None
 
@@ -347,7 +351,7 @@ def test_plan_amend_drops_criteria_and_todos_and_records_event(tmp_path: Path) -
     assert "RELEASE.md" in show_v1["result"]["plan"]["files"]
     assert "RELEASE.md" not in show_v2["result"]["plan"]["files"]
 
-    event_files = sorted(resolve_v2_paths(tmp_path).events_dir.glob("*.ndjson"))
+    event_files = sorted(resolve_taskledger_paths(tmp_path).events_dir.glob("*.ndjson"))
     assert event_files
     events = []
     for path in event_files:
@@ -512,7 +516,7 @@ def test_auto_revise_rejects_invalid_candidate_before_starting_run(
     _setup_plan_review_task(tmp_path)
     task = resolve_task(tmp_path, "plan-revision")
     runs_before = list_runs(tmp_path, task.id)
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), task.id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task.id)
     invalid_plan = tmp_path / "invalid-plan.md"
     invalid_plan.write_text("---\nacceptance_criteria: [\n---\n", encoding="utf-8")
 
@@ -638,7 +642,7 @@ def test_planning_run_entry_paths_preserve_harness_identity(
     assert revision_run.harness.name == harness_name
     assert revision_run.harness.session_id == "session-123"
 
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), task.id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task.id)
     lock = read_lock(lock_path)
     if entrypoint in {"start", "revise"}:
         assert lock is not None

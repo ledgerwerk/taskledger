@@ -28,7 +28,8 @@ PUBLIC_API_MODULES = (
     "taskledger.api.releases",
     "taskledger.api.storage",
     "taskledger.api.sync",
-    "taskledger.api.search",
+    "taskledger.api.repair",
+    "taskledger.api.maintenance",
 )
 
 
@@ -51,8 +52,8 @@ def test_skills_are_not_packaged_resources() -> None:
 
 # specmason: req=REQ-0016 ac=AC-0156
 # specmason: req=REQ-0016 ac=AC-0165
-def test_api_docs_mentions_all_task_first_command_groups() -> None:
-    api_text = (ROOT / "API.md").read_text(encoding="utf-8")
+def test_public_surface_mentions_core_task_first_command_groups() -> None:
+    public_surface = (ROOT / "docs" / "public_surface.md").read_text(encoding="utf-8")
     for name in (
         "task",
         "plan",
@@ -73,21 +74,21 @@ def test_api_docs_mentions_all_task_first_command_groups() -> None:
         "repair",
         "doctor",
     ):
-        assert f"`{name}`" in api_text
+        assert f"`{name}`" in public_surface
 
 
 # specmason: req=REQ-0016 ac=AC-0163
 def test_public_api_docs_match_module_exports() -> None:
-    api_text = (ROOT / "API.md").read_text(encoding="utf-8")
-    api_md = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
+    api_entry = (ROOT / "API.md").read_text(encoding="utf-8")
+    api_text = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
+    assert "docs/api.md" in api_entry
     for module_name in PUBLIC_API_MODULES:
         module = importlib.import_module(module_name)
         exported = getattr(module, "__all__", None)
         assert isinstance(exported, list), module_name
         assert all(isinstance(name, str) for name in exported), module_name
         for name in exported:
-            assert f"`{name}`" in api_text, f"API.md missing {module_name}.{name}"
-            assert f"`{name}`" in api_md, f"docs/api.md missing {module_name}.{name}"
+            assert f"`{name}`" in api_text, f"docs/api.md missing {module_name}.{name}"
 
 
 # specmason: req=REQ-0016 ac=AC-0165
@@ -149,8 +150,13 @@ def test_docs_define_agent_golden_path_and_advanced_surfaces() -> None:
     assert "derives top-level command names" in public_surface
     assert "41 registered command groups" not in public_surface
     assert "ledger fork/switch/adopt" in public_surface
-    assert "search`/`grep`/`symbols`/`deps`" in public_surface
+    assert "search`/`grep`/`symbols`/`deps`" not in public_surface
     assert "## Non-goals" in readme
+    compatibility = (ROOT / "docs" / "v0.8-compatibility.md").read_text(
+        encoding="utf-8"
+    )
+    assert "COMMAND_DISPOSITIONS" in compatibility
+    assert "`search`, `grep`, `symbols`, `deps`" in compatibility
 
 
 def test_skill_has_single_repair_warning() -> None:
@@ -189,7 +195,6 @@ def test_planning_guidance_docs_are_present() -> None:
     assert "required_question_topics" in usage
     assert "Plan guidance command" in command_contract
     assert "has_project_guidance" in command_contract
-    assert 'plan_guidance(Path.cwd(), "task-0001")' in api_md
     assert 'plan_guidance(Path.cwd(), "task-0001")' in api_md
 
 
@@ -233,7 +238,7 @@ def test_worker_pipeline_docs_cover_guided_next_action_and_worker_refs() -> None
     command_contract = (ROOT / "docs" / "command_contract.md").read_text(
         encoding="utf-8"
     )
-    api_md = (ROOT / "API.md").read_text(encoding="utf-8")
+    api_md = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
     skill = (ROOT / "skills" / "taskledger" / "SKILL.md").read_text(encoding="utf-8")
 
     assert "test_command_policy" in readme

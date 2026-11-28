@@ -42,7 +42,7 @@ from taskledger.storage.task_store import (
     resolve_lock,
     resolve_run,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_lock_from_paths,
     save_run,
     save_task,
@@ -64,7 +64,7 @@ def show_lock(
     from taskledger.services.storage_locations import _is_within
 
     task = resolve_task(workspace_root, task_ref)
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     lock_path = task_lock_path(paths, task.id)
     lock = read_lock(lock_path)
     diagnostics = diagnose_lock(
@@ -98,7 +98,7 @@ def break_lock(
     reason: str,
 ) -> dict[str, object]:
     task = resolve_task(workspace_root, task_ref)
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     lock_path = task_lock_path(paths, task.id)
     lock = read_lock(lock_path)
     if lock is None:
@@ -200,7 +200,7 @@ def break_orphan_lock(
     if not reason.strip():
         raise LaunchError("Orphan lock repair requires a non-empty reason.")
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     if task_markdown_path(paths, task_id).is_file():
         raise LaunchError(f"Task {task_id} exists; its lock is not orphaned.")
     lock_path = task_lock_path(paths, task_id)
@@ -253,9 +253,9 @@ def break_orphan_lock(
 
 def list_locks(workspace_root: Path) -> dict[str, object]:
     from taskledger.services.lock_inventory import build_lock_inventory
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     inventory = build_lock_inventory(paths)
     entries: list[dict[str, object]] = []
     for entry in inventory.entries:
@@ -409,7 +409,7 @@ def _acquire_lock(
 ) -> TaskLock:
     if stage not in ACTIVE_TASK_STAGES:
         raise _cli_error("Only active stages can acquire locks.", EXIT_CODE_BAD_INPUT)
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     lock_path = task_lock_path(paths, task.id)
     existing = read_lock(lock_path)
     if existing is not None:
@@ -488,7 +488,7 @@ def _release_lock(
     delete_only: bool = False,
     expected_lock_id: str | None = None,
 ) -> None:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     lock_path = task_lock_path(paths, task.id)
     lock = read_lock(lock_path)
     if lock is None:
@@ -530,7 +530,7 @@ def _release_expired_lock(
     reason: str,
 ) -> None:
     """Release an expired lock with audit trail, no stage transition."""
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     # Write broken-lock audit record
     broken = replace(
         lock,
@@ -564,7 +564,7 @@ def _lock_conflict_message(task_id: str, lock: TaskLock) -> str:
 
 
 def _next_lock_id(workspace_root: Path, now: datetime) -> str:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     prefix = now.strftime("lock-%Y%m%dT%H%M%SZ")
     existing = [item.lock_id for item in load_active_locks(workspace_root)]
     existing.extend(
@@ -666,7 +666,9 @@ def renew_lock_lease(
         lock_owned_by_current_execution,
     )
 
-    lock_path = task_lock_path(resolve_v2_paths(workspace_root), expected_lock.task_id)
+    lock_path = task_lock_path(
+        resolve_taskledger_paths(workspace_root), expected_lock.task_id
+    )
     current_lock = read_lock(lock_path)
     if current_lock is None or current_lock.lock_id != expected_lock.lock_id:
         raise _cli_error(

@@ -20,7 +20,7 @@ from taskledger.storage.task_store import (
     load_active_task_state,
     load_todos,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 
@@ -61,7 +61,9 @@ def _task_summary(
 ) -> dict[str, object]:
     active_stage = None
     if include_active_stage or include_next_action:
-        lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
+        lock = read_lock(
+            task_lock_path(resolve_taskledger_paths(workspace_root), task.id)
+        )
         runs = list_runs(workspace_root, task.id)
         active_stage = derive_active_stage(lock, runs) or _status_to_active_stage(
             task.status_stage
@@ -158,7 +160,7 @@ def monitor_snapshot(
     max_ready: int = 10,
     activity_scope: str = "ledger",
 ) -> dict[str, object]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     summaries = list_task_summaries(paths, visibility="visible")
     summary_by_id = {s.id: s for s in summaries}
 

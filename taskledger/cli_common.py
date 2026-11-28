@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -54,11 +54,11 @@ class CommandRuntime:
         return self._contexts[require_initialized]
 
     def paths(self) -> TaskledgerStoragePaths:
-        from taskledger.storage.task_store import v2_paths_from_context
+        from taskledger.storage.task_store import taskledger_paths_from_context
 
         if self._paths is None:
             context = self.project_context(require_initialized=False)
-            self._paths = v2_paths_from_context(context)
+            self._paths = taskledger_paths_from_context(context)
         return self._paths
 
     def invalidate_layout(self) -> None:
@@ -366,7 +366,7 @@ def _success_envelope(
         events=_event_refs_as_tuples(payload),
         warnings=warning_tuples,
     )
-    d = cast(dict[str, object], envelope.as_mapping())
+    d = envelope.as_mapping()
     # Keep Taskledger's public envelope stable while Ledgercore supplies the
     # typed boundary implementation.
     d.pop("schema", None)
@@ -462,7 +462,7 @@ def _error_envelope(
         events=(),
         warnings=(),
     )
-    d = cast(dict[str, object], envelope.as_mapping())
+    d = envelope.as_mapping()
     d.pop("schema", None)
     d.pop("tool", None)
     d.pop("events", None)

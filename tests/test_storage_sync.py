@@ -9,7 +9,6 @@ from typer.testing import CliRunner
 
 from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
-from taskledger.storage.project_identity import load_project_uuid
 
 pytestmark = [
     pytest.mark.cli,
@@ -67,74 +66,12 @@ def test_storage_where_reports_external_storage_details(tmp_path: Path) -> None:
     assert Path(data["mounts"]["data"]["path"]).is_relative_to(tmp_path / "state")
 
 
-# specmason: req=REQ-0056 ac=AC-0608
-def test_storage_move_requires_explicit_migration_for_legacy_projects(
-    tmp_path: Path,
-) -> None:
-    from taskledger.migrations.legacy_init import init_legacy_project_state
-
-    workspace = tmp_path / "repo"
-    target = tmp_path / "state" / "repo"
-    workspace.mkdir()
-    paths, _ = init_legacy_project_state(workspace)
-    original_uuid = load_project_uuid(paths.config_path)
-
-    result = runner.invoke(
-        app,
-        [
-            "--root",
-            str(workspace),
-            "--json",
-            "storage",
-            "move",
-            "--to",
-            str(target),
-            "--mode",
-            "copy",
-        ],
-    )
+# specmason: unmapped=Regression guard for the removed storage move command.
+def test_storage_move_command_is_removed() -> None:
+    result = runner.invoke(app, ["storage", "move", "--help"])
 
     assert result.exit_code != 0
-    payload = json.loads(result.stdout)
-    assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
-    assert paths.taskledger_dir.exists()
-    assert not target.exists()
-    assert load_project_uuid(paths.config_path) == original_uuid
-
-
-# specmason: req=REQ-0056 ac=AC-0609
-def test_storage_move_does_not_touch_legacy_target_before_migration(
-    tmp_path: Path,
-) -> None:
-    from taskledger.migrations.legacy_init import init_legacy_project_state
-
-    workspace = tmp_path / "repo"
-    target = tmp_path / "state" / "repo"
-    workspace.mkdir()
-    paths, _ = init_legacy_project_state(workspace)
-    target.mkdir(parents=True)
-    (target / "keep.txt").write_text("occupied\n", encoding="utf-8")
-
-    result = runner.invoke(
-        app,
-        [
-            "--root",
-            str(workspace),
-            "--json",
-            "storage",
-            "move",
-            "--to",
-            str(target),
-            "--mode",
-            "copy",
-        ],
-    )
-
-    assert result.exit_code != 0
-    payload = json.loads(result.stdout)
-    assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
-    assert paths.taskledger_dir.exists()
-    assert (target / "keep.txt").read_text(encoding="utf-8") == "occupied\n"
+    assert "No such command 'move'" in result.output
 
 
 # specmason: req=REQ-0056 ac=AC-0614

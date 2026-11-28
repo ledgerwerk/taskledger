@@ -518,32 +518,37 @@ def lint_command(
         raise typer.Exit(code=EXIT_CODE_VALIDATION_FAILED)
 
 
-def approve_command(
+def accept_command(
     ctx: typer.Context,
     version: Annotated[int, typer.Option("--version")],
-    actor: Annotated[str, typer.Option("--actor")] = "agent",
-    actor_name: Annotated[str | None, typer.Option("--actor-name")] = None,
     note: Annotated[str | None, typer.Option("--note")] = None,
+    task_ref: TaskOption = None,
+    actor_type: Annotated[
+        str,
+        typer.Option("--actor", help="Actor type for the approval (defaults to user)."),
+    ] = "user",
+    actor_name: Annotated[
+        str | None, typer.Option("--actor-name", help="Actor name.")
+    ] = None,
+    approval_source: Annotated[
+        str | None,
+        typer.Option("--approval-source", help="Provenance for the approval."),
+    ] = "explicit_chat",
     allow_agent_approval: Annotated[
         bool, typer.Option("--allow-agent-approval")
     ] = False,
-    reason: Annotated[str | None, typer.Option("--reason")] = None,
     allow_empty_criteria: Annotated[
         bool, typer.Option("--allow-empty-criteria")
-    ] = False,
-    no_materialize_todos: Annotated[
-        bool, typer.Option("--no-materialize-todos")
     ] = False,
     allow_open_questions: Annotated[
         bool, typer.Option("--allow-open-questions")
     ] = False,
     allow_empty_todos: Annotated[bool, typer.Option("--allow-empty-todos")] = False,
+    no_materialize_todos: Annotated[
+        bool, typer.Option("--no-materialize-todos")
+    ] = False,
     allow_lint_errors: Annotated[bool, typer.Option("--allow-lint-errors")] = False,
-    approval_source: Annotated[
-        str | None,
-        typer.Option("--approval-source"),
-    ] = None,
-    task_ref: TaskOption = None,
+    reason: Annotated[str | None, typer.Option("--reason")] = None,
 ) -> None:
     state = cli_state_from_context(ctx)
     try:
@@ -552,7 +557,7 @@ def approve_command(
             state.cwd,
             task.id,
             version=version,
-            actor_type=actor,
+            actor_type=actor_type,
             actor_name=actor_name,
             note=note,
             allow_agent_approval=allow_agent_approval,
@@ -568,37 +573,7 @@ def approve_command(
     except LaunchError as exc:
         emit_error(ctx, exc)
         raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    emit_payload(
-        ctx,
-        payload,
-        human=f"approved plan v{payload['plan_version']} for {payload['task_id']}",
-    )
-
-
-def accept_command(
-    ctx: typer.Context,
-    version: Annotated[int, typer.Option("--version")],
-    note: Annotated[str | None, typer.Option("--note")] = None,
-    task_ref: TaskOption = None,
-    allow_lint_errors: Annotated[bool, typer.Option("--allow-lint-errors")] = False,
-) -> None:
-    state = cli_state_from_context(ctx)
-    try:
-        task = resolve_cli_task(state.cwd, task_ref)
-        payload = approve_plan(
-            state.cwd,
-            task.id,
-            version=version,
-            actor_type="user",
-            note=note,
-            allow_lint_errors=allow_lint_errors,
-            reason=note if allow_lint_errors else None,
-            approval_source="explicit_chat",
-            runtime=state.runtime,
-        )
-    except LaunchError as exc:
-        emit_error(ctx, exc)
-        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+    payload["command"] = "plan accept"
     emit_payload(
         ctx,
         payload,
@@ -800,7 +775,7 @@ def schema_command(
     emit_payload(ctx, payload, human=schema_text)
 
 
-def register_plan_v2_commands(app: typer.Typer) -> None:
+def register_plan_commands(app: typer.Typer) -> None:
     command_context_settings = {
         "allow_extra_args": True,
         "ignore_unknown_options": True,
@@ -818,7 +793,6 @@ def register_plan_v2_commands(app: typer.Typer) -> None:
     app.command("list")(list_command)
     app.command("diff")(diff_command)
     app.command("lint")(lint_command)
-    app.command("approve")(approve_command)
     app.command("accept")(accept_command)
     app.command("reject")(reject_command)
     app.command("revise")(revise_command)

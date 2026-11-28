@@ -110,7 +110,7 @@ def _approve_plan(workspace: Path, plan_text: str) -> None:
                 str(workspace),
                 "--json",
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",

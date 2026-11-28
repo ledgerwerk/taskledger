@@ -43,7 +43,8 @@ Avoid:
 
 Preserve these invariants:
 
-- `.taskledger/` is durable project state.
+- Canonical project state is registered in `.ledger/ledger.toml` and uses
+  Ledgercore-resolved mounts. Legacy `.taskledger/` data is migration input only.
 - Markdown records with YAML front matter are canonical.
 - JSON indexes are rebuildable caches.
 - Active stages require a matching running run and a visible lock.
@@ -63,11 +64,14 @@ For each task:
 
 Examples:
 
-- lifecycle gate bug -> `taskledger/domain/policies.py` or `taskledger/services/tasks.py` plus lifecycle/policy tests
-- task-first CLI bug -> relevant `taskledger/cli_*_v2.py` plus CLI contract tests
+- lifecycle gate bug -> `taskledger/domain/policies.py` or the owning focused
+  service module plus lifecycle/policy tests
+- task-first CLI bug -> the owning `taskledger/cli_*.py` module plus CLI
+  contract tests
 - JSON envelope bug -> `taskledger/cli_common.py` plus JSON contract tests
 - storage layout bug -> `taskledger/storage/task_store.py` plus storage/layout tests
-- lock behavior bug -> policies, task service, or lock storage plus lock tests
+- lock behavior bug -> policies, focused lifecycle/run services, or lock
+  storage plus lock tests
 - docs or skill drift -> docs, skill files, command example tests, and docs/skill tests
 
 ## 3. Project Shape
@@ -85,7 +89,7 @@ Examples:
 - locks for active work
 - handoffs for fresh-context, human/agent, and harness transitions
 - doctor/repair commands for integrity checks and exceptional recovery
-- search/context/dossier commands for agent-friendly work continuation
+- context/dossier commands for agent-friendly work continuation
 
 Taskledger stores task-local work state and opaque links. Cross-ledger
 semantics belong to an organizer such as ledgerdeck. Use `taskledger link`
@@ -111,21 +115,28 @@ Use the owning layer before editing.
 - `taskledger/cli_question.py` — `question ...`
 - `taskledger/cli_implement.py` — `implement ...`
 - `taskledger/cli_validate.py` — `validate ...`
-- `taskledger/cli_misc.py` — todo, intro, file, link, require, lock, handoff, doctor/repair helpers
-- `taskledger/api/*.py` — public API wrappers
-- `taskledger/services/tasks.py` — core lifecycle service operations
-- `taskledger/services/handoff.py` and `taskledger/services/handoff_lifecycle.py` — handoff rendering and state changes
-- `taskledger/services/doctor.py` — integrity inspection
+- `taskledger/cli_migrate.py` — `migrate ...` and migration-journal commands
+- `taskledger/cli_*.py` — individual command-group registrations
+- `taskledger/api/*.py` — stable public API wrappers
+- `taskledger/services/task_lifecycle.py`, `task_collections.py`, `task_queries.py`,
+  `task_views.py`, and `run_store.py` — focused task lifecycle and read/run operations
+- `taskledger/services/handoff.py` and `taskledger/services/handoff_lifecycle.py` —
+  handoff rendering and state changes
+- `taskledger/services/doctor.py` and `taskledger/services/doctor_checks/*.py` —
+  doctor facade and focused diagnostic owners
+- `taskledger/services/task_capabilities.py` and `task_report_rendering.py` —
+  capability decisions and Markdown report rendering
 - `taskledger/domain/models.py` — persisted domain records and serialization
 - `taskledger/domain/policies.py` — gate decisions and permission checks
 - `taskledger/domain/states.py` — status/stage normalization and transitions
-- `taskledger/storage/task_store.py` — canonical v2 task bundle layout
+- `taskledger/storage/task_store.py` — canonical UUIDv7 task bundle persistence
 - `taskledger/storage/*.py` — storage-specific modules
 - `taskledger/errors.py` — public exception taxonomy and exit codes
 - `taskledger/command_inventory.py` — registered command metadata
 - `skills/taskledger/SKILL.md` — external agent skill protocol
 - `docs/command_contract.md` — CLI grammar contract
-- `API.md`, `docs/api.md`, `docs/public_surface.md` — public API documentation
+- `docs/api.md` — canonical Python API contract; `API.md` — root entry point;
+  `docs/public_surface.md` — CLI/API overview
 
 ## 4. Packaging Rule for Skills
 
@@ -165,7 +176,7 @@ taskledger doctor ...
 taskledger repair ...
 ```
 
-Root commands such as `init`, `status`, `view`, `context`, `next-action`, `can`, `reindex`, `export`, `import`, `snapshot`, `search`, `grep`, `symbols`, and `deps` are also intentional.
+Root commands such as `init`, `status`, `view`, `context`, `next-action`, `can`, `reindex`, `export`, `import`, and `snapshot` are also intentional.
 
 Do not reintroduce removed legacy groups or aliases.
 
@@ -270,7 +281,9 @@ Preserve:
 
 ### 7.1 Canonical layout
 
-The v2 task bundle layout is canonical. Do not return to one large JSON item index.
+The canonical UUIDv7 task-bundle layout is in use. Do not return to one large
+JSON item index; persisted schema and file-version values change only through
+explicit migration.
 
 Preserve:
 
@@ -361,8 +374,9 @@ Docs, examples, command inventory, and skill files must agree.
 When changing commands or workflow behavior, update as needed:
 
 - `README.md`
-- rst files in `docs/`
-- `API.md`
+- Markdown files in `docs/`
+- `docs/api.md` — canonical Python API contract; `API.md` — root entry point
+- `docs/public_surface.md` and `docs/command_contract.md` — CLI overview and grammar
 - `skills/taskledger/SKILL.md`
 - `taskledger/command_inventory.py`
 - tests that lint docs and skill content
@@ -460,4 +474,7 @@ A strong change usually:
 
 ## Canonical Ledgercore layout
 
-Taskledger canonical state uses `.ledger/ledger.toml`, `.ledger/task/config.toml`, and Ledgercore-resolved `data`, `logs`, and `indexes` mounts. Legacy storage migration must remain explicit, backed up, verified, and non-destructive.
+Taskledger canonical state uses `.ledger/ledger.toml`,
+`.ledger/taskledger/config.toml`, and Ledgercore-resolved `data`, `runtime`,
+`logs`, and `indexes` mounts. Legacy storage migration must remain explicit,
+backed up, verified, and non-destructive.

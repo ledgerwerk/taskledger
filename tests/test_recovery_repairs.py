@@ -33,7 +33,7 @@ from taskledger.services.allocation_recovery import (
     plan_identity_conflict_recovery,
     recover_allocation_repair_transaction,
 )
-from taskledger.services.doctor import inspect_v2_locks, inspect_v2_project
+from taskledger.services.doctor import inspect_locks, inspect_project
 from taskledger.services.lock_inventory import (
     build_lock_inventory,
     require_migration_safe_locks,
@@ -63,7 +63,7 @@ from taskledger.storage.task_store import (
     list_runs_from_paths,
     load_active_task_state,
     read_active_task_state_raw,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_run,
     task_lock_path,
     task_markdown_path,
@@ -82,7 +82,7 @@ def test_physical_run_reader_is_deterministic_and_rejects_symlinks(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     task_directory = paths.tasks_dir / "task-physical"
     run_directory = task_directory / "runs"
     run_directory.mkdir(parents=True)
@@ -119,7 +119,7 @@ def test_physical_run_reader_is_deterministic_and_rejects_symlinks(
 
 def test_allocation_guard_uses_physical_run_owner(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     source_directory = paths.tasks_dir / "task-shadow"
     source_directory.mkdir()
     survivor_runs = paths.tasks_dir / "task-survivor" / "runs"
@@ -159,7 +159,7 @@ def test_allocation_guard_uses_physical_run_owner(tmp_path: Path) -> None:
 def _shadowed_migrated_allocation(
     workspace: Path, *, legacy_task_id: str = "task-0012"
 ) -> tuple[object, Path, Path, str]:
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     task = create_task(
         workspace, title="Migrated task", description="", slug="migrated-owner"
     )
@@ -237,7 +237,7 @@ def _write_ambiguous_runtime_lock(
 def _shadowed_migrated_allocation_batch(
     workspace: Path, legacy_task_ids: tuple[str, ...]
 ) -> tuple[object, dict[str, Path], dict[str, Path], dict[str, bytes]]:
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     tasks = [
         create_task(
             workspace,
@@ -296,7 +296,7 @@ def _two_conflict_tombstone_reconciliation_fixture(
     correlated_uuid_claim: bool = False,
 ) -> tuple[Path, object]:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     project_uuid = load_project_uuid(
         workspace / ".ledger" / "taskledger" / "config.toml"
     )
@@ -386,7 +386,7 @@ def test_identity_conflict_inspection_groups_all_sources_and_shares_mutation_loc
     tmp_path: Path,
 ) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     tasks = [
         create_task(
             workspace,
@@ -534,7 +534,7 @@ def test_doctor_reports_all_conflict_groups_and_incomplete_scan_metadata(
     workspace = _workspace(tmp_path)
     _shadowed_migrated_allocation_batch(workspace, legacy_ids)
 
-    doctor = inspect_v2_project(workspace)
+    doctor = inspect_project(workspace)
     diagnostics = doctor["diagnostics"]
     reported_ids = {
         item.get("identity")
@@ -943,7 +943,7 @@ def test_allocation_repair_uses_physical_source_not_display_alias(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
 
     live_uuid = "00dc6acf-ac25-76b7-9c95-3e6e51ff322d"
     live_dir = paths.tasks_dir / live_uuid
@@ -1049,9 +1049,9 @@ def test_doctor_lock_scan_reads_runs_from_physical_legacy_directory(
     )
     write_markdown_front_matter(runs_directory / "run-0001.md", run.to_dict(), "")
 
-    report = inspect_v2_locks(workspace)
+    report = inspect_locks(workspace)
     mismatches = report["run_lock_mismatches"]
-    project_report = inspect_v2_project(workspace)
+    project_report = inspect_project(workspace)
     project_mismatches = project_report["run_lock_mismatches"]
     assert isinstance(project_mismatches, list)
     assert any(
@@ -1390,7 +1390,7 @@ def test_multiple_live_legacy_identity_owners_are_blocked_before_apply(
 
 def test_allocation_apply_requires_reviewed_unchanged_plan(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     source = paths.tasks_dir / "task-0001"
     source.mkdir()
     payload = source / "partial.bin"
@@ -1423,7 +1423,7 @@ def test_allocation_apply_refuses_live_tombstone_identity_conflict(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     source = paths.tasks_dir / "task-0001"
     source.mkdir()
     payload = source / "partial.bin"
@@ -1463,7 +1463,7 @@ def test_allocation_repair_rolls_back_failed_identity_postcondition(
     import taskledger.storage.task_identity as identity_module
 
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     source = paths.tasks_dir / "task-0001"
     source.mkdir()
     payload = source / "partial.bin"
@@ -1505,7 +1505,7 @@ def test_repair_locks_handles_bundle_local_expired_lock(tmp_path: Path) -> None:
     )
     activate_task(workspace, task.id, reason="test setup")
     start_planning(workspace, task.id)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     runtime_lock_path = task_lock_path(paths, task.id)
     lock = read_lock(runtime_lock_path)
     assert lock is not None
@@ -1588,13 +1588,13 @@ def test_expired_lock_with_ambiguous_legacy_identity_is_not_malformed(
     assert "identity binding: unresolved" in lock_report.output
     assert "task-0012  expired" in lock_report.output
 
-    lock_doctor = inspect_v2_locks(workspace)
+    lock_doctor = inspect_locks(workspace)
     summary = lock_doctor["summary"]
     assert isinstance(summary, dict)
     assert summary["expired"] == 1
     assert summary["malformed"] == 0
     assert summary["identity_unresolved"] == 1
-    doctor = inspect_v2_project(workspace)
+    doctor = inspect_project(workspace)
     expired_locks = doctor["expired_locks"]
     assert isinstance(expired_locks, list)
     assert expired_locks[0]["identity_status"] == "unresolved"
@@ -1635,7 +1635,7 @@ def test_active_ambiguous_lock_preserves_active_classification(
         status="running",
     )
     write_markdown_front_matter(runs_directory / "run-0002.md", run.to_dict(), "")
-    lock_report = inspect_v2_locks(workspace)
+    lock_report = inspect_locks(workspace)
     mismatches = lock_report["run_lock_mismatches"]
     assert isinstance(mismatches, list)
     assert any(
@@ -1655,7 +1655,7 @@ def test_recovery_repairs_dangling_active_task_orphan_lock_and_partial_allocatio
     )
     activate_task(workspace, task.id, reason="test setup")
     start_planning(workspace, task.id)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     runs = list_runs_from_paths(paths, task.id)
     assert len(runs) == 1
     save_run(
@@ -1667,7 +1667,7 @@ def test_recovery_repairs_dangling_active_task_orphan_lock_and_partial_allocatio
 
     task_markdown_path(paths, task.id).unlink()
 
-    doctor = inspect_v2_project(workspace)
+    doctor = inspect_project(workspace)
     assert doctor["healthy"] is False
     assert any(task.id in error for error in doctor["errors"])
     incomplete = doctor["incomplete_task_allocations"]
@@ -1749,7 +1749,7 @@ def test_reconcile_misattributed_tombstone_preserves_recovery_payload(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     live_uuid = "00dc6acf-ac25-76b7-9c95-3e6e51ff322d"
     live_dir = paths.tasks_dir / live_uuid
     live_dir.mkdir()
@@ -1984,7 +1984,7 @@ def test_conflict_cli_json_batch_apply_and_doctor_remediation(
     from taskledger.cli import app
 
     workspace, _paths = _two_conflict_tombstone_reconciliation_fixture(tmp_path)
-    before_doctor = inspect_v2_project(workspace)
+    before_doctor = inspect_project(workspace)
     hints = before_doctor["repair_hints"]
     assert any(
         "repair allocations --conflicts`" in hint
@@ -2049,7 +2049,7 @@ def test_conflict_cli_json_batch_apply_and_doctor_remediation(
     assert result["remaining_conflicts"] == []
     assert result["ledger_healthy"] is True
 
-    after_doctor = inspect_v2_project(workspace)
+    after_doctor = inspect_project(workspace)
     assert after_doctor["healthy"] is True
 
 
@@ -2076,7 +2076,7 @@ def test_nine_conflict_incident_batch_preserves_evidence_and_clears_doctor(
         numbers=tuple(int(task_id.removeprefix("task-")) for task_id in legacy_ids),
         include_verified_provenance=False,
     )
-    before_doctor = inspect_v2_project(workspace)
+    before_doctor = inspect_project(workspace)
     assert any(
         "repair allocations --conflicts --allow-unverifiable`" in hint
         for hint in before_doctor["repair_hints"]
@@ -2160,7 +2160,7 @@ def test_nine_conflict_incident_batch_preserves_evidence_and_clears_doctor(
     ]
     assert len(retired) == 9
     assert all(entry["operator_override"] is True for entry in retired)
-    after_doctor = inspect_v2_project(workspace)
+    after_doctor = inspect_project(workspace)
     assert after_doctor["healthy"] is True
 
 
@@ -2626,7 +2626,7 @@ def test_relation_repair_requires_reviewed_plan_and_audits_parent_and_requiremen
         workspace, title="Parent", description="", slug="relation-parent"
     )
     child = create_task(workspace, title="Child", description="", slug="relation-child")
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     child_uuid = child.task_uuid
     parent_uuid = parent.task_uuid
     assert child_uuid and parent_uuid
@@ -2757,7 +2757,7 @@ def test_relation_repair_refuses_ambiguous_identity_evidence(
     target = create_task(workspace, title="Target", description="", slug="target")
     child = create_task(workspace, title="Child", description="", slug="child")
     assert target.id and child.task_uuid
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     source_path = paths.tasks_dir / str(child.task_uuid) / "task.md"
     metadata, body = read_markdown_front_matter(source_path)
     metadata["parent_task_id"] = target.id
@@ -2880,15 +2880,15 @@ def test_allocation_cli_failed_output_uses_physical_source_id(
 def test_task37_task38_task19_recovery_end_to_end(tmp_path: Path) -> None:
     from taskledger.domain.models import DependencyRequirement, TaskRecord
     from taskledger.services.doctor import (
-        inspect_v2_indexes,
-        inspect_v2_locks,
-        inspect_v2_schema,
+        inspect_indexes,
+        inspect_locks,
+        inspect_schema,
     )
-    from taskledger.storage.indexes import rebuild_v2_indexes
+    from taskledger.storage.indexes import rebuild_taskledger_indexes
     from taskledger.storage.task_store import list_tasks, load_requirements
 
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     task37_uuid = "00000000-0000-7000-8000-000000000037"
     task38_uuid = "00000000-0000-7000-8000-000000000038"
 
@@ -3006,12 +3006,12 @@ def test_task37_task38_task19_recovery_end_to_end(tmp_path: Path) -> None:
     assert requirement_after_repair.required_task_uuid == task37_uuid
     assert requirement_after_repair.parent_task_uuid == task38_uuid
 
-    rebuild_v2_indexes(paths)
-    assert inspect_v2_indexes(workspace)["healthy"] is True
-    doctor = inspect_v2_project(workspace)
+    rebuild_taskledger_indexes(paths)
+    assert inspect_indexes(workspace)["healthy"] is True
+    doctor = inspect_project(workspace)
     assert doctor["healthy"] is True, doctor
-    assert inspect_v2_schema(workspace)["healthy"] is True
-    assert inspect_v2_locks(workspace)["healthy"] is True
+    assert inspect_schema(workspace)["healthy"] is True
+    assert inspect_locks(workspace)["healthy"] is True
     audit = audit_allocation_repairs(workspace)
     audit_entries = audit["entries"]
     assert isinstance(audit_entries, list)
@@ -3028,11 +3028,11 @@ def test_active_task_recovery_clears_only_proven_missing_reference_with_backup(
     workspace = _workspace(tmp_path)
     task = create_task(workspace, title="Lost task", description="", slug="lost-task")
     activate_task(workspace, task.id, reason="test setup")
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     original_bytes = paths.active_task_path.read_bytes()
     shutil.rmtree(paths.tasks_dir / task.task_uuid)
 
-    doctor = inspect_v2_project(workspace)
+    doctor = inspect_project(workspace)
     active_diagnostics = [
         item
         for item in doctor["diagnostics"]
@@ -3081,7 +3081,7 @@ def test_active_task_recovery_cli_uses_reviewed_plan_and_reports_success(
     workspace = _workspace(tmp_path)
     task = create_task(workspace, title="Lost task", description="", slug="lost-task")
     activate_task(workspace, task.id, reason="test setup")
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     shutil.rmtree(paths.tasks_dir / task.task_uuid)
 
     runner = CliRunner()
@@ -3124,7 +3124,7 @@ def test_active_task_recovery_requires_safe_clear_and_explicit_rebind(
     workspace = _workspace(tmp_path)
     first = create_task(workspace, title="Owner one", description="", slug="owner-one")
     second = create_task(workspace, title="Owner two", description="", slug="owner-two")
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     for task in (first, second):
         task_path = paths.tasks_dir / task.task_uuid / "task.md"
         metadata, body = read_markdown_front_matter(task_path)
@@ -3196,7 +3196,7 @@ def test_active_task_recovery_requires_safe_clear_and_explicit_rebind(
         description="",
         slug="numeric-alias-owner",
     )
-    numeric_paths = resolve_v2_paths(numeric_workspace)
+    numeric_paths = resolve_taskledger_paths(numeric_workspace)
     write_yaml_object(
         numeric_paths.active_task_path,
         ActiveTaskState(task_id=numeric_task.id).to_dict(),
@@ -3215,7 +3215,7 @@ def test_active_task_repair_blocks_running_run_and_lock_and_rejects_changed_yaml
     task = create_task(workspace, title="Running task", description="", slug="running")
     activate_task(workspace, task.id, reason="test setup")
     start_planning(workspace, task.id)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     task_markdown_path(paths, task.id).unlink()
     protected_plan = repair_active_task(workspace, action="clear")
     assert protected_plan["inspection"]["classification"] == "missing"
@@ -3225,7 +3225,7 @@ def test_active_task_repair_blocks_running_run_and_lock_and_rejects_changed_yaml
     missing_workspace = _workspace(tmp_path / "changed")
     lost = create_task(missing_workspace, title="Lost", description="", slug="lost")
     activate_task(missing_workspace, lost.id, reason="test setup")
-    missing_paths = resolve_v2_paths(missing_workspace)
+    missing_paths = resolve_taskledger_paths(missing_workspace)
     original = missing_paths.active_task_path.read_bytes()
     shutil.rmtree(missing_paths.tasks_dir / lost.task_uuid)
     reviewed = repair_active_task(missing_workspace, action="clear")
@@ -3248,11 +3248,11 @@ def test_malformed_active_task_yaml_is_diagnosed_and_never_cleared(
     tmp_path: Path,
 ) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     malformed = b"task_id: [unterminated\xff"
     paths.active_task_path.write_bytes(malformed)
 
-    doctor = inspect_v2_project(workspace)
+    doctor = inspect_project(workspace)
     assert any(
         item.get("code") == "ACTIVE_TASK_STATE_MALFORMED"
         for item in doctor["diagnostics"]

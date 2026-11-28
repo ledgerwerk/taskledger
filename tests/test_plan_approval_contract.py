@@ -8,6 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 from taskledger.cli import app
+from taskledger.errors import LaunchError
+from taskledger.services.planning_flow import approve_plan
 from taskledger.storage.task_store import (
     overwrite_plan,
     resolve_plan,
@@ -40,7 +42,10 @@ def _json(result) -> dict[str, object]:
 
 
 def _prepare_proposed_plan(
-    tmp_path: Path, *, criterion: str | None = "Must be explicit."
+    tmp_path: Path,
+    *,
+    criterion: str | None = "Must be explicit.",
+    todo: str = "Update taskledger/services/planning_flow.py.",
 ) -> None:
     assert (
         runner.invoke(
@@ -72,7 +77,7 @@ def _prepare_proposed_plan(
         "--task",
         "approval-task",
         "--text",
-        "## Goal\n\nShip safely.",
+        f"---\ntodos:\n  - text: {todo}\n---\n\n## Goal\n\nShip safely.",
     ]
     if criterion is not None:
         command.extend(["--criterion", criterion])
@@ -80,35 +85,13 @@ def _prepare_proposed_plan(
 
 
 # specmason: req=REQ-0036 ac=AC-0403
-def test_plan_approval_records_actor_metadata_and_criteria_ids(tmp_path: Path) -> None:
+def test_plan_accept_records_actor_metadata_and_criteria_ids(tmp_path: Path) -> None:
     _init_project(tmp_path)
     _prepare_proposed_plan(tmp_path)
 
-    approve = runner.invoke(
-        app,
-        [
-            "--root",
-            str(tmp_path),
-            "--json",
-            "plan",
-            "approve",
-            "--task",
-            "approval-task",
-            "--version",
-            "1",
-            "--actor",
-            "user",
-            "--approval-source",
-            "explicit_chat",
-            "--note",
-            "Reviewed and approved.",
-            "--allow-empty-todos",
-            "--reason",
-            "test",
-            "--allow-lint-errors",
-        ],
-    )
-    assert approve.exit_code == 0
+    accepted = _accept_proposed_plan(tmp_path)
+    assert accepted.exit_code == 0, accepted.stdout
+    assert _json(accepted)["result"]["command"] == "plan accept"
 
     show = _json(
         runner.invoke(
@@ -136,35 +119,36 @@ def test_plan_approval_records_actor_metadata_and_criteria_ids(tmp_path: Path) -
     assert plan["approved_at"]
 
 
-# specmason: req=REQ-0036 ac=AC-0406
-def test_plan_approval_warns_when_source_is_missing(tmp_path: Path) -> None:
-    _init_project(tmp_path)
-    _prepare_proposed_plan(tmp_path)
-
-    approve = runner.invoke(
+def _accept_proposed_plan(tmp_path: Path, note: str = "Reviewed and approved."):
+    return runner.invoke(
         app,
         [
             "--root",
             str(tmp_path),
             "--json",
             "plan",
-            "approve",
+            "accept",
             "--task",
             "approval-task",
             "--version",
             "1",
-            "--actor",
-            "user",
             "--note",
-            "Reviewed and approved.",
-            "--allow-empty-todos",
-            "--reason",
-            "test",
-            "--allow-lint-errors",
+            note,
         ],
     )
-    assert approve.exit_code == 0, approve.stdout
-    payload = _json(approve)
+
+
+# specmason: req=REQ-0036 ac=AC-0406
+def test_plan_approval_warns_when_source_is_missing(tmp_path: Path) -> None:
+    _init_project(tmp_path)
+    _prepare_proposed_plan(tmp_path)
+
+    payload = approve_plan(
+        tmp_path,
+        "approval-task",
+        version=1,
+        note="Approval source test.",
+    )
     warnings = payload.get("warnings", [])
     assert isinstance(warnings, list)
     assert any("Approval source missing" in str(item) for item in warnings)
@@ -174,35 +158,12 @@ def test_plan_approval_warns_when_source_is_missing(tmp_path: Path) -> None:
 def test_task_report_warns_when_approved_plan_hash_mismatches(tmp_path: Path) -> None:
     _init_project(tmp_path)
     _prepare_proposed_plan(tmp_path)
-    approve = runner.invoke(
-        app,
-        [
-            "--root",
-            str(tmp_path),
-            "plan",
-            "approve",
-            "--task",
-            "approval-task",
-            "--version",
-            "1",
-            "--actor",
-            "user",
-            "--approval-source",
-            "explicit_chat",
-            "--note",
-            "Reviewed and approved.",
-            "--allow-empty-todos",
-            "--reason",
-            "test",
-            "--allow-lint-errors",
-        ],
-    )
-    assert approve.exit_code == 0, approve.stdout
+    accepted = _accept_proposed_plan(tmp_path)
+    assert accepted.exit_code == 0, accepted.stdout
 
     task = resolve_task(tmp_path, "approval-task")
     plan = resolve_plan(tmp_path, task.id, version=1)
-    tampered = replace(plan, body=plan.body + "\nTampered.")
-    overwrite_plan(tmp_path, tampered)
+    overwrite_plan(tmp_path, replace(plan, body=plan.body + "\nTampered."))
 
     report = runner.invoke(
         app,
@@ -222,7 +183,7 @@ def test_task_report_warns_when_approved_plan_hash_mismatches(tmp_path: Path) ->
 
 
 # specmason: req=REQ-0036 ac=AC-0402
-def test_plan_approval_blocks_running_planning_run_without_lock(
+def test_plan_accept_blocks_running_planning_run_without_lock(
     tmp_path: Path,
 ) -> None:
     _init_project(tmp_path)
@@ -232,29 +193,9 @@ def test_plan_approval_blocks_running_planning_run_without_lock(
     run = resolve_run(tmp_path, task.id, task.latest_planning_run)
     save_run(tmp_path, replace(run, status="running", finished_at=None))
 
-    approve = runner.invoke(
-        app,
-        [
-            "--root",
-            str(tmp_path),
-            "--json",
-            "plan",
-            "approve",
-            "--task",
-            "approval-task",
-            "--version",
-            "1",
-            "--actor",
-            "user",
-            "--allow-empty-todos",
-            "--reason",
-            "test",
-            "--allow-lint-errors",
-        ],
-    )
-
-    assert approve.exit_code != 0
-    payload = _json(approve)
+    accepted = _accept_proposed_plan(tmp_path)
+    assert accepted.exit_code != 0
+    payload = _json(accepted)
     assert payload["error"]["code"] == "APPROVAL_REQUIRED"
     assert "running planning run" in payload["error"]["message"]
     details = payload["error"]["details"]
@@ -269,61 +210,23 @@ def test_plan_approval_rejects_agent_approval_without_escape_hatch(
     _init_project(tmp_path)
     _prepare_proposed_plan(tmp_path)
 
-    approve = runner.invoke(
-        app,
-        [
-            "--root",
-            str(tmp_path),
-            "--json",
-            "plan",
-            "approve",
-            "--task",
+    with pytest.raises(LaunchError, match="allow-agent-approval"):
+        approve_plan(
+            tmp_path,
             "approval-task",
-            "--version",
-            "1",
-            "--actor",
-            "agent",
-            "--note",
-            "Auto-approved.",
-            "--allow-empty-todos",
-            "--reason",
-            "test",
-        ],
-    )
-    payload = _json(approve)
-    assert approve.exit_code != 0
-    assert payload["ok"] is False
-    assert "allow-agent-approval" in payload["error"]["message"]
+            version=1,
+            actor_type="agent",
+        )
 
 
 # specmason: req=REQ-0036 ac=AC-0405
-def test_plan_approval_requires_criteria_by_default(tmp_path: Path) -> None:
+def test_plan_accept_requires_criteria_by_default(tmp_path: Path) -> None:
     _init_project(tmp_path)
     _prepare_proposed_plan(tmp_path, criterion=None)
 
-    approve = runner.invoke(
-        app,
-        [
-            "--root",
-            str(tmp_path),
-            "--json",
-            "plan",
-            "approve",
-            "--task",
-            "approval-task",
-            "--version",
-            "1",
-            "--actor",
-            "user",
-            "--note",
-            "Reviewed and approved.",
-            "--allow-empty-todos",
-            "--reason",
-            "test",
-        ],
-    )
-    payload = _json(approve)
-    assert approve.exit_code != 0
+    accepted = _accept_proposed_plan(tmp_path)
+    assert accepted.exit_code != 0
+    payload = _json(accepted)
     assert payload["ok"] is False
     assert "acceptance criterion" in payload["error"]["message"]
 
@@ -331,7 +234,7 @@ def test_plan_approval_requires_criteria_by_default(tmp_path: Path) -> None:
 # specmason: req=REQ-0036 ac=AC-0401
 def test_plan_accept_human_error_includes_lint_issue_details(tmp_path: Path) -> None:
     _init_project(tmp_path)
-    _prepare_proposed_plan(tmp_path)
+    _prepare_proposed_plan(tmp_path, todo="Improve it")
 
     result = runner.invoke(
         app,
@@ -339,58 +242,20 @@ def test_plan_accept_human_error_includes_lint_issue_details(tmp_path: Path) -> 
             "--root",
             str(tmp_path),
             "plan",
-            "approve",
+            "accept",
             "--task",
             "approval-task",
             "--version",
             "1",
-            "--actor",
-            "user",
             "--note",
-            "approved",
-            "--allow-empty-todos",
-            "--reason",
-            "test lint detail rendering",
+            "Reviewed and approved.",
         ],
     )
-
     assert result.exit_code != 0
     combined = result.stdout + result.stderr
     assert "Plan lint details:" in combined
-    assert "missing_todos" in combined
-    assert "plan.todos" in combined
-
-
-# specmason: req=REQ-0036 ac=AC-0407
-def test_plan_approve_default_actor_is_agent(tmp_path: Path) -> None:
-    """Verify that plan approve defaults to agent,
-    requiring explicit --actor user for user approval."""
-    _init_project(tmp_path)
-    _prepare_proposed_plan(tmp_path)
-
-    approve = runner.invoke(
-        app,
-        [
-            "--root",
-            str(tmp_path),
-            "--json",
-            "plan",
-            "approve",
-            "--task",
-            "approval-task",
-            "--version",
-            "1",
-            "--note",
-            "Auto-approved without specifying actor.",
-            "--allow-empty-todos",
-            "--reason",
-            "test",
-        ],
-    )
-    payload = _json(approve)
-    assert approve.exit_code != 0
-    assert payload["ok"] is False
-    assert "allow-agent-approval" in payload["error"]["message"]
+    assert "todo_not_concrete" in combined
+    assert "plan.todos[0]" in combined
 
 
 # specmason: req=REQ-0036 ac=AC-0408

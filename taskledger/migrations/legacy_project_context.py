@@ -62,7 +62,7 @@ def load_legacy_project_context(start: Path) -> LegacyProjectContext:
     )
 
 
-def legacy_v2_paths(context: LegacyProjectContext) -> TaskledgerStoragePaths:
+def legacy_taskledger_paths(context: LegacyProjectContext) -> TaskledgerStoragePaths:
     from taskledger.storage.task_store import TaskledgerStoragePaths
 
     taskledger_root = context.project_paths.taskledger_dir
@@ -96,6 +96,6 @@ def legacy_v2_paths(context: LegacyProjectContext) -> TaskledgerStoragePaths:
 
 __all__ = [
     "LegacyProjectContext",
-    "legacy_v2_paths",
+    "legacy_taskledger_paths",
     "load_legacy_project_context",
 ]

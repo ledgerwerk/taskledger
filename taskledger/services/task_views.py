@@ -38,7 +38,7 @@ from taskledger.storage.task_store import (
     load_todos,
     resolve_lock,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 from taskledger.storage.task_store import (
@@ -89,7 +89,7 @@ def list_task_summaries(
     else:
         visibility = "visible"
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     tasks = list_task_summary_records(paths, visibility=visibility)
     active_locks = {
         lock.task_uuid or lock.task_id: lock
@@ -156,14 +156,14 @@ def _show_direct_uuid_task_with_relation_errors(
     from taskledger.storage.task_store import (
         load_task_bundle_by_uuid,
         load_task_bundle_details_by_uuid,
-        resolve_v2_paths,
+        resolve_taskledger_paths,
     )
 
     try:
         task_uuid = str(parse_uuid7(ref.strip().lower()))
     except ValueError:
         return None
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     task = load_task_bundle_by_uuid(paths, task_uuid)
     relationship_diagnostics: list[dict[str, object]] = []
     parent_task: dict[str, object] | None = None
@@ -293,7 +293,7 @@ def show_task(
         workspace_root,
         resolve_task(workspace_root, ref, include_archived=include_archived),
     )
-    lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
+    lock = read_lock(task_lock_path(resolve_taskledger_paths(workspace_root), task.id))
     plans = list_plans(workspace_root, task.id)
     questions = list_questions(workspace_root, task.id)
     runs = list_runs(workspace_root, task.id)
@@ -454,7 +454,7 @@ def _relationship_task_summary(
     task: TaskRecord,
 ) -> dict[str, object]:
     runs = list_runs(workspace_root, task.id)
-    lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
+    lock = read_lock(task_lock_path(resolve_taskledger_paths(workspace_root), task.id))
     active_stage = (
         None
         if lock is None or lock_is_expired(lock)

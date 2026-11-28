@@ -13,19 +13,6 @@ Feature: Storage Sync
       Then init_result.exit_code equals 0
       Then result.exit_code equals 0
 
-    @req-REQ-0056 @ac-AC-0608
-    Example: Storage Move Copy Updates Config And Preserves Project Uuid
-      Given the pytest test setup is prepared
-      When storage move copy updates config and preserves project uuid is executed
-      Then init_result.exit_code equals 0
-      Then result.exit_code equals 0
-
-    @req-REQ-0056 @ac-AC-0609
-    Example: Storage Move Refuses Non Empty Target
-      Given the pytest test setup is prepared
-      When storage move refuses non empty target is executed
-      Then init_result.exit_code equals 0
-      Then result.exit_code does not equal 0
 
     @req-REQ-0056 @ac-AC-0614
     Example: Sync Preflight Is Read Only And Warns About Active Locks

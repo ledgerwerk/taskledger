@@ -8,9 +8,13 @@ from typing import Any
 from typer.testing import CliRunner
 
 from taskledger.cli import app
-from taskledger.services.doctor import inspect_v2_project
+from taskledger.services.doctor import inspect_project
 from taskledger.storage.events import load_events
-from taskledger.storage.task_store import resolve_run, resolve_task, resolve_v2_paths
+from taskledger.storage.task_store import (
+    resolve_run,
+    resolve_task,
+    resolve_taskledger_paths,
+)
 
 runner = CliRunner()
 
@@ -241,7 +245,7 @@ def test_refresh_implementation_snapshot_unblocks_validation_and_logs_event(
     assert refresh["result"]["next_command"] == "taskledger validate start"
     new_run = resolve_run(tmp_path, task.id, old_run.run_id)
     assert new_run.workspace_content_hash != old_run.workspace_content_hash
-    events = load_events(resolve_v2_paths(tmp_path).events_dir)
+    events = load_events(resolve_taskledger_paths(tmp_path).events_dir)
     assert any(event.event == "implementation.snapshot.refreshed" for event in events)
 
     can_payload = _invoke_json(["can", "validate", "--task", task_id], cwd=tmp_path)
@@ -250,7 +254,7 @@ def test_refresh_implementation_snapshot_unblocks_validation_and_logs_event(
     next_payload = _invoke_json(["next-action"], cwd=tmp_path)
     assert next_payload["result"]["action"] == "validate"
 
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     manifest = paths.runtime_root / Path(new_run.workspace_snapshot_ref).relative_to(
         "runtime"
     )
@@ -309,7 +313,7 @@ def test_doctor_shared_capture_accepts_project_storage_snapshot(
     _init_git_project(tmp_path, project_storage=True)
     _prepare_implemented_task(tmp_path)
 
-    clean = inspect_v2_project(tmp_path)
+    clean = inspect_project(tmp_path)
     assert not any(
         item.get("code") == "IMPLEMENTATION_SNAPSHOT_MISMATCH"
         for item in clean["diagnostics"]
@@ -317,7 +321,7 @@ def test_doctor_shared_capture_accepts_project_storage_snapshot(
     )
 
     (tmp_path / "tracked.txt").write_text("changed-after-finish\n", encoding="utf-8")
-    changed = inspect_v2_project(tmp_path)
+    changed = inspect_project(tmp_path)
     assert any(
         item.get("code") == "IMPLEMENTATION_SNAPSHOT_MISMATCH"
         for item in changed["diagnostics"]

@@ -16,7 +16,7 @@ from taskledger.storage.task_store import (
     list_runs,
     resolve_run,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_run,
     save_task,
     task_lock_path,
@@ -212,7 +212,7 @@ def test_task_record_keeps_local_id_without_global_ref_fields(tmp_path: Path) ->
         ],
     )
     assert create.exit_code == 0, create.stdout
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     task_dirs = list(paths.tasks_dir.iterdir())
     assert len(task_dirs) == 1
     task_md = task_dirs[0] / "task.md"
@@ -502,7 +502,7 @@ def test_v2_task_lifecycle_and_handoff(tmp_path: Path) -> None:
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--task",
                 "rewrite-v2",
                 "--version",
@@ -758,7 +758,7 @@ Ship the initial implementation, fail validation, and restart implementation.
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",
@@ -961,7 +961,7 @@ def test_v2_lock_break_and_expired_lock_report(tmp_path: Path) -> None:
         app, ["--root", str(tmp_path), "plan", "start", "--task", "lock-task"]
     )
 
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), "task-0001")
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), "task-0001")
     payload = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
     payload["expires_at"] = "2000-01-01T00:00:00+00:00"
     lock_path.write_text(
@@ -1392,7 +1392,7 @@ def test_implement_resume_same_current_session_is_noop(
     ):
         monkeypatch.delenv(name, raising=False)
 
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     lock_path = task_lock_path(paths, task_id)
     lock_id = yaml.safe_load(lock_path.read_text())["lock_id"]
     events_before = {
@@ -1510,7 +1510,7 @@ def test_implement_resume_requires_matching_lock_run_and_stage(
     ):
         monkeypatch.delenv(name, raising=False)
 
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), task_id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
     lock_data = yaml.safe_load(lock_path.read_text())
     lock_data[lock_field] = value
     lock_path.write_text(yaml.safe_dump(lock_data, sort_keys=False))
@@ -2128,7 +2128,7 @@ def test_plan_approval_blocks_open_questions_with_json_error(tmp_path: Path) -> 
             str(tmp_path),
             "--json",
             "plan",
-            "approve",
+            "accept",
             "--task",
             "question-blocked",
             "--version",
@@ -2138,7 +2138,7 @@ def test_plan_approval_blocks_open_questions_with_json_error(tmp_path: Path) -> 
     assert result.exit_code == 3
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
-    assert payload["command"] == "plan.approve"
+    assert payload["command"] == "plan.accept"
     assert payload["error"]["code"] == "UNAVAILABLE"
 
 
@@ -2161,7 +2161,7 @@ def test_expired_lock_requires_explicit_break_json_error(tmp_path: Path) -> None
         app, ["--root", str(tmp_path), "plan", "start", "--task", "stale-lock-task"]
     )
 
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), "task-0001")
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), "task-0001")
     payload = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
     payload["expires_at"] = "2000-01-01T00:00:00+00:00"
     lock_path.write_text(
@@ -2462,9 +2462,9 @@ def _overwrite_holder_pid(
 ) -> None:
     """Rewrite the active lock holder fields for diagnostics tests."""
     from taskledger.services.lock_diagnostics import current_host_name
-    from taskledger.storage.task_store import resolve_v2_paths, task_lock_path
+    from taskledger.storage.task_store import resolve_taskledger_paths, task_lock_path
 
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     lock_path = task_lock_path(paths, task_id)
     data = yaml.safe_load(lock_path.read_text())
     if pid is None:
@@ -2481,7 +2481,7 @@ def _overwrite_holder_pid(
 def _set_lock_harness_session(tmp_path: Path, task_id: str, session_id: str) -> None:
     from taskledger.domain.actor import HarnessRef
 
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     lock_path = task_lock_path(paths, task_id)
     data = yaml.safe_load(lock_path.read_text())
     data["holder"].update(
@@ -2685,7 +2685,7 @@ def test_next_action_dead_planning_lock_uses_stage_aware_reason(
     assert start.exit_code == 0, start.stdout
     task_id = resolve_task(tmp_path, "planning-lock").id
     _overwrite_holder_pid(tmp_path, task_id, pid=999999)
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), task_id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
     lock_data = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
     lock_data["holder"]["pid_scope"] = "owner"
     lock_data["holder"]["session_id"] = "other-session"

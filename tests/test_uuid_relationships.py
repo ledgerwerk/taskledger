@@ -34,7 +34,7 @@ from taskledger.storage.task_store import (
     load_task_bundle_by_uuid,
     resolve_lock,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_release,
     save_task,
     save_task_from_paths,
@@ -72,7 +72,7 @@ def test_relationship_uuids_survive_derived_alias_reordering(tmp_path: Path) -> 
     activate_task(tmp_path, dependent.id, reason="UUID relationship test")
     start_planning(tmp_path, dependent.id)
 
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     save_release(
         tmp_path,
         ReleaseRecord(
@@ -157,7 +157,7 @@ def test_legacy_numeric_ref_is_resolved_or_rejected_as_ambiguous(
     tmp_path: Path,
 ) -> None:
     init_workspace(tmp_path)
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     project_uuid = load_project_context(tmp_path).project_uuid
     first_created_at = "2024-01-01T00:00:00+00:00"
     first_legacy_uuid = deterministic_legacy_task_uuid(
@@ -274,7 +274,7 @@ def test_direct_uuid_task_show_reports_broken_parent_without_scanning_tasks(
     )
     monkeypatch.setattr(task_store_module, "list_tasks_from_paths", fail_unrelated_scan)
 
-    raw_task = load_task_bundle_by_uuid(resolve_v2_paths(tmp_path), task_uuid)
+    raw_task = load_task_bundle_by_uuid(resolve_taskledger_paths(tmp_path), task_uuid)
     assert raw_task.id == "task-0038"
     payload = show_task(tmp_path, task_uuid)
     shown_task = payload["task"]

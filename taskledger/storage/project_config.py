@@ -388,7 +388,10 @@ def _ensure_mutable_project_config_key_path(path: tuple[str, ...]) -> None:
     key_path = ".".join(path)
     if top_level_key == "taskledger_dir":
         raise LaunchError(
-            "config set cannot edit taskledger_dir. Use `taskledger storage move`.",
+            (
+                "config set cannot edit taskledger_dir. Use `taskledger migrate` for "
+                "legacy storage transitions."
+            ),
         )
     if top_level_key in LEDGER_CONFIG_KEYS:
         raise LaunchError(

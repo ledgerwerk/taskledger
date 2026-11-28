@@ -30,34 +30,33 @@ from taskledger.cli_entrypoint import (
 from taskledger.cli_entrypoint import (
     cli_main as _run_cli,
 )
-from taskledger.cli_file import register_file_v2_commands
-from taskledger.cli_handoff import register_handoff_v2_commands
+from taskledger.cli_file import register_file_commands
+from taskledger.cli_handoff import register_handoff_commands
 from taskledger.cli_help import register_help_command
-from taskledger.cli_implement import register_implement_v2_commands
-from taskledger.cli_intro import register_intro_v2_commands
+from taskledger.cli_implement import register_implement_commands
+from taskledger.cli_intro import register_intro_commands
 from taskledger.cli_ledger import ledger_app
-from taskledger.cli_link import register_link_v2_commands
-from taskledger.cli_lock import register_lock_v2_commands
+from taskledger.cli_link import register_link_commands
+from taskledger.cli_lock import register_lock_commands
 from taskledger.cli_maintenance import app as maintenance_app
 from taskledger.cli_migrate import migrate_app
 from taskledger.cli_monitor import register_monitor_commands
 from taskledger.cli_navigation import register_navigation_commands
 from taskledger.cli_pipeline import register_pipeline_commands
-from taskledger.cli_plan import register_plan_v2_commands
+from taskledger.cli_plan import register_plan_commands
 from taskledger.cli_project import register_project_commands
-from taskledger.cli_question import register_question_v2_commands
+from taskledger.cli_question import register_question_commands
 from taskledger.cli_ref import ref_app
 from taskledger.cli_repair import register_repair_commands
-from taskledger.cli_require import register_require_v2_commands
+from taskledger.cli_require import register_require_commands
 from taskledger.cli_review import register_review_commands
 from taskledger.cli_runtime import runtime_app
-from taskledger.cli_search import register_search_commands
 from taskledger.cli_storage import register_storage_commands
 from taskledger.cli_sync import register_sync_commands
-from taskledger.cli_task import register_task_v2_commands
-from taskledger.cli_todo import register_todo_v2_commands
+from taskledger.cli_task import register_task_commands
+from taskledger.cli_todo import register_todo_commands
 from taskledger.cli_trace import register_trace_command
-from taskledger.cli_validate import register_validate_v2_commands
+from taskledger.cli_validate import register_validate_commands
 from taskledger.command_inventory import top_level_command_names
 from taskledger.errors import LaunchError, OptionalCommandGroupUnavailable
 
@@ -141,18 +140,18 @@ app.add_typer(review_app, name="review")
 app.add_typer(config_app, name="config")
 app.add_typer(ref_app, name="ref")
 
-register_task_v2_commands(task_app)
-register_plan_v2_commands(plan_app)
-register_question_v2_commands(question_app)
-register_implement_v2_commands(implement_app)
-register_validate_v2_commands(validate_app)
-register_todo_v2_commands(todo_app)
-register_intro_v2_commands(intro_app)
-register_file_v2_commands(file_app)
-register_link_v2_commands(link_app)
-register_require_v2_commands(require_app)
-register_lock_v2_commands(lock_app)
-register_handoff_v2_commands(handoff_app)
+register_task_commands(task_app)
+register_plan_commands(plan_app)
+register_question_commands(question_app)
+register_implement_commands(implement_app)
+register_validate_commands(validate_app)
+register_todo_commands(todo_app)
+register_intro_commands(intro_app)
+register_file_commands(file_app)
+register_link_commands(link_app)
+register_require_commands(require_app)
+register_lock_commands(lock_app)
+register_handoff_commands(handoff_app)
 register_storage_commands(storage_app)
 register_sync_commands(sync_app)
 register_pipeline_commands(pipeline_app)
@@ -166,7 +165,6 @@ register_monitor_commands(app)
 register_navigation_commands(app)
 register_project_commands(app)
 register_repair_commands(repair_app, doctor_app)
-register_search_commands(app)
 # register_changelog_commands removed.
 # register_build_command removed.
 

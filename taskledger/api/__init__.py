@@ -11,7 +11,6 @@ __all__ = [
     "releases",
     "repair",
     "reviews",
-    "search",
     "storage",
     "sync",
     "task_runs",

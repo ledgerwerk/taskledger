@@ -133,7 +133,7 @@ def build_validation_gate_report(
                 "kind": "no_accepted_plan",
                 "message": "No accepted plan is recorded.",
                 "command_hint": (
-                    "taskledger plan propose ... && taskledger plan approve ..."
+                    "taskledger plan propose ... && taskledger plan accept ..."
                 ),
             }
         )

@@ -151,9 +151,9 @@ class TestServiceExport:
         ws = init_workspace(tmp_path)
         task_id = create_done_task(ws, allow_lint_errors=True)
 
-        from taskledger.storage.task_store import resolve_v2_paths, task_dir
+        from taskledger.storage.task_store import resolve_taskledger_paths, task_dir
 
-        paths = resolve_v2_paths(ws)
+        paths = resolve_taskledger_paths(ws)
         bundle = task_dir(paths, task_id)
 
         def _snapshot() -> dict[str, int]:

@@ -42,7 +42,7 @@ from taskledger.storage.events import load_events
 from taskledger.storage.task_store import (
     list_changes,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_change,
     save_run,
     save_task,
@@ -326,7 +326,7 @@ def show_task_run(
 
 
 def list_events(workspace_root: Path) -> list[dict[str, object]]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     from taskledger.storage.task_identity import (
         AMBIGUOUS_LEGACY_TASK_REF,
         task_identity_for_stored_ref,

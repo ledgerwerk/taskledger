@@ -10,14 +10,8 @@ constants.
 ## Module line budget whitelist (>2000 lines)
 
 - `taskledger/storage/layout_migration.py`
-
   - Current reason: Unified topology and internal-layout migration status/apply orchestration.
   - Target split direction: Extract the physical-layout reconciliation adapter from migration orchestration.
-
-- `taskledger/storage/task_store.py`
-
-  - Current reason: Canonical per-ledger path resolution remains with established v2 store APIs.
-  - Target split direction: Keep ledger path construction focused as path helpers move to owning storage modules.
 
 ## Current split status
 
@@ -29,28 +23,22 @@ Implemented in this tranche:
 - The task service facade has been removed. Operations now live in focused service
   owners including `task_lifecycle.py`, `task_collections.py`, `task_views.py`,
   `task_queries.py`, and `run_store.py`.
+- Doctor orchestration is a thin `services/doctor.py` facade over focused checks;
+  task capability decisions and Markdown report rendering have dedicated owners.
 
+## Function line budget whitelist (>250 lines)
 ## Function line budget whitelist (>250 lines)
 
 - `taskledger/services/doctor_checks/task_checks.py::_scan_task_integrity_phases`
-
-  - Current reason: Sub-phases of scan_task_integrity with per-task lock, run, and validation checks.
-
-- `taskledger/services/doctor.py::_inspect_v2_project_phases`
-
-  - Current reason: Project doctor phases collect independent corruption-tolerant diagnostics.
+  - Current reason: Sub-phases of task scanning with per-task lock, run, and validation checks.
 
 - `taskledger/cli_sync.py::register_sync_commands`
-
-  - Current reason: Git-sync and hook commands are registered together in the
-    sync group.
+  - Current reason: Git-sync and hook commands are registered together in the sync group.
 
 - `taskledger/storage/layout_migration.py::_apply_migration_phases`
-
   - Current reason: Migration apply logic covers file moves, UUID resolution, and config rewriting.
 
 - `taskledger/storage/layout_migration.py::_inspect_migration_phases`
-
   - Current reason: Migration inspect logic covers candidate discovery, config analysis, and issue assembly.
 
 ## CLI→services import whitelist

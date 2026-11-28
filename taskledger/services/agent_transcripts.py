@@ -9,7 +9,7 @@ from taskledger.storage.agent_logs import (
     detect_duplicate_log_ids,
     load_agent_command_logs,
 )
-from taskledger.storage.task_store import resolve_task, resolve_v2_paths
+from taskledger.storage.task_store import resolve_task, resolve_taskledger_paths
 
 
 def render_task_transcript(
@@ -112,7 +112,7 @@ def _render_markdown(
     lines.append("")
 
     if include_output:
-        paths = resolve_v2_paths(workspace_root)
+        paths = resolve_taskledger_paths(workspace_root)
         for item in typed_logs:
             lines.append(f"### {item.log_id} — {item.command_line}")
             lines.append("")
@@ -423,6 +423,7 @@ def _missing_planning_guidance(
                 "taskledger plan template",
                 "taskledger plan upsert",
                 "taskledger plan propose",
+                "taskledger plan accept",
                 "taskledger plan approve",
             )
         ):

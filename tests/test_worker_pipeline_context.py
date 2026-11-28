@@ -115,7 +115,7 @@ Add worker-aware context support without changing default context rendering.
                 "--root",
                 str(workspace),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",

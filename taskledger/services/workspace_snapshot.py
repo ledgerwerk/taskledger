@@ -26,7 +26,7 @@ from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.task_store import (
     list_runs,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_run,
 )
 from taskledger.timeutils import utc_now_iso
@@ -373,7 +373,7 @@ def workspace_snapshot_manifest_path(
     task_id: str,
     run_id: str,
 ) -> Path:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return (
         paths.runtime_root
         / "checkouts"
@@ -387,7 +387,7 @@ def workspace_snapshot_manifest_path(
 def _snapshot_path_from_ref(workspace_root: Path, ref: str | None) -> Path | None:
     if not ref:
         return None
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     if ref.startswith("runtime/checkouts/"):
         return paths.runtime_root / Path(ref).relative_to("runtime")
     return paths.ledger_dir / ref
@@ -513,7 +513,7 @@ def save_workspace_snapshot_manifest(
     run_id: str,
     snapshot: WorkspaceContentSnapshot,
 ) -> str:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     path = workspace_snapshot_manifest_path(workspace_root, task_id, run_id)
     snapshot_root = git_root(workspace_root)
     if snapshot_root is not None:
@@ -544,7 +544,7 @@ def load_workspace_snapshot_manifest(
     task_id: str,
     ref: str,
 ) -> WorkspaceContentSnapshot | None:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     if ref.startswith("runtime/checkouts/"):
         path = paths.runtime_root / Path(ref).relative_to("runtime")
     else:

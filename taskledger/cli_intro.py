@@ -23,7 +23,7 @@ from taskledger.cli_common import (
 from taskledger.errors import LaunchError
 
 
-def register_intro_v2_commands(app: typer.Typer) -> None:
+def register_intro_commands(app: typer.Typer) -> None:
     @app.command("create")
     def create_command(
         ctx: typer.Context,

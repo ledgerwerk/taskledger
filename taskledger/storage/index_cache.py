@@ -187,10 +187,12 @@ def ensure_indexes_cache_for_mutation(
             if not _expected_index_files_missing(context):
                 return None
             try:
-                from taskledger.storage.indexes import rebuild_v2_indexes
-                from taskledger.storage.task_store import v2_paths_from_context
+                from taskledger.storage.indexes import rebuild_taskledger_indexes
+                from taskledger.storage.task_store import taskledger_paths_from_context
 
-                counts = rebuild_v2_indexes(v2_paths_from_context(context))
+                counts = rebuild_taskledger_indexes(
+                    taskledger_paths_from_context(context)
+                )
             except (LaunchError, OSError) as exc:
                 raise _recovery_failure(root, None, exc) from exc
             return IndexCacheRecoveryResult("rebuilt", root, None, counts)
@@ -207,10 +209,10 @@ def ensure_indexes_cache_for_mutation(
                 initialize_data=False,
                 initialize_indexes=True,
             )
-            from taskledger.storage.indexes import rebuild_v2_indexes
-            from taskledger.storage.task_store import v2_paths_from_context
+            from taskledger.storage.indexes import rebuild_taskledger_indexes
+            from taskledger.storage.task_store import taskledger_paths_from_context
 
-            counts = rebuild_v2_indexes(v2_paths_from_context(context))
+            counts = rebuild_taskledger_indexes(taskledger_paths_from_context(context))
         except (LaunchError, OSError) as exc:
             marker = root / ".ledger-project.toml"
             if marker.is_file() and not marker.is_symlink():

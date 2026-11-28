@@ -14,7 +14,7 @@ from taskledger.storage.task_store import (
     load_active_task_state,
     resolve_active_task,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
 )
 from taskledger.storage.yaml_store import write_yaml_object
 from tests.support.builders import init_workspace
@@ -74,7 +74,8 @@ def test_active_task_state_round_trips(tmp_path: Path) -> None:
     assert "task_uuid" in state.to_dict()
     stale_display_state = replace(state, task_id="task-9999")
     write_yaml_object(
-        resolve_v2_paths(tmp_path).active_task_path, stale_display_state.to_dict()
+        resolve_taskledger_paths(tmp_path).active_task_path,
+        stale_display_state.to_dict(),
     )
     normalized_state = load_active_task_state(tmp_path)
     assert normalized_state is not None
@@ -195,7 +196,7 @@ def test_no_ref_plan_implementation_validation_flow(tmp_path: Path) -> None:
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",

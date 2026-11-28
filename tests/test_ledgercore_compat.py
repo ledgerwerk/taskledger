@@ -1,4 +1,4 @@
-"""Tests for the Ledgercore compatibility boundary."""
+"""Tests for Taskledger's typed Ledgercore compatibility boundary."""
 
 from __future__ import annotations
 
@@ -10,24 +10,25 @@ import pytest
 
 from taskledger.compat.ledgercore import (
     LEDGERCORE_REQUIREMENT,
+    CommonCLIState,
+    ErrorEnvelope,
+    RecoveryAssessment,
+    StorageMigrationHooks,
+    SuccessEnvelope,
     TaskledgerCLIState,
     _parse_version,
-    get_cli_apis,
-    get_migration_apis,
     inspect_ledgercore_version,
+    inspect_storage_migration,
     ledgercore_is_compatible,
     make_cli_error_envelope,
     make_cli_state,
     make_cli_success_envelope,
-    require_ledgercore_060,
+    recover_storage_migration,
     require_supported_ledgercore,
-    translate_ledgercore_error,
 )
 
 
 class TestVersionCheck:
-    """Test minimum version validation."""
-
     def test_parse_version_valid(self) -> None:
         assert str(_parse_version("0.6.0")) == "0.6.0"
         assert str(_parse_version("1.2.3")) == "1.2.3"
@@ -37,8 +38,7 @@ class TestVersionCheck:
         with pytest.raises(ValueError, match="Invalid version"):
             _parse_version("invalid")
 
-    def test_require_ledgercore_060_succeeds(self) -> None:
-        """The compatibility alias accepts the supported boundary."""
+    def test_supported_version_succeeds(self) -> None:
         with (
             patch("ledgercore.__version__", "0.6.1"),
             patch(
@@ -47,31 +47,18 @@ class TestVersionCheck:
             ),
         ):
             require_supported_ledgercore()
-            require_ledgercore_060()
 
-    def test_require_ledgercore_old_version_fails(self) -> None:
-        """Should raise with ledgercore < 0.6.1."""
+    @pytest.mark.parametrize("version", ["0.5.0", "0.7.0"])
+    def test_unsupported_versions_fail(self, version: str) -> None:
         with (
-            patch("ledgercore.__version__", "0.5.0"),
+            patch("ledgercore.__version__", version),
             patch(
                 "taskledger.compat.ledgercore.importlib_metadata.version",
-                return_value="0.5.0",
+                return_value=version,
             ),
             pytest.raises(RuntimeError, match=LEDGERCORE_REQUIREMENT),
         ):
-            require_ledgercore_060()
-
-    def test_require_ledgercore_new_version_fails(self) -> None:
-        """Should raise with ledgercore >= 0.7.0."""
-        with (
-            patch("ledgercore.__version__", "0.7.0"),
-            patch(
-                "taskledger.compat.ledgercore.importlib_metadata.version",
-                return_value="0.7.0",
-            ),
-            pytest.raises(RuntimeError, match=LEDGERCORE_REQUIREMENT),
-        ):
-            require_ledgercore_060()
+            require_supported_ledgercore()
 
     def test_version_probe_reports_module_distribution_and_path(self) -> None:
         with (
@@ -121,9 +108,7 @@ class TestVersionCheck:
         ],
     )
     def test_supported_version_boundaries(
-        self,
-        version: str,
-        compatible: bool,
+        self, version: str, compatible: bool
     ) -> None:
         with (
             patch("ledgercore.__version__", version),
@@ -155,30 +140,18 @@ class TestVersionCheck:
                 require_supported_ledgercore()
 
 
-class TestCLIImports:
-    """Test that CLI API imports work correctly."""
-
-    def test_get_cli_apis_returns_dict(self) -> None:
-        apis = get_cli_apis()
-        assert isinstance(apis, dict)
-        assert "SuccessEnvelope" in apis
-        assert "ErrorEnvelope" in apis
-        assert "CommonCLIState" in apis
-        assert "CommandMetadata" in apis
-        assert "ExitCode" in apis
-
-    def test_get_migration_apis_returns_dict(self) -> None:
-        apis = get_migration_apis()
-        assert isinstance(apis, dict)
-        assert "StorageMigrationItem" in apis
-        assert "StorageMigrationPlan" in apis
-        assert "execute_storage_migration" in apis
-        assert "recover_storage_migration" in apis
+class TestPublicAPIBindings:
+    def test_adapter_binds_supported_public_apis_as_typed_objects(self) -> None:
+        assert SuccessEnvelope.__module__ == "ledgercore.cli.envelope"
+        assert ErrorEnvelope.__module__ == "ledgercore.cli.envelope"
+        assert CommonCLIState.__module__ == "ledgercore.cli.model"
+        assert RecoveryAssessment.__module__ == "ledgercore.migration"
+        assert StorageMigrationHooks.__module__ == "ledgercore.migration"
+        assert inspect_storage_migration.__module__ == "ledgercore.migration"
+        assert recover_storage_migration.__module__ == "ledgercore.migration"
 
 
 class TestCLIState:
-    """Test TaskledgerCLIState wrapper."""
-
     def test_cli_state_properties(self, tmp_path: Path) -> None:
         state = make_cli_state(
             root=tmp_path,
@@ -187,6 +160,7 @@ class TestCLIState:
             verbose=False,
         )
         assert isinstance(state, TaskledgerCLIState)
+        assert isinstance(state.common, CommonCLIState)
         assert state.cwd == tmp_path
         assert state.json_output is True
         assert state.requested_root == tmp_path
@@ -195,9 +169,6 @@ class TestCLIState:
     def test_cli_state_resolved_root(self, tmp_path: Path) -> None:
         state = make_cli_state(root=tmp_path)
         resolved = tmp_path / "resolved"
-        # TaskledgerCLIState is frozen, so we need to create a new one
-        from taskledger.compat.ledgercore import TaskledgerCLIState
-
         new_state = TaskledgerCLIState(
             common=state.common,
             requested_root=tmp_path,
@@ -208,45 +179,37 @@ class TestCLIState:
 
 
 class TestEnvelopes:
-    """Test envelope creation."""
-
     def test_success_envelope_shape(self) -> None:
         envelope = make_cli_success_envelope(
             command="task show",
             result={"task_id": "task-0001"},
-            events=(),
-            warnings=(),
         )
-        d = envelope.as_mapping()
-        assert d["schema"] == "ledgerwerk.cli.v1"
-        assert d["ok"] is True
-        assert d["tool"] == "taskledger"
-        assert d["command"] == "task show"
-        assert d["result"]["task_id"] == "task-0001"
-        assert isinstance(d["events"], (tuple, list))
-        assert isinstance(d["warnings"], (tuple, list))
+        payload = envelope.as_mapping()
+        assert payload["schema"] == "ledgerwerk.cli.v1"
+        assert payload["ok"] is True
+        assert payload["tool"] == "taskledger"
+        assert payload["command"] == "task show"
+        assert payload["result"]["task_id"] == "task-0001"
+        assert isinstance(payload["events"], list)
+        assert isinstance(payload["warnings"], list)
 
     def test_error_envelope_shape(self) -> None:
         envelope = make_cli_error_envelope(
             command="task show",
             error={"code": "not_found", "message": "Task not found"},
-            events=(),
-            warnings=(),
         )
-        d = envelope.as_mapping()
-        assert d["schema"] == "ledgerwerk.cli.v1"
-        assert d["ok"] is False
-        assert d["tool"] == "taskledger"
-        assert d["command"] == "task show"
-        assert d["error"]["code"] == "not_found"
+        payload = envelope.as_mapping()
+        assert payload["schema"] == "ledgerwerk.cli.v1"
+        assert payload["ok"] is False
+        assert payload["tool"] == "taskledger"
+        assert payload["command"] == "task show"
+        assert payload["error"]["code"] == "not_found"
 
     def test_envelope_coerces_string_warnings(self) -> None:
         envelope = make_cli_success_envelope(
             command="sync.git.status",
-            result={},
             warnings=("A compatibility warning.",),
         )
-
         assert envelope.as_mapping()["warnings"] == [
             {
                 "code": "taskledger_warning",
@@ -254,24 +217,3 @@ class TestEnvelopes:
                 "replacement": None,
             }
         ]
-
-
-class TestErrorTranslation:
-    """Test error translation preserves codes."""
-
-    def test_translate_generic_error(self) -> None:
-        exc = ValueError("test error")
-        result = translate_ledgercore_error(exc, command="test cmd")
-        assert "taskledger_valueerror" in result["code"]
-        assert result["message"] == "test error"
-        assert "domain_code" in result["details"]
-        assert "ledgercore_code" in result["details"]
-
-    def test_translate_error_with_code(self) -> None:
-        class CustomError(Exception):
-            code = "CUSTOM_CODE"
-
-        exc = CustomError("custom message")
-        result = translate_ledgercore_error(exc)
-        assert "taskledger_custom_code" in result["code"]
-        assert result["details"]["ledgercore_code"] == "CUSTOM_CODE"

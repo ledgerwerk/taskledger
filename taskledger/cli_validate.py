@@ -235,7 +235,7 @@ def _register_validate_resume_command(app: typer.Typer) -> None:
         emit_payload(ctx, payload, human=human)
 
 
-def register_validate_v2_commands(app: typer.Typer) -> None:
+def register_validate_commands(app: typer.Typer) -> None:
     _register_validate_resume_command(app)
     app.command(
         "command",

@@ -6,7 +6,7 @@ from taskledger.cli import app
 from taskledger.command_inventory import (
     ADVANCED,
     AGENT_GOLDEN_PATH_COMMANDS,
-    BETA,
+    COMMAND_DISPOSITIONS,
     COMMAND_METADATA,
     EFFECT_NONE,
     EFFECT_READ,
@@ -61,7 +61,7 @@ def test_registered_commands_have_inventory_metadata() -> None:
 # specmason: req=REQ-0011 ac=AC-0108
 def test_inventory_marks_core_and_repair_commands() -> None:
     assert COMMAND_METADATA["task create"].audience == STABLE_FOR_AGENTS
-    assert COMMAND_METADATA["plan approve"].audience == STABLE_FOR_AGENTS
+    assert COMMAND_METADATA["plan accept"].audience == STABLE_FOR_AGENTS
     assert COMMAND_METADATA["plan review"].audience == STABLE_FOR_AGENTS
     assert COMMAND_METADATA["implement restart"].audience == STABLE_FOR_AGENTS
     assert COMMAND_METADATA["implement resume"].audience == STABLE_FOR_AGENTS
@@ -160,7 +160,7 @@ def test_agent_golden_path_is_explicit_and_budgeted() -> None:
     ]
     assert non_agent_commands == []
 
-    advanced_surface_names = {ADVANCED, BETA, REPAIR_SURFACE, MIGRATION}
+    advanced_surface_names = {ADVANCED, REPAIR_SURFACE, MIGRATION}
     advanced_surfaces = [
         command
         for command in AGENT_GOLDEN_PATH_COMMANDS
@@ -182,6 +182,15 @@ def test_critical_tier_is_primary_surface() -> None:
 # specmason: req=REQ-0011 ac=AC-0110
 def test_removed_compat_command_metadata_is_absent() -> None:
     removed = {
+        "plan approve",
+        "storage migration",
+        "storage migration status",
+        "storage migration recover",
+        "storage move",
+        "search",
+        "grep",
+        "symbols",
+        "deps",
         "lock break",
         "sync git import-local",
         "sync git export-local",
@@ -239,12 +248,10 @@ def test_file_write_commands() -> None:
     assert "plan template" in file_write_cmds
 
 
-# specmason: req=REQ-0011 ac=AC-0113
-def test_workspace_read_commands() -> None:
-    """Search/grep/symbols/deps read the workspace filesystem."""
-    for cmd in ("search", "grep", "symbols", "deps"):
-        assert COMMAND_METADATA[cmd].workspace_effect == EFFECT_READ, cmd
-        assert COMMAND_METADATA[cmd].ledger_effect == EFFECT_NONE, cmd
+def test_source_intelligence_command_dispositions_are_removed() -> None:
+    removed = {"search", "grep", "symbols", "deps"}
+    assert removed.isdisjoint(COMMAND_METADATA)
+    assert all(COMMAND_DISPOSITIONS[name].action == "REMOVE" for name in removed)
 
 
 # specmason: req=REQ-0011 ac=AC-0115
@@ -263,7 +270,6 @@ def test_advanced_operations_are_not_in_agent_golden_path() -> None:
         "release tag",
         "release list",
         "release show",
-        "storage move",
         "sync git pull",
         "sync git push",
         "sync git hooks install",
@@ -273,15 +279,14 @@ def test_advanced_operations_are_not_in_agent_golden_path() -> None:
         "ledger adopt",
         "migrate status",
         "migrate plan",
+        "migrate journal",
+        "migrate journal status",
+        "migrate journal recover",
         "migrate apply",
         "repair lock",
         "repair index",
         "repair run",
         "repair task",
-        "search",
-        "grep",
-        "symbols",
-        "deps",
     }
     assert advanced_normal_work_exclusions.isdisjoint(AGENT_GOLDEN_PATH_COMMANDS)
 
@@ -338,7 +343,21 @@ def test_removed_commands_are_absent_from_commands_cli() -> None:
     from typer.testing import CliRunner
 
     runner = CliRunner()
-    removed = ("lock break", "sync export", "sync import", "sync git sync")
+    removed = (
+        "lock break",
+        "sync export",
+        "sync import",
+        "sync git sync",
+        "plan approve",
+        "storage migration",
+        "storage migration status",
+        "storage migration recover",
+        "storage move",
+        "search",
+        "grep",
+        "symbols",
+        "deps",
+    )
     for args in (("commands",), ("commands", "--include-deprecated")):
         result = runner.invoke(app, list(args))
         assert result.exit_code == 0

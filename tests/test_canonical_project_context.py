@@ -5,8 +5,8 @@ from pathlib import Path
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.project_context import load_project_context
 from taskledger.storage.task_store import (
-    require_mutable_v2_layout,
-    require_v2_layout,
+    require_mutable_taskledger_layout,
+    require_taskledger_layout,
 )
 
 
@@ -85,9 +85,9 @@ def test_canonical_events_directory_is_not_a_readiness_gate(
     context, _ = init_canonical_project_state(project)
     context.paths.events_dir.rmdir()
 
-    paths = require_v2_layout(project)
+    paths = require_taskledger_layout(project)
     assert paths.events_dir == context.paths.events_dir
     assert not paths.events_dir.exists()
 
-    mutable_paths = require_mutable_v2_layout(project)
+    mutable_paths = require_mutable_taskledger_layout(project)
     assert mutable_paths.events_dir.is_dir()

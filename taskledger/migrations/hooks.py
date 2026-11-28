@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
+from taskledger.compat.ledgercore import StorageMigrationHooks
 from taskledger.errors import LaunchError
 
 
@@ -192,16 +192,12 @@ def _verify_no_symlinks(path: Path) -> None:
 
 def create_taskledger_hooks(
     workspace_root: Path,
-) -> Any:
+) -> StorageMigrationHooks:
     """Create StorageMigrationHooks with Taskledger-specific callbacks.
 
     Returns a Ledgercore StorageMigrationHooks instance configured
     with Taskledger's domain validation and finalization hooks.
     """
-    from taskledger.compat.ledgercore import get_migration_apis
-
-    apis = get_migration_apis()
-    StorageMigrationHooks = apis["StorageMigrationHooks"]
 
     def _quiescence() -> None:
         require_no_active_taskledger_locks(workspace_root)

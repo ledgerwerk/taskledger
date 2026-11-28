@@ -13,7 +13,7 @@ from taskledger.storage.paths import (
     probe_taskledger_project,
 )
 from taskledger.storage.project_context import load_project_context
-from taskledger.storage.task_store import list_tasks, resolve_v2_paths
+from taskledger.storage.task_store import list_tasks, resolve_taskledger_paths
 
 runner = CliRunner()
 
@@ -70,7 +70,7 @@ def test_unregistered_canonical_project_never_falls_back_to_legacy(
     )
 
     with pytest.raises(TaskledgerRegistrationMissing):
-        resolve_v2_paths(tmp_path)
+        resolve_taskledger_paths(tmp_path)
     assert not (tmp_path / ".taskledger" / "ledgers").exists()
 
 

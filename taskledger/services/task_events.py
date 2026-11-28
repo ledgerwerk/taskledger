@@ -9,7 +9,7 @@ from taskledger.domain.models import ActorRef, HarnessRef, TaskEvent, TaskLock
 from taskledger.storage.events import append_event, next_event_id
 from taskledger.storage.task_store import (
     TaskledgerStoragePaths,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_audit_dir,
 )
 from taskledger.storage.yaml_store import write_yaml_object
@@ -46,7 +46,7 @@ def append_task_event(
     if not event_logging_enabled(workspace_root):
         return None
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     event_task_id = task_id
     event_task_uuid: str | None = None
     if task_id != "*":

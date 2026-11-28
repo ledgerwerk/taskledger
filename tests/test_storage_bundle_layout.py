@@ -8,10 +8,10 @@ import pytest
 from typer.testing import CliRunner
 
 from taskledger.cli import app
-from taskledger.storage.indexes import rebuild_v2_indexes
+from taskledger.storage.indexes import rebuild_taskledger_indexes
 from taskledger.storage.task_store import (
     list_plans,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     rewrite_task_refs,
 )
 from tests.support.builders import init_workspace
@@ -107,7 +107,7 @@ Use task bundles instead of derived task, plan, and run indexes.
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",
@@ -279,9 +279,9 @@ def test_implement_status_does_not_need_removed_indexes(tmp_path: Path) -> None:
 # specmason: req=REQ-0051 ac=AC-0552
 def test_reindex_does_not_create_removed_indexes(tmp_path: Path) -> None:
     ensure_project_layout(tmp_path)
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
 
-    rebuild_v2_indexes(paths)
+    rebuild_taskledger_indexes(paths)
 
     for path in _removed_index_paths(tmp_path):
         assert not path.exists()

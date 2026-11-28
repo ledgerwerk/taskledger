@@ -1987,10 +1987,10 @@ def _apply_migration_phases(
         sibling_ledger_root=fresh.sibling_root,
     )
     context = load_project_context(fresh.project_root)
-    from taskledger.storage.indexes import rebuild_v2_indexes
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.indexes import rebuild_taskledger_indexes
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    rebuild_v2_indexes(resolve_v2_paths(fresh.project_root))
+    rebuild_taskledger_indexes(resolve_taskledger_paths(fresh.project_root))
     receipt = (
         context.paths.data_root
         / "migrations"

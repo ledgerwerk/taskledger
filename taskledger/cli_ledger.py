@@ -32,12 +32,12 @@ def ledger_status_command(ctx: typer.Context) -> None:
             load_ledger_identity,
         )
         from taskledger.storage.project_context import load_project_context
-        from taskledger.storage.task_store import list_tasks, resolve_v2_paths
+        from taskledger.storage.task_store import list_tasks, resolve_taskledger_paths
 
         context = load_project_context(state.cwd)
         config = load_ledger_config(context.config_path)
         identity = load_ledger_identity(context.config_path)
-        paths = resolve_v2_paths(state.cwd)
+        paths = resolve_taskledger_paths(state.cwd)
         tasks = list_tasks(state.cwd)
         from taskledger.storage.task_store import load_active_task_state
 

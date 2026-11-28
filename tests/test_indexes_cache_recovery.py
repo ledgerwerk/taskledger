@@ -13,7 +13,7 @@ from taskledger.api.storage import storage_set, storage_where
 from taskledger.api.tasks import create_task
 from taskledger.cli import app
 from taskledger.errors import CacheRecoveryFailed, LaunchError
-from taskledger.services.doctor import inspect_v2_project
+from taskledger.services.doctor import inspect_project
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.project_context import (
     load_project_context,
@@ -305,7 +305,7 @@ def test_rebuild_failure_is_structured_and_retryable(
 
     from taskledger.storage import indexes
 
-    monkeypatch.setattr(indexes, "rebuild_v2_indexes", fail_rebuild)
+    monkeypatch.setattr(indexes, "rebuild_taskledger_indexes", fail_rebuild)
     with pytest.raises(CacheRecoveryFailed) as error:
         _create_task(project, "failed rebuild")
 
@@ -322,7 +322,7 @@ def test_doctor_suggests_automatic_recovery_for_unbound_cache(
     stale_file = context.paths.indexes_root / "stale-cache.json"
     stale_file.write_text("stale\n", encoding="utf-8")
 
-    report = inspect_v2_project(project)
+    report = inspect_project(project)
 
     recovery_hints = [
         hint
@@ -344,7 +344,7 @@ def test_doctor_explains_missing_machine_local_state(
     shutil.rmtree(context.paths.runtime_root)
     shutil.rmtree(context.paths.logs_root)
 
-    report = inspect_v2_project(project)
+    report = inspect_project(project)
 
     assert any(
         "Machine-local Taskledger state is absent" in hint
@@ -401,7 +401,7 @@ def test_doctor_omits_recovery_hint_for_unsafe_cache_states(
         marker.unlink()
         (indexes_root / "stale-cache.json").write_text("stale\n", encoding="utf-8")
 
-    report = inspect_v2_project(project)
+    report = inspect_project(project)
 
     assert not any(
         "Indexes cache is unbound but appears recoverable" in hint
@@ -758,7 +758,7 @@ def test_cross_machine_read_only_commands_do_not_bootstrap_local_state(
     assert mounts["runtime"]["initialized"] is False
     assert mounts["logs"]["initialized"] is False
     assert mounts["indexes"]["initialized"] is False
-    assert inspect_v2_project(project_b)
+    assert inspect_project(project_b)
 
     assert not context.paths.runtime_root.exists()
     assert not context.paths.logs_root.exists()

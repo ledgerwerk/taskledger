@@ -278,11 +278,11 @@ Taskledger does not provide changelog entry, changelog context, or
 [docs/changelog.md](changelog.md) build commands; those belong to the separate `releaseledger`
 tool. Load both skills when cross-ledger release notes need task context.
 
-## Legacy branch-scoped ledger commands (migration only)
+## Branch-scoped ledger commands
 
-In legacy projects without a canonical manifest, branch-scoped ledgers isolate
-ignored local task state by the checked-in
-`ledger_ref` stored in `taskledger.toml`:
+Canonical projects may optionally isolate task history by ledger ref. The
+commands operate across Ledgercore-resolved mounts and update the active ref in
+`.ledger/taskledger/config.toml`:
 
 ```bash
 taskledger ledger status
@@ -293,11 +293,11 @@ taskledger ledger adopt --from feature-a task-0030
 taskledger ledger doctor
 ```
 
-`ledger fork` creates a new local namespace under
-`.taskledger/ledgers/<ref>/` and updates only Taskledger-owned ledger keys in
-`taskledger.toml`. `ledger switch` changes the checked-in pointer to an
-existing local ledger. `ledger adopt` copies a task from another local ledger
-into the current ledger and renumbers on collision.
+`ledger fork` creates a namespace and selects it. `ledger switch` selects an
+existing namespace. `ledger adopt` copies a task from another namespace into the
+current ledger and renumbers on collision. These commands are optional and do
+not replace the normal task-first workflow. Legacy root `taskledger.toml`
+pointers and `.taskledger/` directories are migration inputs only.
 
 ## Storage and sync helper commands
 
@@ -305,7 +305,8 @@ Taskledger also exposes local storage discovery and sync helpers:
 
 ```bash
 taskledger storage where
-taskledger storage move --to ../taskledger-state/project-a --mode copy|move [--adopt-existing] [--force]
+taskledger migrate journal status JOURNAL
+taskledger migrate journal recover JOURNAL
 taskledger sync preflight
 taskledger sync status
 taskledger sync commit --message "Sync project-a taskledger state"
@@ -327,8 +328,8 @@ Rules:
 - `storage where` is read-only and reports the resolved workspace root,
   config path, `taskledger_dir`, project identity, ledger ref, Git detection,
   and active lock count.
-- In legacy projects, `storage move` updates `taskledger.toml` atomically after the target has
-  been copied or explicitly adopted.
+- Legacy storage transitions use `migrate plan`, `migrate apply`, and `migrate recover`.
+- Migration-journal inspection and recovery use `migrate journal status` and `migrate journal recover`.
 - `sync preflight` performs only local checks. It must not perform network
   push/pull operations.
 - `sync status` and `sync commit` operate only on the Git repository that

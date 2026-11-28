@@ -1,9 +1,8 @@
-# API reference
+# taskledger API contract
 
-`taskledger` exposes a task-first public API through `taskledger.api`.
+This repository exposes a task-first public API. The supported modules are:
 
-## Supported modules
-
+- `taskledger.errors`
 - `taskledger.api.project`
 - `taskledger.api.tasks`
 - `taskledger.api.plans`
@@ -17,15 +16,43 @@
 - `taskledger.api.repair`
 - `taskledger.api.storage`
 - `taskledger.api.sync`
-- `taskledger.api.search`
 - `taskledger.api.maintenance`
 
 ## Import boundary
 
-Consumers should not import from `taskledger.storage`, `taskledger.services`,
-`taskledger.domain`, or `taskledger.search` directly.
+Consumers must not import from:
 
-## Project API
+- `taskledger.storage`
+- `taskledger.storage.*`
+- `taskledger.services`
+- `taskledger.domain`
+
+If a capability is missing, add it under `taskledger.api.*`.
+
+## Global rule
+
+All workspace-bound public entrypoints accept `workspace_root: Path` as the first
+argument.
+
+Task records keep local IDs as canonical persisted identity. Cross-ledger refs
+(`<ledger.code>:<local_id>`) are derived in output payloads and must not be
+persisted as `global_id` fields in canonical task records.
+
+## Canonical errors
+
+```python
+from taskledger.errors import (
+    TaskledgerError,
+    LaunchError,
+    InvalidPromptError,
+    UnsupportedAgentError,
+    AgentNotInstalledError,
+)
+```
+
+## Public modules
+
+### `taskledger.api.project`
 
 - `init_project`
 - `project_status`
@@ -38,7 +65,7 @@ Consumers should not import from `taskledger.storage`, `taskledger.services`,
 - `project_snapshot`
 - `project_tree`
 
-## Task API
+### `taskledger.api.tasks`
 
 - `create_task`
 - `record_completed_task`
@@ -82,7 +109,7 @@ Consumers should not import from `taskledger.storage`, `taskledger.services`,
 - `repair_orphaned_planning_run`
 - `repair_planning_command_changes`
 
-## Plan API
+### `taskledger.api.plans`
 
 - `start_planning`
 - `propose_plan`
@@ -95,6 +122,8 @@ Consumers should not import from `taskledger.storage`, `taskledger.services`,
 - `render_plan_review`
 - `export_plan`
 - `amend_plan`
+- `regenerate_plan_from_answers`
+- `materialize_plan_todos`
 - `list_plan_versions`
 - `show_plan`
 - `diff_plan`
@@ -103,31 +132,31 @@ Consumers should not import from `taskledger.storage`, `taskledger.services`,
 - `approve_plan`
 - `reject_plan`
 - `revise_plan`
-- `regenerate_plan_from_answers`
-- `materialize_plan_todos`
 - `run_planning_command`
 
-Planning guidance example:
+Planning guidance API example:
 
 ```python
 from pathlib import Path
+
 from taskledger.api.plans import plan_guidance
 
 payload = plan_guidance(Path.cwd(), "task-0001")
+# payload includes: kind, task_id, has_project_guidance, guidance, profile, question_policy
 ```
 
-## Question API
+### `taskledger.api.questions`
 
 - `add_question`
 - `add_questions`
-- `answer_question`
-- `answer_questions`
 - `list_questions`
 - `list_open_questions`
+- `answer_question`
+- `answer_questions`
 - `dismiss_question`
 - `question_status`
 
-## Run API
+### `taskledger.api.task_runs`
 
 - `start_implementation`
 - `restart_implementation`
@@ -151,29 +180,27 @@ payload = plan_guidance(Path.cwd(), "task-0001")
 - `list_runs`
 - `list_changes`
 
-## Review API
+### `taskledger.api.reviews`
 
 - `record_code_review`
 - `list_code_review_records`
 - `show_code_review`
 
-## Other APIs
-
-### Introduction API
+### `taskledger.api.introductions`
 
 - `create_introduction`
 - `list_introductions`
 - `resolve_introduction`
 - `link_introduction`
 
-### Lock API
+### `taskledger.api.locks`
 
 - `show_lock`
 - `break_lock`
 - `list_locks`
 - `load_active_locks`
 
-### Handoff API
+### `taskledger.api.handoff`
 
 - `render_handoff`
 - `create_handoff`
@@ -186,17 +213,59 @@ payload = plan_guidance(Path.cwd(), "task-0001")
 - `release_handoff_api`
 - `retarget_handoff_api`
 
-### Release API
+Current focused-context signatures:
+
+```python
+render_handoff(
+    workspace_root: Path,
+    task_ref: str,
+    *,
+    mode: str | None = None,
+    context_for: str | None = None,
+    worker_step_id: str | None = None,
+    scope: str | None = None,
+    todo_id: str | None = None,
+    focus_run_id: str | None = None,
+    format_name: str = "markdown",
+) -> str | dict[str, object]
+
+create_handoff(
+    workspace_root: Path,
+    task_ref: str,
+    *,
+    mode: str | None = None,
+    context_for: str | None = None,
+    worker_step_id: str | None = None,
+    scope: str | None = None,
+    todo_id: str | None = None,
+    focus_run_id: str | None = None,
+    intended_actor_type: str | None = None,
+    intended_actor_name: str | None = None,
+    intended_harness: str | None = None,
+    summary: str | None = None,
+    next_action: str | None = None,
+    actor: ActorRef | None = None,
+    harness: HarnessRef | None = None,
+) -> dict[str, object]
+```
+
+Focused handoffs store the generated Markdown context snapshot in the handoff
+record body and return compact metadata, including `context_hash` and
+`context_path`. When `worker_step_id` is supplied, taskledger derives the
+handoff mode and context from the configured worker step, persists
+`worker_step_id` in the handoff record, and includes the resolved worker-step
+details in JSON context payloads.
+
+### `taskledger.api.releases`
 
 - `list_release_records`
 - `show_release`
 - `tag_release`
 
-### Storage API
+### `taskledger.api.storage`
 
 - `storage_where`
 - `storage_path`
-- `storage_move`
 - `storage_validate`
 - `storage_set`
 - `storage_clear_override`
@@ -208,41 +277,8 @@ payload = plan_guidance(Path.cwd(), "task-0001")
 - `sync_status`
 - `sync_commit`
 
-### Search API
 
-- `search_workspace`
-- `grep_workspace`
-- `symbols_workspace`
-- `dependencies_for_module`
-
-### Maintenance API
-
-- `garbage_collect`
-
-`garbage_collect(workspace_root, *, scope="all", task_id=None, older_than=None, apply=False, reason="")` reports eligible cache, runtime snapshot, and unreferenced artifact files. It is dry-run by default. Evidence/runtime deletion requires `apply=True` and a non-empty `reason`; canonical task records are never targets.
-
-### Recovery API
-
-- `repair_project_identity`
-- `repair_locks`
-- `repair_allocations`
-- `repair_allocation_conflicts`
-- `repair_active_task`
-- `list_allocation_repair_transactions`
-- `recover_allocation_repair_transaction`
-- `audit_allocation_repairs`
-- `reconcile_allocation_tombstone`
-- `repair_task_relation`
-
-`repair_allocation_conflicts` returns a fingerprinted dry-run plan by default and
-applies only that exact plan with a non-empty reason. Unverifiable tombstone
-retirement additionally requires the same explicit override posture at review
-and apply. A committed subset may leave `ledger_healthy` false while returning
-expected `remaining_conflicts`.
-
-Allocation transaction and active-task recovery use reviewed plans and explicit reasons for mutation. Listing, diagnosis, and dry-run plans are read-only. These are exceptional recovery APIs, not lifecycle shortcuts.
-
-### Sync API
+### `taskledger.api.sync`
 
 - `sync_git_init`
 - `sync_git_paths`
@@ -257,6 +293,36 @@ Allocation transaction and active-task recovery use reviewed plans and explicit 
 - `sync_git_hooks_status`
 - `sync_git_hooks_uninstall`
 
-## Canonical layout APIs
+### `taskledger.api.maintenance`
 
-Project and storage APIs resolve identity from `.ledger/ledger.toml` and expose named mount reports. Taskledger does not expose Ledgercore dataclasses as a public API.
+- `garbage_collect`
+
+`garbage_collect(workspace_root, *, scope="all", task_id=None, older_than=None, apply=False, reason="")` reports eligible cache, runtime snapshot, and unreferenced artifact files. It is dry-run by default. Evidence/runtime deletion requires `apply=True` and a non-empty `reason`; canonical task records are never targets.
+
+### `taskledger.api.repair`
+
+- `repair_project_identity`
+- `repair_locks`
+- `repair_allocations`
+- `repair_allocation_conflicts`
+- `repair_active_task`
+- `list_allocation_repair_transactions`
+- `recover_allocation_repair_transaction`
+- `audit_allocation_repairs`
+- `reconcile_allocation_tombstone`
+- `repair_task_relation`
+
+`repair_allocation_conflicts` plans or applies a fingerprinted identity-conflict
+batch. Tombstone retirement requires an explicit `allow_unverifiable` plan
+posture and non-empty apply reason; a committed selector-scoped repair can
+return expected remaining conflicts with `ledger_healthy: false`.
+
+Allocation transaction and active-task recovery APIs use reviewed plans and explicit reasons for mutation. Transaction listing, diagnosis, and dry-run plans do not mutate canonical state. Never use these exceptional recovery APIs as normal lifecycle shortcuts.
+
+## CLI reference
+
+The registered CLI inventory and command grammar are maintained in
+[`command_contract.md`](command_contract.md). The supported CLI categories and
+agent path are summarized in [`public_surface.md`](public_surface.md). The CLI
+uses root-level `--root` and `--json` options. `--cwd` is not part of the
+supported contract.

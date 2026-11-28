@@ -131,20 +131,20 @@ CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     ),
 }
 EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
-    "taskledger/api/storage.py::storage_validate:except-1": (
+    "taskledger/services/storage_commands.py::storage_validate:except-1": (
         "Storage validation is best effort when Ledgercore reports unreadable mounts."
     ),
-    "taskledger/api/repair.py::repair_locks:except-1": (
+    "taskledger/services/repair.py::repair_locks:except-1": (
         "Bulk lock repair reports individual failures while continuing other repairs."
     ),
-    "taskledger/api/repair.py::_apply_one_allocation_repair:except-1": (
+    "taskledger/services/repair.py::_apply_one_allocation_repair:except-1": (
         "Allocation apply rolls back moved source data when a transaction step fails."
     ),
-    "taskledger/api/repair.py::_apply_task_relation_repair:except-1": (
+    "taskledger/services/repair.py::_apply_task_relation_repair:except-1": (
         "Relation repair restores original task metadata "
         "after write verification fails."
     ),
-    "taskledger/api/repair.py::reconcile_allocation_tombstone:except-1": (
+    "taskledger/services/repair.py::reconcile_allocation_tombstone:except-1": (
         "Tombstone reconciliation rolls back both records if a transaction fails."
     ),
     "taskledger/cli.py::_register_optional_group:except-1": (
@@ -165,31 +165,38 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/launcher.py::main:except-1": (
         "Launcher wrapper keeps user-facing startup errors consistent."
     ),
-    "taskledger/services/doctor.py::_build_scan_context:except-1": (
-        "Doctor must continue scanning even when config parsing fails."
-    ),
-    "taskledger/services/doctor.py::_build_scan_context:except-2": (
-        "Doctor context assembly records run inventory failures and continues."
-    ),
-    "taskledger/services/doctor.py::_build_scan_context:except-3": (
-        "Doctor context assembly records active-task state failures and continues."
-    ),
-    "taskledger/services/doctor.py::_build_scan_context:except-4": (
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_build_scan_context:except-1"
+    ): ("Doctor must continue scanning even when config parsing fails."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_build_scan_context:except-2"
+    ): ("Doctor context assembly records run inventory failures and continues."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_build_scan_context:except-3"
+    ): ("Doctor context assembly records active-task state failures and continues."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_build_scan_context:except-4"
+    ): (
         "Doctor context assembly records project configuration failures and continues."
     ),
-    "taskledger/services/doctor.py::_inspect_v2_project_phases:except-1": (
-        "Doctor preserves project configuration diagnostics and continues scanning."
-    ),
-    "taskledger/services/doctor.py::inspect_v2_locks:except-1": (
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_project_phases:except-1"
+    ): ("Doctor preserves project configuration diagnostics and continues scanning."),
+    "taskledger/services/doctor_checks/lock_inspection.py::inspect_locks:except-1": (
         "Doctor lock inspection degrades gracefully when lock inventory fails."
     ),
-    "taskledger/services/doctor.py::inspect_v2_schema:except-1": (
+    "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-1": (
         "Doctor schema inspection degrades gracefully when storage.yaml is unreadable."
     ),
-    "taskledger/services/doctor.py::inspect_v2_schema:except-2": (
+    "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-2": (
         "Doctor schema inspection records unreadable storage metadata as an error."
     ),
-    "taskledger/services/doctor.py::inspect_v2_schema:except-4": (
+    "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-4": (
         "Schema doctor records physical task-directory inspection failures."
     ),
     (
@@ -200,61 +207,75 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "taskledger/storage/task_directory_migration.py::"
         "_migrate_v5_task_directories_for_paths:except-2"
     ): ("Task-directory migration reports rollback failure with its recovery journal."),
-    "taskledger/services/doctor.py::inspect_v2_indexes:except-1": (
+    "taskledger/services/doctor_checks/index_inspection.py::inspect_indexes:except-1": (
         "Doctor index inspection degrades gracefully when event loading fails."
     ),
-    "taskledger/services/doctor.py::_count_task_records_readonly:except-1": (
-        "Doctor records sidecar parse failures and continues counting other records."
-    ),
-    "taskledger/services/doctor.py::_inspect_v2_indexes_readonly:except-1": (
-        "Read-only index diagnosis captures load errors without rebuilding caches."
-    ),
-    "taskledger/services/doctor.py::_inspect_v2_project_phases:except-2": (
-        "Doctor records artifact-policy scan failures as structured diagnostics."
-    ),
-    "taskledger/services/doctor.py::_inspect_v2_project_phases:except-3": (
-        "Doctor records migration-state scan failures as structured diagnostics."
-    ),
-    "taskledger/services/doctor.py::_inspect_v2_project_phases:except-4": (
-        "Doctor degrades snapshot inspection failures to a warning diagnostic."
-    ),
-    "taskledger/services/doctor.py::_inspect_v2_project_phases:except-5": (
-        "Doctor skips conflict remediation hints if the planning probe fails."
-    ),
-    "taskledger/services/doctor.py::_inspect_lock_consistency:except-1": (
-        "Doctor records lock expiry classification failures and continues."
-    ),
-    "taskledger/services/doctor.py::_inspect_task_integrity:except-1": (
-        "Doctor preserves independent diagnostics when task-integrity scanning fails."
-    ),
-    "taskledger/services/doctor.py::_inspect_v2_project_with_boundary:except-1": (
-        "Doctor converts expected project-state failures into structured output."
-    ),
-    "taskledger/services/doctor.py::_run_lock_mismatches:except-1": (
-        "Lock diagnosis skips malformed task-index entries and continues scanning."
-    ),
-    "taskledger/services/doctor.py::_run_lock_mismatches:except-2": (
-        "Lock diagnosis reports per-task run scan failures without aborting."
-    ),
-    "taskledger/services/doctor.py::_scan_doctor_tasks:except-1": (
-        "Doctor reports identity inventory failures and continues other phases."
-    ),
-    "taskledger/services/doctor.py::_scan_doctor_tasks:except-2": (
-        "Doctor records per-task loading errors and continues scanning bundles."
-    ),
-    "taskledger/services/doctor.py::_scan_doctor_tasks:except-3": (
-        "Doctor records raw task fallback failures without hiding other findings."
-    ),
-    "taskledger/services/doctor.py::inspect_v2_locks:except-2": (
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_count_task_records_readonly:except-1"
+    ): ("Doctor records sidecar parse failures and continues counting other records."),
+    (
+        "taskledger/services/doctor_checks/index_inspection.py::"
+        "_inspect_indexes_readonly:except-1"
+    ): ("Read-only index diagnosis captures load errors without rebuilding caches."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_project_phases:except-2"
+    ): ("Doctor records artifact-policy scan failures as structured diagnostics."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_project_phases:except-3"
+    ): ("Doctor records migration-state scan failures as structured diagnostics."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_project_phases:except-4"
+    ): ("Doctor degrades snapshot inspection failures to a warning diagnostic."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_project_phases:except-5"
+    ): ("Doctor skips conflict remediation hints if the planning probe fails."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_lock_consistency:except-1"
+    ): ("Doctor records lock expiry classification failures and continues."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_task_integrity:except-1"
+    ): ("Doctor preserves independent diagnostics when task-integrity scanning fails."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_project_with_boundary:except-1"
+    ): ("Doctor converts expected project-state failures into structured output."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_run_lock_mismatches:except-1"
+    ): ("Lock diagnosis skips malformed task-index entries and continues scanning."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_run_lock_mismatches:except-2"
+    ): ("Lock diagnosis reports per-task run scan failures without aborting."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_scan_doctor_tasks:except-1"
+    ): ("Doctor reports identity inventory failures and continues other phases."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_scan_doctor_tasks:except-2"
+    ): ("Doctor records per-task loading errors and continues scanning bundles."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_scan_doctor_tasks:except-3"
+    ): ("Doctor records raw task fallback failures without hiding other findings."),
+    "taskledger/services/doctor_checks/lock_inspection.py::inspect_locks:except-2": (
         "Lock doctor records identity inventory failures as structured diagnostics."
     ),
-    "taskledger/services/doctor.py::inspect_v2_locks:except-3": (
+    "taskledger/services/doctor_checks/lock_inspection.py::inspect_locks:except-3": (
         "Lock doctor records lock inventory failures as structured diagnostics."
     ),
-    "taskledger/services/doctor.py::inspect_v2_locks:except-4": (
+    "taskledger/services/doctor_checks/lock_inspection.py::inspect_locks:except-4": (
         "Lock doctor returns diagnostics when run/lock matching fails."
     ),
-    "taskledger/services/doctor.py::inspect_v2_schema:except-3": (
+    "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-3": (
         "Schema doctor records failures while scanning canonical task records."
     ),
     (
@@ -332,7 +353,7 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/storage/task_store.py::save_code_review:except-1": (
         "save_code_review write-through sidecar index update degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::save_todos:except-1": (
+    "taskledger/storage/task_sidecars.py::save_todos:except-1": (
         "save_todos write-through sidecar index update degrades gracefully."
     ),
     "taskledger/storage/task_store.py::_task_latest_impl_run_from_paths:except-1": (
@@ -372,7 +393,7 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/storage/task_store.py::save_introduction_from_paths:except-1": (
         "save_introduction_from_paths introductions index degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::save_requirements_from_paths:except-1": (
+    "taskledger/storage/task_sidecars.py::save_requirements_from_paths:except-1": (
         "save_requirements_from_paths sidecar summary degrades gracefully."
     ),
     "taskledger/storage/task_store.py::remove_lock_from_paths:except-1": (
@@ -454,12 +475,14 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "taskledger/services/allocation_recovery.py::"
         "apply_identity_conflict_repair_batch:except-1"
     ): ("Batch failures trigger coordinated rollback and preserve journal state."),
-    "taskledger/services/doctor.py::_append_identity_conflict_diagnostics:except-1": (
-        "Doctor reports identity conflict inspection failures independently."
-    ),
-    "taskledger/services/doctor.py::_inspect_task_integrity:except-2": (
-        "Physical run/lock inspection failures become structured Doctor diagnostics."
-    ),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_append_identity_conflict_diagnostics:except-1"
+    ): ("Doctor reports identity conflict inspection failures independently."),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_inspect_task_integrity:except-2"
+    ): ("Physical run/lock inspection failures become structured Doctor diagnostics."),
     (
         "taskledger/services/allocation_protection.py::"
         "inspect_allocation_protection:except-1"

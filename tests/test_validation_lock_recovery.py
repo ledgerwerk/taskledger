@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 from taskledger.cli import app
 from taskledger.storage.task_store import (
     resolve_run,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 from tests.support.builders import create_implemented_task, init_workspace
@@ -27,7 +27,7 @@ def test_finish_without_validation_lock_does_not_mutate_run_or_task(
     )
     assert started.exit_code == 0, started.stdout
     run_id = _json(started)["result"]["run_id"]
-    path = task_lock_path(resolve_v2_paths(tmp_path), task_id)
+    path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
     path.unlink()
     run_before = resolve_run(tmp_path, task_id, str(run_id))
 
@@ -103,7 +103,7 @@ def test_removed_validation_lock_is_resumable_and_doctor_guides_recovery(
 ) -> None:
     init_workspace(tmp_path)
     task_id, run_id = _start_validation(tmp_path)
-    task_lock_path(resolve_v2_paths(tmp_path), task_id).unlink()
+    task_lock_path(resolve_taskledger_paths(tmp_path), task_id).unlink()
 
     next_action = runner.invoke(app, ["--json", "--root", str(tmp_path), "next-action"])
     assert next_action.exit_code == 0, next_action.stdout
@@ -145,7 +145,7 @@ def _json(result: object) -> dict[str, object]:
 
 
 def _expire_lock(root: Path, task_id: str) -> None:
-    path = task_lock_path(resolve_v2_paths(root), task_id)
+    path = task_lock_path(resolve_taskledger_paths(root), task_id)
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     payload["expires_at"] = "2000-01-01T00:00:00+00:00"
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
@@ -201,7 +201,7 @@ def test_resume_expired_validation_lock_preserves_run_evidence(tmp_path: Path) -
     assert current.worklog == previous.worklog
     assert current.artifact_refs == previous.artifact_refs
 
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), task_id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
     lock = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
     assert lock["stage"] == "validating"
     assert lock["run_id"] == run_id
@@ -212,7 +212,7 @@ def test_resume_expired_validation_lock_preserves_run_evidence(tmp_path: Path) -
 def test_resume_refuses_mismatched_expired_lock(tmp_path: Path, mismatch: str) -> None:
     init_workspace(tmp_path)
     task_id, run_id = _start_validation(tmp_path)
-    path = task_lock_path(resolve_v2_paths(tmp_path), task_id)
+    path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
     lock = yaml.safe_load(path.read_text(encoding="utf-8"))
     lock["expires_at"] = "2000-01-01T00:00:00+00:00"
     lock[mismatch] = "run-unrelated" if mismatch == "run_id" else "implementing"
@@ -258,7 +258,9 @@ def test_same_execution_validation_resume_is_idempotent(tmp_path: Path) -> None:
     assert started.exit_code == 0, started.stdout
     run_id = _json(started)["result"]["run_id"]
     before_lock = yaml.safe_load(
-        task_lock_path(resolve_v2_paths(tmp_path), task_id).read_text(encoding="utf-8")
+        task_lock_path(resolve_taskledger_paths(tmp_path), task_id).read_text(
+            encoding="utf-8"
+        )
     )
 
     resumed = runner.invoke(
@@ -302,7 +304,7 @@ def test_validation_resume_cannot_take_other_execution_live_lock(
         app, ["--json", "--root", str(tmp_path), "validate", "start", *owner]
     )
     assert started.exit_code == 0, started.stdout
-    path = task_lock_path(resolve_v2_paths(tmp_path), task_id)
+    path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
     before = path.read_bytes()
     other = [
         "--actor",

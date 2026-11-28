@@ -389,11 +389,11 @@ def show_command(
             from taskledger.storage.task_store import (
                 is_archived_task,
                 load_task_bundle_by_uuid,
-                resolve_v2_paths,
+                resolve_taskledger_paths,
             )
 
             direct_task = load_task_bundle_by_uuid(
-                resolve_v2_paths(state.cwd), direct_uuid_ref
+                resolve_taskledger_paths(state.cwd), direct_uuid_ref
             )
             if is_archived_task(direct_task) and not include_archived:
                 raise LaunchError(f"Task not found: {direct_uuid_ref}")
@@ -1028,7 +1028,7 @@ def export_command(
     emit_payload(ctx, payload, human=human)
 
 
-def register_task_v2_commands(app: typer.Typer) -> None:
+def register_task_commands(app: typer.Typer) -> None:
     app.command("create")(create_command)
     app.command("record")(record_command)
     app.command("follow-up")(follow_up_command)

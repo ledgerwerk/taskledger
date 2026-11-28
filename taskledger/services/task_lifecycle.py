@@ -67,9 +67,9 @@ from taskledger.storage.task_store import (
     list_runs,
     list_tasks,
     load_active_task_state,
-    require_mutable_v2_layout,
+    require_mutable_taskledger_layout,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_active_task_state,
     save_change,
     save_links,
@@ -307,7 +307,7 @@ def create_task(
     labels: tuple[str, ...] = (),
     owner: str | None = None,
 ) -> TaskRecord:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     task_slug = _unique_slug(list_task_summaries(paths), slug or title)
     allocation = _allocate_task_identity(paths)
     task = TaskRecord(
@@ -344,7 +344,7 @@ def create_follow_up_task(
     copy_links: bool = False,
     reason: str | None = None,
 ) -> dict[str, object]:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     parent = _task_with_sidecars(
         workspace_root,
         resolve_task(workspace_root, parent_ref),
@@ -481,7 +481,7 @@ def record_completed_task(
         if not raw_summary.strip():
             raise _cli_error("Change summary must not be empty.", EXIT_CODE_BAD_INPUT)
 
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     task_slug = _unique_slug(list_task_summaries(paths), slug or title)
     now = utc_now_iso()
     resolved_completed_by = completed_by or _default_actor()
@@ -733,7 +733,7 @@ def clear_active_task(
         force=force,
         reason=reason,
     )
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     if force and not task_markdown_path(paths, state.task_id).is_file():
         if not reason.strip():
             raise LaunchError(
@@ -848,7 +848,7 @@ def cancel_task(
     from taskledger.storage.locks import read_lock
     from taskledger.storage.task_store import task_lock_path
 
-    lock_path = task_lock_path(resolve_v2_paths(workspace_root), task.id)
+    lock_path = task_lock_path(resolve_taskledger_paths(workspace_root), task.id)
     lock = read_lock(lock_path)
     if lock is not None:
         _release_lock(

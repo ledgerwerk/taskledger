@@ -84,7 +84,7 @@ def test_required_question_blocks_approval_until_answered_and_regenerated(
             str(tmp_path),
             "--json",
             "plan",
-            "approve",
+            "accept",
             "--version",
             "1",
             "--actor",
@@ -306,7 +306,7 @@ def test_answered_question_blocks_approval_of_stale_plan(tmp_path: Path) -> None
             str(tmp_path),
             "--json",
             "plan",
-            "approve",
+            "accept",
             "--version",
             "1",
             "--actor",
@@ -800,6 +800,8 @@ Use PostgreSQL.
             "--note",
             "Ready.",
             "--allow-lint-errors",
+            "--reason",
+            "Accepting the reviewed plan with remaining lint errors.",
         ],
     )
 

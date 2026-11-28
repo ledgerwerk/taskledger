@@ -7,13 +7,13 @@ import yaml
 from taskledger.domain.models import PlanRecord
 from taskledger.domain.states import EXIT_CODE_BAD_INPUT
 from taskledger.errors import LaunchError
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 
 
 def ensure_plan_input_path_allowed(workspace_root: Path, input_path: Path) -> None:
     """Reject plan input files from taskledger durable storage roots."""
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     storage_root = paths.taskledger_root.resolve()
     candidate = _resolve_candidate(workspace_root, input_path)
     if candidate == storage_root or storage_root in candidate.parents:

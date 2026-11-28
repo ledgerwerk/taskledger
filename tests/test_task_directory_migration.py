@@ -21,8 +21,8 @@ from taskledger.storage.task_identity import (
 )
 from taskledger.storage.task_store import (
     TaskledgerStoragePaths,
-    resolve_v2_paths,
-    v2_paths_for_ledger_ref,
+    resolve_taskledger_paths,
+    taskledger_paths_for_ledger_ref,
 )
 
 PROJECT_UUID = "d1fb158a-6755-4b26-8fbe-aef47f5a6d3a"
@@ -35,7 +35,7 @@ def _legacy_project(root: Path) -> tuple[Path, TaskledgerStoragePaths]:
         project_uuid=PROJECT_UUID,
         external_root=f"../{root.parent.name}-{root.name}-ledger",
     )
-    paths = resolve_v2_paths(root)
+    paths = resolve_taskledger_paths(root)
     write_storage_meta(root, StorageMeta(storage_layout_version=5))
     return root, paths
 
@@ -83,7 +83,7 @@ def test_layout5_migration_renames_bundles_and_preserves_order_and_contents(
 
     assert _migrate(root) == ["uuidv7-task-directories"]
 
-    inventory = scan_task_identity_inventory(resolve_v2_paths(root))
+    inventory = scan_task_identity_inventory(resolve_taskledger_paths(root))
     assert [entry.task_id for entry in inventory.entries] == [
         f"task-{number:04d}" for number in range(1, 8)
     ]
@@ -133,7 +133,7 @@ def test_layout5_migration_converts_tombstones_and_incomplete_allocations(
 
     _migrate(root)
 
-    inventory = scan_task_identity_inventory(resolve_v2_paths(root))
+    inventory = scan_task_identity_inventory(resolve_taskledger_paths(root))
     assert [entry.task_id for entry in inventory.entries] == [
         "task-0001",
         "task-0002",
@@ -171,8 +171,10 @@ def test_layout5_mapping_is_deterministic_across_copies_and_diverges_safely(
     _migrate(first_root)
     _migrate(second_root)
 
-    first_inventory = scan_task_identity_inventory(resolve_v2_paths(first_root))
-    second_inventory = scan_task_identity_inventory(resolve_v2_paths(second_root))
+    first_inventory = scan_task_identity_inventory(resolve_taskledger_paths(first_root))
+    second_inventory = scan_task_identity_inventory(
+        resolve_taskledger_paths(second_root)
+    )
     assert first_inventory.entries[0].task_uuid == second_inventory.entries[0].task_uuid
     assert first_inventory.entries[1].task_uuid != second_inventory.entries[1].task_uuid
     assert first_inventory.entries[0].task_uuid != first_inventory.entries[1].task_uuid
@@ -227,7 +229,7 @@ def test_read_only_access_does_not_migrate_but_mutation_does(tmp_path: Path) -> 
 
     assert not (paths.tasks_dir / "task-0004").exists()
     assert _storage_version(root) == 6
-    inventory = scan_task_identity_inventory(resolve_v2_paths(root))
+    inventory = scan_task_identity_inventory(resolve_taskledger_paths(root))
     assert [entry.task_id for entry in inventory.entries] == [
         f"task-{number:04d}" for number in range(1, 6)
     ]
@@ -282,7 +284,7 @@ def test_layout5_migration_allows_and_preserves_expired_lock(
 
     _migrate(root)
 
-    migrated = scan_task_identity_inventory(resolve_v2_paths(root)).entries[0]
+    migrated = scan_task_identity_inventory(resolve_taskledger_paths(root)).entries[0]
     assert (migrated.path / "lock.yaml").read_bytes() == original_lock
     assert _storage_version(root) == 6
 
@@ -318,7 +320,7 @@ def test_layout5_migration_recovers_a_prepared_partial_rename(
 
     _migrate(root)
 
-    inventory = scan_task_identity_inventory(resolve_v2_paths(root))
+    inventory = scan_task_identity_inventory(resolve_taskledger_paths(root))
     assert [entry.task_id for entry in inventory.entries] == [
         f"task-{number:04d}" for number in range(1, 4)
     ]
@@ -373,7 +375,7 @@ def test_layout5_migration_backfills_parent_and_requirement_uuids(
     write_markdown_front_matter(requirement_path, requirement.to_dict(), "")
 
     assert _migrate(root) == ["uuidv7-task-directories"]
-    migrated_paths = resolve_v2_paths(root)
+    migrated_paths = resolve_taskledger_paths(root)
     parent_uuid = str(
         deterministic_legacy_task_uuid(
             project_uuid=PROJECT_UUID,
@@ -436,7 +438,7 @@ def test_layout5_migration_converts_every_canonical_ledger_before_version_bump(
 ) -> None:
     root, main_paths = _legacy_project(tmp_path / "multi-ledger")
     context = load_project_context(root, require_initialized=False)
-    feature_paths = v2_paths_for_ledger_ref(context, "clean-start")
+    feature_paths = taskledger_paths_for_ledger_ref(context, "clean-start")
     feature_paths.tasks_dir.mkdir(parents=True)
     _add_task(main_paths, "task-0001", "2024-11-01T10:00:00+00:00")
     _add_task(feature_paths, "task-0001", "2024-11-02T10:00:00+00:00")
@@ -458,7 +460,7 @@ def test_multi_ledger_failure_keeps_version_five_and_retry_resumes(
 ) -> None:
     root, main_paths = _legacy_project(tmp_path / "multi-ledger-lock")
     context = load_project_context(root, require_initialized=False)
-    feature_paths = v2_paths_for_ledger_ref(context, "clean-start")
+    feature_paths = taskledger_paths_for_ledger_ref(context, "clean-start")
     feature_paths.tasks_dir.mkdir(parents=True)
     _add_task(main_paths, "task-0001", "2024-12-01T10:00:00+00:00")
     _add_task(feature_paths, "task-0001", "2024-12-02T10:00:00+00:00")
@@ -511,13 +513,13 @@ def test_layout6_physical_drift_is_read_only_until_mutation_reconciles(
 
 
 def test_doctor_reports_layout6_task_directory_drift(tmp_path: Path) -> None:
-    from taskledger.services.doctor import inspect_v2_schema
+    from taskledger.services.doctor import inspect_schema
 
     root, paths = _legacy_project(tmp_path / "doctor-layout-drift")
     _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
     write_storage_meta(root, StorageMeta(storage_layout_version=6))
 
-    result = inspect_v2_schema(root)
+    result = inspect_schema(root)
 
     diagnostic = next(
         item
@@ -530,13 +532,13 @@ def test_doctor_reports_layout6_task_directory_drift(tmp_path: Path) -> None:
 
 
 def test_doctor_reports_unrecoverable_task_directory_layout(tmp_path: Path) -> None:
-    from taskledger.services.doctor import inspect_v2_schema
+    from taskledger.services.doctor import inspect_schema
 
     root, paths = _legacy_project(tmp_path / "doctor-layout-invalid")
     write_storage_meta(root, StorageMeta(storage_layout_version=6))
     (paths.tasks_dir / "unexpected.txt").write_text("invalid\n", encoding="utf-8")
 
-    result = inspect_v2_schema(root)
+    result = inspect_schema(root)
 
     diagnostic = next(
         item

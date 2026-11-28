@@ -8,7 +8,7 @@ from taskledger.errors import LaunchError
 from taskledger.services.task_lifecycle import create_task
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.task_ids import scan_task_id_inventory
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 
 
 def _init(tmp_path: Path) -> Path:
@@ -21,7 +21,7 @@ def _init(tmp_path: Path) -> Path:
 def test_task_ids_are_derived_without_reusing_gaps(tmp_path: Path) -> None:
     project = _init(tmp_path)
     create_task(project, title="one", description="", slug="one")
-    paths = resolve_v2_paths(project)
+    paths = resolve_taskledger_paths(project)
     (paths.tasks_dir / "task-0003").mkdir()
     inventory = scan_task_id_inventory(paths)
     assert inventory.next_task_id == "task-0004"
@@ -30,7 +30,7 @@ def test_task_ids_are_derived_without_reusing_gaps(tmp_path: Path) -> None:
 
 def test_tombstones_require_schema_and_reserve_numbers(tmp_path: Path) -> None:
     project = _init(tmp_path)
-    paths = resolve_v2_paths(project)
+    paths = resolve_taskledger_paths(project)
     tombstones = paths.ledger_dir / "tombstones"
     tombstones.mkdir(parents=True, exist_ok=True)
     (tombstones / "task-0005.toml").write_text(

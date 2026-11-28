@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal, cast
 
 import typer
 
+from taskledger.api.storage import (
+    storage_migration_recover,
+    storage_migration_status,
+)
 from taskledger.cli_common import (
     CLIState,
+    cli_state_from_context,
     emit_error,
     emit_payload,
     launch_error_exit_code,
@@ -23,6 +28,11 @@ from taskledger.services.storage_migration import (
 migrate_app = typer.Typer(
     add_completion=False, help="Inspect and apply storage migrations."
 )
+
+journal_app = typer.Typer(
+    add_completion=False, help="Inspect and recover migration journals."
+)
+migrate_app.add_typer(journal_app, name="journal")
 
 
 def _migration_options(
@@ -247,6 +257,40 @@ def migrate_callback(ctx: typer.Context) -> None:
     _emit_inspection(ctx, payload)
 
 
+@journal_app.command("status")
+def migration_journal_status_command(
+    ctx: typer.Context,
+    journal: Annotated[Path, typer.Argument()],
+) -> None:
+    state = cli_state_from_context(ctx)
+    del state
+    try:
+        payload = storage_migration_status(journal)
+    except LaunchError as exc:
+        emit_error(ctx, exc)
+        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+    emit_payload(
+        ctx, payload, result_type="storage_migration_status", human=str(payload)
+    )
+
+
+@journal_app.command("recover")
+def migration_journal_recover_command(
+    ctx: typer.Context,
+    journal: Annotated[Path, typer.Argument()],
+) -> None:
+    state = cli_state_from_context(ctx)
+    del state
+    try:
+        payload = storage_migration_recover(journal)
+    except LaunchError as exc:
+        emit_error(ctx, exc)
+        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+    emit_payload(
+        ctx, payload, result_type="storage_migration_recover", human=str(payload)
+    )
+
+
 @migrate_app.command("inspect")
 def migrate_inspect_command(
     ctx: typer.Context,
@@ -425,20 +469,19 @@ def migrate_recover_command(
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
-        from taskledger.compat.ledgercore import get_migration_apis
-
-        apis = get_migration_apis()
-        recover = apis["recover_storage_migration"]
-        RecoveryAssessment = apis["RecoveryAssessment"]
+        from taskledger.compat.ledgercore import (
+            RecoveryAssessment,
+            recover_storage_migration,
+        )
 
         # Create Taskledger hooks for recovery
         from taskledger.migrations.hooks import create_taskledger_hooks
 
         hooks = create_taskledger_hooks(state.cwd)
 
-        result = recover(
+        result = recover_storage_migration(
             journal,
-            policy=policy,
+            policy=cast(Literal["auto", "resume", "rollback"], policy),
             dry_run=dry_run,
             hooks=hooks,
             project_root=state.cwd,
@@ -539,13 +582,10 @@ def migrate_cleanup_command(
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
-        from taskledger.compat.ledgercore import get_migration_apis
-
-        apis = get_migration_apis()
-        inspect = apis["inspect_storage_migration"]
+        from taskledger.compat.ledgercore import inspect_storage_migration
 
         # First inspect the journal
-        journal_info = inspect(journal)
+        journal_info = inspect_storage_migration(journal)
 
         # Check preconditions
         if journal_info.phase != "complete":

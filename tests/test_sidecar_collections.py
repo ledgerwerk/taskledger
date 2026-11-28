@@ -8,7 +8,7 @@ from taskledger.cli import app
 from taskledger.storage.task_store import (
     load_requirements,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
 )
 
 
@@ -104,7 +104,7 @@ def test_todos_links_and_requirements_use_per_record_markdown(tmp_path: Path) ->
     assert requirement.required_task_uuid == dependency.task_uuid
     assert requirement.parent_task_id == task.id
     assert requirement.parent_task_uuid == task.task_uuid
-    task_dir = resolve_v2_paths(tmp_path).tasks_dir / (task.task_uuid or "")
+    task_dir = resolve_taskledger_paths(tmp_path).tasks_dir / (task.task_uuid or "")
     task_markdown = (task_dir / "task.md").read_text(encoding="utf-8")
     assert "todos:" not in task_markdown
     assert "file_links:" not in task_markdown

@@ -8,12 +8,12 @@ order: 10
 status: accepted
 body_format: markdown
 kind: content
-version: 4
+version: 5
 ---
 
 ## Current canonical storage boundary
 
-The current canonical design uses the schema-3 Ledgercore project at `.ledger/ledger.toml` with Taskledger configuration at `.ledger/task/config.toml`. Taskledger mounts are separated into authoritative durable `data`, checkout-local `runtime`, diagnostic `logs`, and rebuildable cache `indexes`. Canonical initialization never creates `.taskledger/` or root `taskledger.toml`; those names are legacy migration inputs only.
+The current canonical design uses the schema-3 Ledgercore project at `.ledger/ledger.toml` with Taskledger configuration at `.ledger/taskledger/config.toml`. Taskledger mounts are separated into authoritative durable `data`, checkout-local `runtime`, diagnostic `logs`, and rebuildable cache `indexes`. Canonical initialization never creates `.taskledger/` or root `taskledger.toml`; those names are legacy migration inputs only.
 
 Taskledger operational state is resolved outside the application source repository by default. `.ledger/ledger.local.toml` is a machine-local override and `.taskledger/` is ignored as legacy residue. The legacy `.taskledger` layout described in older sections remains compatibility and migration material, not the canonical storage design.
 

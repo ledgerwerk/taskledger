@@ -1,6 +1,6 @@
 ---
 title: "Architecture Documentation"
-version: 6
+version: 9
 generator: "archledger 0.4.0"
 arc42_template_version: "9.0-EN"
 ---
@@ -13,7 +13,7 @@ Generated from archledger records. Do not edit this generated file directly.
 
 ## Current canonical storage boundary
 
-The current canonical design uses the schema-3 Ledgercore project at `.ledger/ledger.toml` with Taskledger configuration at `.ledger/task/config.toml`. Taskledger mounts are separated into authoritative durable `data`, checkout-local `runtime`, diagnostic `logs`, and rebuildable cache `indexes`. Canonical initialization never creates `.taskledger/` or root `taskledger.toml`; those names are legacy migration inputs only.
+The current canonical design uses the schema-3 Ledgercore project at `.ledger/ledger.toml` with Taskledger configuration at `.ledger/taskledger/config.toml`. Taskledger mounts are separated into authoritative durable `data`, checkout-local `runtime`, diagnostic `logs`, and rebuildable cache `indexes`. Canonical initialization never creates `.taskledger/` or root `taskledger.toml`; those names are legacy migration inputs only.
 
 Taskledger operational state is resolved outside the application source repository by default. `.ledger/ledger.local.toml` is a machine-local override and `.taskledger/` is ignored as legacy residue. The legacy `.taskledger` layout described in older sections remains compatibility and migration material, not the canonical storage design.
 
@@ -37,11 +37,11 @@ This workflow is the product contract, not decoration. Deviations from this flow
 
 ## Requirements Overview
 
-| Title                                         | Priority | Source | Stakeholders | Quality goals |
-| --------------------------------------------- | -------- | ------ | ------------ | ------------- |
-| Durable task lifecycle state                  | must     |        |              |               |
-| Explicit lifecycle gates with user approval   | must     |        |              |               |
-| Fresh-context handoffs for agent continuation | must     |        |              |               |
+| Title | Priority | Source | Stakeholders | Quality goals |
+| --- | --- | --- | --- | --- |
+| Durable task lifecycle state | must |  |  |  |
+| Explicit lifecycle gates with user approval | must |  |  |  |
+| Fresh-context handoffs for agent continuation | must |  |  |  |
 
 ## Quality Goals
 
@@ -49,10 +49,10 @@ This workflow is the product contract, not decoration. Deviations from this flow
 
 ## Stakeholders
 
-| Title            | Contact | Expectations                                                                                                                 |
-| ---------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Coding agents    |         | deterministic exit codes, stable json envelope, fresh context handoff continuation, task first workflow, human approval gate |
-| Human developers |         | human approval workflow, concise human rendering, plan review and acceptance, acceptance criterion waivers, monitor overview |
+| Title | Contact | Expectations |
+| --- | --- | --- |
+| Coding agents |  | deterministic exit codes, stable json envelope, fresh context handoff continuation, task first workflow, human approval gate |
+| Human developers |  | human approval workflow, concise human rendering, plan review and acceptance, acceptance criterion waivers, monitor overview |
 
 # Architecture Constraints
 
@@ -88,6 +88,8 @@ Taskledger operates as a self-contained tool within a software development proje
 4. **Python library consumers** import from `taskledger.api.*` to programmatically manage tasks without the CLI subprocess.
 
 The system boundary is the `.taskledger/` directory and the `taskledger.toml` config file at the project root. Everything inside `.taskledger/` is taskledger-owned state. Everything outside is the host project source code. Taskledger does not depend on any external services, databases, or network endpoints. It reads the host project file system for search/symbol operations but does not modify files outside `.taskledger/`.
+
+
 
 ## Business Context
 
@@ -165,17 +167,17 @@ Each persistent record (task, plan, run, lock, handoff, event, etc.) is stored a
 ## JSON indexes as rebuildable derived caches
 
 **Drivers:** fast list and query operations, canonical records remain source of truth
-**Constraints:** summary index rebuildable on miss, index repair after out of band changes
+**Constraints:** summary index rebuildable on miss, reindex after out of band changes
 **Related ADRs:** adr-0047
 
 ## Strategy
 
-The task sidecar summary index is a derived cache stored in the configured rebuildable indexes mount, not alongside canonical task data. It is keyed by stable UUID identity and rebuilt from canonical Markdown records by `taskledger repair index`; human-readable task aliases remain available in the read models. Per-task sidecar writes update the summary through `update_sidecar_summary` in `taskledger/storage/sidecar_index.py`. `taskledger doctor indexes` checks for staleness.
+The task sidecar summary index is a derived cache stored in the configured rebuildable indexes mount, not alongside canonical task data. It is keyed by stable UUID identity and rebuilt from canonical Markdown records by `taskledger reindex`; human-readable task aliases remain available in the read models. Per-task sidecar writes update the summary through `update_sidecar_summary` in `taskledger/storage/sidecar_index.py`. `taskledger doctor indexes` checks for staleness.
 
 ## Trade-offs
 
 - Avoids the complexity of a query engine on front matter files.
-- Indexes can become stale if writes bypass taskledger (for example manual edits). `taskledger doctor indexes` and `taskledger repair index` address this.
+- Indexes can become stale if writes bypass taskledger (for example manual edits). `taskledger doctor` and `reindex` address this.
 - The summary index is a JSON document with a schema version and an `object_type` field; it is rebuildable from canonical records.
 
 ## Policy-based lifecycle gate decisions
@@ -224,6 +226,8 @@ Data flows strictly downward: CLI -> Services -> Domain + Storage. The API layer
 
 Each task is stored as a **task bundle directory** at `<data-root>/ledgers/<ledger_ref>/tasks/<uuidv7>/`, containing `task.md` and its sidecar collections. The UUIDv7 is the stable storage identity; `task-####` remains the derived user-facing task alias. Mutations append immutable `TaskEvent` records to the ledger-level `events/` directory. Action and event logging is enabled by default; set the project event-logging configuration to disable new event records. Existing records remain readable regardless. Task and sidecar indexes are derived caches in the configured rebuildable indexes mount.
 
+
+
 ## Whitebox taskledger system
 
 ## Motivation
@@ -251,8 +255,8 @@ Taskledger decomposes into core layers with downward dependency flow. This isola
 #### CLI Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** 
+**Location:** 
 
 Handles command parsing via Typer, task reference resolution (`--task` option, active task default), and output rendering (human text or JSON envelope via `cli_common.py`). Command families include the canonical lifecycle plus `review`, `config`, task archive operations, transfer and sync, diagnostics, the `monitor` observer, the `pipeline` overlay, and `ref` cross-ledger helpers.
 
@@ -261,32 +265,32 @@ Source refs: `taskledger/cli.py`, `taskledger/cli_common.py`, `taskledger/comman
 #### API Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** 
+**Location:** 
 
 Stable Python function wrappers under `taskledger/api/` that mirror the CLI surface for programmatic use. Each module (tasks, plans, handoff, locks, task runs, sync, reviews, search, etc.) exposes functions that accept workspace paths and return dictionaries matching the JSON output shape. The API layer calls Services directly.
 
 #### Services Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** 
+**Location:** 
 
-Orchestrates lifecycle flows by coordinating Domain policies and records with Storage. Focused services own planning (`planning_flow.py`, `plan_input.py`, `plan_review.py`, `plan_lint.py`, `plan_materialization.py`), implementation (`implementation_flow.py`, `workspace_snapshot.py`), validation (`validation_flow.py`), handoffs (`handoff.py`, `handoff_lifecycle.py`, `worker_context.py`), doctor checks (`doctor.py`, `doctor_checks/`), navigation (`navigation.py`, `next_action_model.py`, `next_action_payload.py`, `ready_work.py`), worker pipelines (`worker_pipeline.py`, `workflow_guidance.py`), archival (`task_archive.py`, `task_export.py`, `task_reports.py`), code-review evidence (`code_review.py`), event logging (`task_events.py`, `agent_transcripts.py`, `agent_logging.py`, `change_tracking.py`, `check_tracking.py`, `event_logging.py`), exports and dashboard assembly (`dashboard.py`, `tree.py`, `monitor.py`). `tasks.py` remains the compatibility-oriented lifecycle facade while ownership is progressively extracted into focused modules.
+The service layer coordinates domain policies and canonical records through focused lifecycle, recovery, read-model, and diagnostic owners. Planning uses `planning_flow.py` with dedicated plan input, review, lint, and materialization modules; implementation and validation use `implementation_flow.py`, `validation_flow.py`, and `workspace_snapshot.py`. Task lifecycle operations are split across `task_lifecycle.py`, `task_collections.py`, `task_queries.py`, `task_views.py`, and `run_store.py`; the former `services/tasks.py` facade has been removed. Handoffs, navigation, task capability checks, report rendering, worker-pipeline overlays, event logging, archive/export, and dashboards have dedicated service modules. `doctor.py` is a thin facade over focused `doctor_checks/` modules. `taskledger.api.*` defines the supported Python API boundary, while CLI modules register command groups and translate arguments into API or service calls.
 
 #### Domain Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** 
+**Location:** 
 
 Data models, state enums, normalization, and policy decisions without storage I/O. Besides lifecycle and sidecar records, the domain defines append-only code-review records. State transitions remain in `states.py`; policy decisions in `policies.py` return structured `Decision` objects. The canonical storage layout version is `TASKLEDGER_STORAGE_LAYOUT_VERSION` in `taskledger/domain/states.py`.
 
 #### Storage Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** 
+**Location:** 
 
 File system persistence for canonical records. Each task lives in the current Ledgercore data mount at `ledgers/<ledger_ref>/tasks/<uuidv7>/`, with `task.md` and independently addressable sidecars including plans, runs, locks, todos, questions, changes, checks, handoffs, links, and code reviews. UUIDv7 is the stable storage identity; `task-####` is a derived user-facing alias resolved through the identity inventory. Layout-5 numeric bundles migrate deterministically to layout 6 before mutation; read-only access does not migrate. Ledger-level collections hold events, introductions, releases, and other shared records. Task and sidecar indexes are derived caches in the configured rebuildable indexes mount. Atomic write primitives, YAML I/O, front matter parsing, and ref parsing are delegated to `ledgercore`. Project configuration edits use structured TOML handling rather than ad hoc text replacement.
 
@@ -303,6 +307,8 @@ The runtime view traces the main operational scenarios through the system:
 7. **Validation evidence flow** — Acceptance criteria from the accepted plan are checked during the validation stage. Evidence is recorded per criterion with pass/fail/warn status. Latest-check-wins semantics apply; mandatory criteria gate completion.
 8. **Code-review evidence** — A reviewer records append-only review evidence against an implementation run, handoff, worker step, working tree, or commit. This is evidence attached to the task, not a new lifecycle stage.
 
+
+
 ## Task lifecycle: create through done
 
 **Trigger**: User or agent runs `taskledger task create`.
@@ -312,7 +318,7 @@ The runtime view traces the main operational scenarios through the system:
 1. `task create` → TaskRecord persisted in `draft` stage with `task.created` event
 2. `plan start` → Lock acquired, planning run started, stage → `planning`
 3. `plan propose` → PlanRecord persisted, todos materialized, stage → `plan_review`
-4. `plan approve` (user-only) → Stage → `approved`, lock released, run finished
+4. `plan accept` (user-only) → Stage → `approved`, lock released, run finished
 5. `implement start` → Lock acquired, implementation run started, stage → `implementing`
 6. `implement log` / `implement finish` → Changes logged, todos completed, stage → `implemented`
 7. `validate start` → Lock acquired, validation run started, stage → `validating`
@@ -324,25 +330,7 @@ The runtime view traces the main operational scenarios through the system:
 
 ## Lock acquisition, heartbeat, and release
 
-**Trigger**: Service calls `_start_run` (e.g., `plan start`, `implement start`, `validate start`).
-
-**Flow**:
-
-1. Check no existing active lock for the task
-2. Create `TaskLock` record via `atomic_create_text` (exclusive file creation)
-3. Create `TaskRunRecord` with status `running`
-4. Append `lock.acquired` and `run.started` events
-5. Update task stage to active stage (`planning`/`implementing`/`validating`)
-6. Heartbeat updates `last_heartbeat_at` on the lock
-7. On finish: run status → `finished`, lock removed, `lock.released` event appended
-
-**Stale lock handling**:
-
-- `lock_is_expired` checks lease expiry
-- `repair lock` requires explicit user action, records `broken_at`, `broken_by`, `broken_reason`
-- `doctor` detects lock/run mismatches
-
-**Key source**: `taskledger/services/tasks.py` (`_start_run`), `taskledger/storage/locks.py`, `taskledger/domain/lock.py`.
+**Key source**: `taskledger/services/run_store.py` (`_start_run`), `taskledger/storage/locks.py`, `taskledger/domain/lock.py`.
 
 ## Handoff creation and claiming
 
@@ -376,19 +364,7 @@ The runtime view traces the main operational scenarios through the system:
 
 ## Doctor integrity check
 
-**Trigger**: User runs `taskledger doctor`.
-
-**Flow**:
-
-1. Resolve project paths and locator
-2. Check storage layout version against current version
-3. Scan all tasks: verify front matter validity, lock/run consistency, active task state
-4. Check index staleness (comparing index contents against canonical records)
-5. Check for stale locks (expired leases)
-6. Collect structured diagnostics with severity, code, message, and repair hints
-7. Report diagnostics to user (human text or JSON)
-
-**Key source**: `taskledger/services/doctor.py`, `taskledger/services/doctor_checks/task_checks.py`, `taskledger/services/doctor_checks/project_scan.py`, `taskledger/services/doctor_checks/migration_checks.py`.
+**Key source**: `taskledger/services/doctor.py` (facade), `taskledger/services/doctor_checks/project_inspection.py`, `taskledger/services/doctor_checks/lock_inspection.py`, `taskledger/services/doctor_checks/schema_inspection.py`, `taskledger/services/doctor_checks/index_inspection.py`, `taskledger/services/doctor_checks/task_checks.py`, and `taskledger/services/doctor_checks/migration_checks.py`.
 
 ## Branch-scoped ledger selection and fork
 
@@ -428,32 +404,21 @@ The runtime view traces the main operational scenarios through the system:
 
 **Flow**:
 
-1. `sync git init` → Sets up a dedicated repository and registers its external data directory.
-2. `sync preflight` → Checks that no active locks would conflict with a sync operation.
-3. `sync git status` → Shows the working tree status of the sync repository.
-4. `sync git path` → Shows the resolved paths for the sync repository and project.
-5. `sync git commit --message "..."` → Commits current state to the sync repository.
-6. Use `cd "$(taskledger sync git cd)"` for manual Git operations; run `git pull` or `git push` explicitly when needed.
-   **Result**: Taskledger state is stored in a separate Git repository that can be versioned and shared manually. The design intentionally avoids automated push/pull to prevent merge conflicts — users run `git push`/`git pull` directly in the sync repo.
+1. `sync git init` → Moves or copies `.taskledger/` content into a dedicated Git repository, updates `taskledger.toml` with `external_dir`
+2. `sync preflight` → Checks that no active locks would conflict with a sync operation
+3. `sync git commit --message "..."` → Commits current state to the sync repo
+4. `sync git export-local` / `sync git import-local` → Exchanges state between the sync repo and the project
+5. `sync git status` → Shows working tree status of the sync repo
+6. `sync git paths` → Shows resolved paths for the sync repo and project
+7. `cd "$(taskledger sync git cd)"` → Opens a shell in the sync repo directory for manual Git operations
+
+**Result**: Taskledger state is stored in a separate Git repository that can be versioned and shared manually. The design intentionally avoids automated push/pull to prevent merge conflicts — users run `git push`/`git pull` directly in the sync repo.
 
 **Key source**: `taskledger/services/git_sync.py`, `taskledger/cli_sync.py`, `taskledger/api/sync.py`.
 
-## Migration, index repair, and doctor interaction
+## Migration, reindex, and doctor interaction
 
-**Trigger**: A developer updates a project using layout-5 numeric task bundles and a mutating Taskledger command needs canonical layout 6.
-
-**Flow**:
-
-1. Before mutation, storage checks the project layout and inventories task identities. Read-only commands continue to read without migrating.
-2. The migration maps legacy task aliases to deterministic UUIDv7 identities while preserving ordering, ordinal gaps, and reserved or incomplete allocations.
-3. The migration verifies that the source is safe to transform; mixed layouts, active locks, and unresolved repository conflicts block automatic migration rather than being guessed through.
-4. Canonical task records and sidecars are moved into UUID-named task bundle directories with recovery information retained.
-5. Layout metadata is advanced to version 6 and UUID-keyed derived indexes are rebuilt.
-6. `doctor` verifies canonical records, indexes, locks, and runs after migration.
-
-**Result**: The first mutation uses UUIDv7 task directories while numeric task aliases remain available to users. Read-only access does not change the legacy layout.
-
-**Key source**: `taskledger/storage/task_directory_migration.py`, `taskledger/storage/task_identity.py`, `taskledger/storage/task_store.py`, `taskledger/services/doctor.py`.
+**Key source**: `taskledger/storage/task_directory_migration.py`, `taskledger/storage/task_identity.py`, `taskledger/storage/task_layout.py`, `taskledger/storage/task_store.py`, and the `taskledger/services/doctor.py` facade.
 
 ## Worker pipeline guided handoff
 
@@ -481,6 +446,8 @@ Taskledger is a single-node, file-system-based tool. Deployment consists of:
 - **Runtime**: The CLI runs as a Python process, reading and writing the project `.taskledger/` directory. No daemon, no server.
 - **CI integration**: taskledger commands can be run in CI pipelines for status checks, validation, snapshot and export operations, and `taskledger trace` bundles
 - **Agent integration**: Agent harnesses invoke taskledger CLI commands as subprocess calls
+
+
 
 ## Local development deployment
 
@@ -515,6 +482,8 @@ Cross-cutting concerns that span multiple layers:
 - **Opaque cross-ledger references**: Task refs, plan versions, file links, and handoff targets remain opaque strings. Taskledger does not interpret ledgercore global refs, archledger IDs, SpecWeave feature paths, or other external system identifiers.
 - **Read-model reuse**: `view`, `status`, `tree`, and `monitor` commands consume service-level read models. These presentations are read-only and do not bypass lifecycle services.
 - **Editable plan input**: `taskledger plan check` is a pure preflight parser in `taskledger/services/plan_input.py`. It rejects malformed YAML, normalizes the `description` alias to `text`, and surfaces indexed issues before any plan upsert. `plan lint` runs additional structural checks; `plan review` renders the approval brief.
+
+
 
 ## Actor metadata and role semantics
 
@@ -563,9 +532,10 @@ Key architecture decisions documented as ADR records:
 - **ADR-5**: Task bundle directory layout (not single-file index)
 - **ADR-6**: External skill packaging (skills outside the Python package)
 
+
 ## Markdown/YAML front matter as canonical format
 
-**Document version:** 6
+**Document version:** 9
 
 ## Context
 
@@ -588,9 +558,10 @@ Store all records as Markdown files with YAML front matter (`---` delimited). Me
 - Pure JSON: Easier parsing but not human-friendly for long-form content (plan bodies, handoff contexts).
 - Single JSON index file: Rejected due to merge conflicts and scalability concerns.
 
+
 ## Sidecar summary index as derived rebuildable cache
 
-**Document version:** 6
+**Document version:** 9
 
 ## Context
 
@@ -598,14 +569,14 @@ Listing tasks, locks, and dependencies requires scanning many front matter files
 
 ## Decision
 
-Maintain JSON index files under `.taskledger/indexes/` as derived caches. They are rebuilt from canonical records by `taskledger repair index` and checked by `doctor indexes`. They are never the source of truth.
+Maintain JSON index files under `.taskledger/indexes/` as derived caches. They are rebuilt from canonical records by `taskledger reindex` and checked by `doctor indexes`. They are never the source of truth.
 
 ## Consequences
 
 - Positive: Fast list/query operations without parsing all front matter files.
 - Positive: Indexes can always be rebuilt from canonical source.
 - Negative: Indexes can become stale after manual edits or crashes.
-- Negative: `taskledger repair index` must be run after out-of-band changes.
+- Negative: `reindex` must be run after out-of-band changes.
 
 ## Alternatives considered
 
@@ -613,9 +584,10 @@ Maintain JSON index files under `.taskledger/indexes/` as derived caches. They a
 - SQLite index: More robust but adds complexity and dependency.
 - In-memory cache: Lost on process restart, not durable.
 
+
 ## Explicit lifecycle gates with policy decisions
 
-**Document version:** 6
+**Document version:** 9
 
 ## Context
 
@@ -637,9 +609,10 @@ Implement lifecycle gates as pure policy functions in `taskledger/domain/policie
 - Database triggers: Rejected — adds database dependency and complexity.
 - CLI-only validation: Rejected — API and programmatic users would bypass gates.
 
+
 ## Typer CLI framework
 
-**Document version:** 6
+**Document version:** 9
 
 ## Context
 
@@ -661,9 +634,10 @@ Use Typer (built on Click) for the CLI. Typer provides type-annotated parameters
 - Argparse: Standard library but lacks subcommand ergonomics and type inference.
 - Docopt: Declarative but harder to compose nested subcommands.
 
+
 ## Task bundle directory layout
 
-**Document version:** 6
+**Document version:** 9
 
 ## Context
 
@@ -691,9 +665,10 @@ Storage layout 6 migrates layout-5 numeric task bundles to deterministic UUIDv7 
 - Use UUIDs as the user-facing CLI IDs: Stable, but unnecessarily discards the established short numeric task-reference UX.
 - Store all task state in one JSON index or a database: Harder to inspect, version-control, and merge.
 
+
 ## External skill packaging
 
-**Document version:** 6
+**Document version:** 9
 
 ## Context
 
@@ -726,15 +701,17 @@ Quality requirements that gate architectural decisions:
 - **Editable plan input preflight**: `taskledger plan check` returns a structured payload with `passed`, `summary`, indexed `issues`, and parsed counts. Lint and review are gate layers; preflight catches them earlier.
 - **Implementation snapshot fidelity**: `validate start` blocks when the current workspace diverges from the implementation snapshot. `implement snapshot refresh --reason ...` is the only sanctioned recovery path and records an audit trail.
 
+
+
 ## Quality Requirements Overview
 
-| Title                                                     | Category    | Measure | Scenarios |
-| --------------------------------------------------------- | ----------- | ------- | --------- |
-| Data integrity: atomic writes and front matter validation | reliability |         |           |
-| CLI exit code contract stability                          | reliability |         |           |
-| JSON envelope output stability                            | reliability |         |           |
-| Lifecycle gate correctness                                | reliability |         |           |
-| Export/import round-trip fidelity                         | reliability |         |           |
+| Title | Category | Measure | Scenarios |
+| --- | --- | --- | --- |
+| Data integrity: atomic writes and front matter validation | reliability |  |  |
+| CLI exit code contract stability | reliability |  |  |
+| JSON envelope output stability | reliability |  |  |
+| Lifecycle gate correctness | reliability |  |  |
+| Export/import round-trip fidelity | reliability |  |  |
 
 ## Quality Scenarios
 
@@ -753,29 +730,29 @@ Known risks and areas of technical debt:
 
 ## Risk Overview
 
-| Title                                      | Severity | Probability | Mitigation                                                                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------------------------------------ | -------- | ----------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Storage scaling with many tasks            | medium   | medium      | Run repair index after bulk changes; consider task archival for completed work.                   | Each task is a directory with multiple sidecar files. Projects with hundreds of tasks may see slowdowns in list and query operations due to file system scanning. The `task_sidecars.json` summary index is updated in place by per-task sidecar writes and is rebuilt on miss, which keeps the common read path fast. Mitigation: run `taskledger repair index` after bulk changes; consider task archival for completed work; rely on the sidecar summary index for navigation.                                                                                                                             |
-| Migration surface between storage versions | medium   | medium      | Doctor checks detect version mismatches; migration checks flag incompatible records.              | The current storage layout is v6 (`TASKLEDGER_STORAGE_LAYOUT_VERSION` in `taskledger/domain/states.py`). Layout-5-to-6 migration introduces a UUIDv7 identity inventory, deterministic conversion of numeric task bundles, and derived aliases; incomplete or mixed states must remain recoverable and must not reuse identities. Mitigation: migration performs safety preflight and preserves recovery data, read-only access does not migrate, and doctor checks validate layout and identity consistency. Future format changes must maintain backward compatibility or provide explicit migration steps. |
-| Service boundary erosion                   | medium   | medium      | test_service_boundaries.py whitelist tracks allowed cross-module imports and fails on violations. | Some service modules (notably `taskledger/services/tasks.py`) have grown large. The current long-function whitelist includes entries such as `taskledger/cli_sync.py::register_sync_commands` and `taskledger/services/doctor_checks/task_checks.py::scan_task_integrity`. The service layer has no formal interface contracts; boundaries are enforced by convention and the whitelist in `docs/service_boundary_whitelist.md` exercised by `tests/test_service_boundaries.py`.                                                                                                                              |
-| Growing dependency count                   | medium   | medium      | Small dependency set (typer, PyYAML, tomli); each justified by a core feature.                    | The runtime dependency set is small (`typer`, `click`, `PyYAML`, `tomli` on Python <3.11, and `ledgercore` for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). Each dependency is justified by a core feature. Risk is low as long as new dependencies are not introduced without explicit justification, and as long as `ledgercore` remains the boundary for low-level primitives.                                                                                                                                                                                     |
+| Title | Severity | Probability | Mitigation | Notes |
+| --- | --- | --- | --- | --- |
+| Storage scaling with many tasks | medium | medium | Run reindex after bulk changes; consider task archival for completed work. | Each task is a directory with multiple sidecar files. Projects with hundreds of tasks may see slowdowns in list and query operations due to file system scanning. The `task_sidecars.json` summary index is updated in place by per-task sidecar writes and is rebuilt on miss, which keeps the common read path fast. Mitigation: run `taskledger reindex` after bulk changes; consider task archival for completed work; rely on the sidecar summary index for navigation. |
+| Migration surface between storage versions | medium | medium | Doctor checks detect version mismatches; migration checks flag incompatible records. | The current storage layout is v6 (`TASKLEDGER_STORAGE_LAYOUT_VERSION` in `taskledger/domain/states.py`). Layout-5-to-6 migration introduces a UUIDv7 identity inventory, deterministic conversion of numeric task bundles, and derived aliases; incomplete or mixed states must remain recoverable and must not reuse identities. Mitigation: migration performs safety preflight and preserves recovery data, read-only access does not migrate, and doctor checks validate layout and identity consistency. Future format changes must maintain backward compatibility or provide explicit migration steps. |
+| Service boundary erosion | medium | medium | test_service_boundaries.py whitelist tracks allowed cross-module imports and fails on violations. | Service boundaries remain convention-based and are enforced by `tests/test_service_boundaries.py`, with temporary exceptions documented in `docs/service_boundary_whitelist.md`. The former monolithic task service has been removed, and doctor inspection has been split into focused checks. Remaining import and size debt is reported by `scripts/check_architecture.py`; whitelist entries require a specific reason and should be removed when their budget or exception no longer applies. |
+| Growing dependency count | medium | medium | Small dependency set (typer, PyYAML, tomli); each justified by a core feature. | The runtime dependency set is small (`typer`, `click`, `PyYAML`, `tomli` on Python <3.11, and `ledgercore` for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). Each dependency is justified by a core feature. Risk is low as long as new dependencies are not introduced without explicit justification, and as long as `ledgercore` remains the boundary for low-level primitives. |
 
 # Glossary
 
 Domain terms used throughout taskledger. The full glossary lives in the per-term `glossary-NNNN` records under `.ledger/archledger/data/records/glossary/`. Each term is stored as a record with `term`, `definition`, and reference metadata rather than in this section body.
 
-| Term                 | Definition                                                                                                    |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Task                 | The primary unit of work with a managed lifecycle through planning, implementation, and validation stages.    |
-| Plan                 | A proposed implementation plan with acceptance criteria that gates implementation start.                      |
-| Run                  | A record of an active work session (planning, implementation, or validation) paired with a lock.              |
-| Lock                 | A concurrency control mechanism preventing simultaneous actors on the same task stage.                        |
-| Handoff              | A context transfer record enabling a different actor to continue work from where the previous actor left off. |
-| Todo                 | A concrete implementation step materialized from the accepted plan; gates implementation completion.          |
-| Acceptance Criterion | A testable condition that gates task completion during validation.                                            |
-| Actor                | The entity performing an action, classified as agent, user, or system.                                        |
-| Harness              | The execution environment running taskledger (agent harness, manual terminal, or CI).                         |
-| Stage                | A position in the task lifecycle state machine (draft, planning, plan_review, approved, etc.).                |
-| Sidecar              | A collection of related records (todos, links, plans, etc.) attached to a task.                               |
-| Front Matter         | The YAML metadata block at the top of a canonical record file, delimited by ---.                              |
-| Worker Pipeline      | An optional advisory overlay that guides fresh-context handoffs through sequential worker steps.              |
+| Term | Definition |
+| --- | --- |
+| Task | The primary unit of work with a managed lifecycle through planning, implementation, and validation stages. |
+| Plan | A proposed implementation plan with acceptance criteria that gates implementation start. |
+| Run | A record of an active work session (planning, implementation, or validation) paired with a lock. |
+| Lock | A concurrency control mechanism preventing simultaneous actors on the same task stage. |
+| Handoff | A context transfer record enabling a different actor to continue work from where the previous actor left off. |
+| Todo | A concrete implementation step materialized from the accepted plan; gates implementation completion. |
+| Acceptance Criterion | A testable condition that gates task completion during validation. |
+| Actor | The entity performing an action, classified as agent, user, or system. |
+| Harness | The execution environment running taskledger (agent harness, manual terminal, or CI). |
+| Stage | A position in the task lifecycle state machine (draft, planning, plan_review, approved, etc.). |
+| Sidecar | A collection of related records (todos, links, plans, etc.) attached to a task. |
+| Front Matter | The YAML metadata block at the top of a canonical record file, delimited by ---. |
+| Worker Pipeline | An optional advisory overlay that guides fresh-context handoffs through sequential worker steps. |

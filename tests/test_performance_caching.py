@@ -123,9 +123,9 @@ def test_save_task_updates_task_index(tmp_path: Path) -> None:
     tid = create_approved_task(ws, title="Index check", slug="index-check")
 
     from taskledger.storage.task_index import _read_index
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    paths = resolve_v2_paths(ws)
+    paths = resolve_taskledger_paths(ws)
     index = _read_index(paths)
     assert index is not None
     entries = index.get("entries", [])
@@ -142,9 +142,9 @@ def test_missing_task_index_triggers_rebuild(tmp_path: Path) -> None:
         _task_index_path,
         list_task_summaries,
     )
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    paths = resolve_v2_paths(ws)
+    paths = resolve_taskledger_paths(ws)
     index_path = _task_index_path(paths)
 
     # Index should exist from write-through.
@@ -163,10 +163,10 @@ def test_missing_task_index_triggers_rebuild(tmp_path: Path) -> None:
 def _create_tasks_without_global_rebuild(workspace: Path, count: int) -> list[str]:
     from taskledger.services import task_lifecycle
     from taskledger.storage import indexes
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
     created = []
-    with patch.object(indexes, "rebuild_v2_indexes"):
+    with patch.object(indexes, "rebuild_taskledger_indexes"):
         for index in range(count):
             task = task_lifecycle.create_task(
                 workspace,
@@ -175,7 +175,7 @@ def _create_tasks_without_global_rebuild(workspace: Path, count: int) -> list[st
                 slug=f"performance-task-{index}",
             )
             created.append(task.id)
-    indexes.rebuild_v2_indexes(resolve_v2_paths(workspace))
+    indexes.rebuild_taskledger_indexes(resolve_taskledger_paths(workspace))
     return created
 
 
@@ -187,7 +187,7 @@ def test_task_create_does_not_rebuild_all_indexes_or_scan_tasks_twice(
 
     ws = init_workspace(tmp_path)
     with (
-        patch.object(indexes, "rebuild_v2_indexes") as rebuild,
+        patch.object(indexes, "rebuild_taskledger_indexes") as rebuild,
         patch.object(
             task_lifecycle, "list_tasks", wraps=task_lifecycle.list_tasks
         ) as list_tasks,
@@ -209,7 +209,7 @@ def test_plan_start_does_not_rebuild_all_indexes(tmp_path: Path) -> None:
     task = create_task(ws, title="Plan", description="Description.", slug="plan")
     activate_task(ws, task.id, reason="test setup")
 
-    with patch.object(indexes, "rebuild_v2_indexes") as rebuild:
+    with patch.object(indexes, "rebuild_taskledger_indexes") as rebuild:
         planning_flow.start_planning(ws, task.id)
 
     rebuild.assert_not_called()
@@ -230,7 +230,7 @@ def test_task_list_uses_summaries_and_bounded_reference_resolution(
 
     task_md_reads = 0
     original_read = task_store.read_markdown_front_matter
-    original_resolve = tasks.resolve_v2_paths
+    original_resolve = tasks.resolve_taskledger_paths
 
     def counted_read(path: Path) -> tuple:
         nonlocal task_md_reads
@@ -241,7 +241,7 @@ def test_task_list_uses_summaries_and_bounded_reference_resolution(
     with (
         patch.object(task_store, "read_markdown_front_matter", counted_read),
         patch.object(
-            tasks, "resolve_v2_paths", wraps=original_resolve
+            tasks, "resolve_taskledger_paths", wraps=original_resolve
         ) as resolve_paths,
         patch.object(
             refs, "ref_context_for_workspace", wraps=refs.ref_context_for_workspace
@@ -309,13 +309,13 @@ def test_doctor_locks_does_not_call_full_doctor(tmp_path: Path) -> None:
 
     ws = init_workspace(tmp_path)
     with (
-        patch.object(doctor, "inspect_v2_project", side_effect=AssertionError),
+        patch.object(doctor, "inspect_project", side_effect=AssertionError),
         patch(
             "taskledger.services.doctor_checks.artifact_checks.find_oversized_artifacts",
             side_effect=AssertionError,
         ),
     ):
-        result = doctor.inspect_v2_locks(ws)
+        result = doctor.inspect_locks(ws)
 
     assert result["kind"] == "taskledger_lock_inspection"
 
@@ -331,7 +331,7 @@ def test_full_doctor_skips_workspace_capture_without_finished_implementation(
         "capture_current_workspace_state",
         side_effect=AssertionError,
     ) as capture:
-        doctor.inspect_v2_project(ws)
+        doctor.inspect_project(ws)
 
     capture.assert_not_called()
 
@@ -401,8 +401,8 @@ def test_stage_timing_is_opt_in_without_global_context_cache(
         return original(*args, **kwargs)
 
     with patch.object(project_context, "load_project_context", counted):
-        doctor.inspect_v2_project(ws)
+        doctor.inspect_project(ws)
         first = calls["n"]
-        doctor.inspect_v2_project(ws)
+        doctor.inspect_project(ws)
     assert first >= 1
     assert calls["n"] > first

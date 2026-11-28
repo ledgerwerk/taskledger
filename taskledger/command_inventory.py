@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 # ── audience constants ────────────────────────────────────────────────
 STABLE_FOR_AGENTS = "stable_for_agents"
@@ -17,7 +17,6 @@ ADVANCED = "advanced"
 HUMAN = "human"
 REPAIR_SURFACE = "repair"
 MIGRATION = "migration"
-BETA = "beta"
 
 # ── phase constants ───────────────────────────────────────────────────
 PHASE_SETUP = "setup"
@@ -30,7 +29,6 @@ PHASE_REPORTING = "reporting"
 PHASE_TRANSFER = "transfer"
 PHASE_RELEASE = "release"
 PHASE_REPAIR = "repair"
-PHASE_SEARCH = "search"
 
 # ── tier constants ────────────────────────────────────────────────────
 TIER_CRITICAL = "critical"
@@ -117,6 +115,11 @@ class CommandSpec(NamedTuple):
     targeting: str = TARGETING_NONE
     deprecated_since: str | None = None
     remove_in: str | None = None
+
+
+class CommandDisposition(NamedTuple):
+    action: Literal["REMOVE", "MERGE", "MOVE"]
+    target: str | None = None
 
 
 COMMAND_METADATA: dict[str, CommandSpec] = {
@@ -573,13 +576,6 @@ COMMAND_METADATA: dict[str, CommandSpec] = {
         PRIMARY,
         PHASE_APPROVAL,
         tier=TIER_CRITICAL,
-        ledger_effect=EFFECT_WRITE,
-    ),
-    "plan approve": CommandSpec(
-        STABLE_FOR_AGENTS,
-        "ledger_mutation",
-        ADVANCED,
-        PHASE_APPROVAL,
         ledger_effect=EFFECT_WRITE,
     ),
     # ── questions ─────────────────────────────────────────────────
@@ -1303,39 +1299,6 @@ COMMAND_METADATA: dict[str, CommandSpec] = {
         workspace_effect=EFFECT_WRITE,
         external_effect=EXTERNAL_FILE_WRITE,
     ),
-    "storage migration": CommandSpec(
-        HUMAN_ORIENTED,
-        "safe_read_only",
-        HUMAN,
-        PHASE_TRANSFER,
-        ledger_effect=EFFECT_READ,
-    ),
-    "storage migration status": CommandSpec(
-        HUMAN_ORIENTED,
-        "safe_read_only",
-        HUMAN,
-        PHASE_TRANSFER,
-        ledger_effect=EFFECT_READ,
-    ),
-    "storage migration recover": CommandSpec(
-        HUMAN_ORIENTED,
-        "workspace_mutation",
-        ADVANCED,
-        PHASE_TRANSFER,
-        ledger_effect=EFFECT_WRITE,
-        workspace_effect=EFFECT_WRITE,
-        external_effect=EXTERNAL_FILE_WRITE,
-    ),
-    "storage move": CommandSpec(
-        HUMAN_ORIENTED,
-        "workspace_mutation",
-        ADVANCED,
-        PHASE_TRANSFER,
-        agent_safe=True,
-        ledger_effect=EFFECT_READ,
-        workspace_effect=EFFECT_WRITE,
-        external_effect=EXTERNAL_FILE_WRITE,
-    ),
     "sync preflight": CommandSpec(
         HUMAN_ORIENTED,
         "safe_read_only",
@@ -1495,39 +1458,6 @@ COMMAND_METADATA: dict[str, CommandSpec] = {
         targeting=TARGETING_POSITIONAL_RESOURCE,
     ),
     # changelog + build removed; changelog belongs to releaseledger.
-    # ── search ────────────────────────────────────
-    "search": CommandSpec(
-        BETA_FOR_AGENTS,
-        "safe_read_only",
-        BETA,
-        PHASE_SEARCH,
-        ledger_effect=EFFECT_NONE,
-        workspace_effect=EFFECT_READ,
-    ),
-    "grep": CommandSpec(
-        BETA_FOR_AGENTS,
-        "safe_read_only",
-        BETA,
-        PHASE_SEARCH,
-        ledger_effect=EFFECT_NONE,
-        workspace_effect=EFFECT_READ,
-    ),
-    "symbols": CommandSpec(
-        BETA_FOR_AGENTS,
-        "safe_read_only",
-        BETA,
-        PHASE_SEARCH,
-        ledger_effect=EFFECT_NONE,
-        workspace_effect=EFFECT_READ,
-    ),
-    "deps": CommandSpec(
-        BETA_FOR_AGENTS,
-        "safe_read_only",
-        BETA,
-        PHASE_SEARCH,
-        ledger_effect=EFFECT_NONE,
-        workspace_effect=EFFECT_READ,
-    ),
     # ── repair / doctor ───────────────────────────────────────────
     "doctor": CommandSpec(
         REPAIR,
@@ -1674,6 +1604,32 @@ COMMAND_METADATA: dict[str, CommandSpec] = {
         tier=TIER_RARE,
         ledger_effect=EFFECT_WRITE,
     ),
+    "migrate journal": CommandSpec(
+        HUMAN_ORIENTED,
+        "safe_read_only",
+        MIGRATION,
+        PHASE_REPAIR,
+        tier=TIER_RARE,
+        ledger_effect=EFFECT_READ,
+    ),
+    "migrate journal status": CommandSpec(
+        HUMAN_ORIENTED,
+        "safe_read_only",
+        MIGRATION,
+        PHASE_REPAIR,
+        tier=TIER_RARE,
+        ledger_effect=EFFECT_READ,
+    ),
+    "migrate journal recover": CommandSpec(
+        REPAIR,
+        "ledger_mutation",
+        MIGRATION,
+        PHASE_REPAIR,
+        tier=TIER_RARE,
+        ledger_effect=EFFECT_WRITE,
+        workspace_effect=EFFECT_WRITE,
+        external_effect=EXTERNAL_FILE_WRITE,
+    ),
     "migrate inspect": CommandSpec(
         STABLE_FOR_AGENTS,
         "safe_read_only",
@@ -1762,6 +1718,19 @@ COMMAND_METADATA: dict[str, CommandSpec] = {
         ledger_effect=EFFECT_READ,
         workspace_effect=EFFECT_READ,
     ),
+}
+
+
+COMMAND_DISPOSITIONS: dict[str, CommandDisposition] = {
+    "plan approve": CommandDisposition("MERGE", "plan accept"),
+    "storage migration": CommandDisposition("MOVE", "migrate journal"),
+    "storage migration status": CommandDisposition("MOVE", "migrate journal status"),
+    "storage migration recover": CommandDisposition("MOVE", "migrate journal recover"),
+    "storage move": CommandDisposition("MOVE", "migrate apply"),
+    "search": CommandDisposition("REMOVE"),
+    "grep": CommandDisposition("REMOVE"),
+    "symbols": CommandDisposition("REMOVE"),
+    "deps": CommandDisposition("REMOVE"),
 }
 
 

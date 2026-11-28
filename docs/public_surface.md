@@ -46,7 +46,7 @@ the normal planning/approval path for agents.
 
 **Human-oriented entries** — interactive inspection and reporting:
 
-- `status`, `view`, `monitor`, `tree`, `search`, `grep`, `symbols`, `deps`
+- `status`, `view`, `monitor`, `tree`
 
 **Repair and migration groups** — exceptional recovery:
 
@@ -70,10 +70,9 @@ Release boundaries are tracked separately from task lifecycle state with
 manage changelog entries or [docs/changelog.md](changelog.md); use the separate `releaseledger`
 tool for changelog entries, changelog context, and [docs/changelog.md](changelog.md) builds.
 
-`release *`, `storage move`, `sync git pull/push/sync`, sync hooks,
-`ledger fork/switch/adopt`, `migrate *`, `repair *`, and
-`search`/`grep`/`symbols`/`deps` are not normal task work. They are
-advanced, repair/migration, human-oriented, or beta support surfaces.
+`release *`, `sync git pull/push`, sync hooks,
+`ledger fork/switch/adopt`, `migrate *`, and `repair *` are not normal task work.
+They are advanced, repair/migration, or human-oriented support surfaces.
 
 ## question subcommands
 
@@ -85,10 +84,9 @@ advanced, repair/migration, human-oriented, or beta support surfaces.
 
 - Normal path: `plan start` -> `plan guidance` -> `plan template` -> `plan check` -> `plan upsert` -> `plan lint` -> `plan accept`
 - Support reads/records: `plan show`, `plan review`, `plan list`, `plan diff`, `plan export`, `plan command -- ...`
-- Advanced or compatibility paths: `plan approve`, `plan propose`, `plan draft`, `plan regenerate --from-answers`, `plan materialize-todos`, `plan revise`, `plan amend`, `plan reject`
+- Advanced planning paths: `plan propose`, `plan draft`, `plan regenerate --from-answers`, `plan materialize-todos`, `plan revise`, `plan amend`, `plan reject`
 
-Prefer `plan accept` for explicit chat approval. `plan approve` remains for
-advanced metadata control and compatibility.
+`plan accept` is the single CLI command for recording explicit user approval.
 
 ## task reporting and transcripts
 
@@ -115,7 +113,8 @@ advanced metadata control and compatibility.
 
 ## storage and sync subcommands
 
-- `storage where`, `storage move --to PATH --mode copy|move [--adopt-existing] [--force]`
+- `storage where`, `storage path`, `storage validate`, `storage set`, `storage clear-override`
+- `migrate journal status JOURNAL`, `migrate journal recover JOURNAL`
 - `sync preflight`, `sync status`, `sync commit --message "..."`
 
 ## Supported Python API modules
@@ -133,7 +132,6 @@ advanced metadata control and compatibility.
 - `taskledger.api.repair`
 - `taskledger.api.storage`
 - `taskledger.api.sync`
-- `taskledger.api.search`
 - `taskledger.api.maintenance`
 
 `taskledger.api.task_runs` includes the public lifecycle helpers

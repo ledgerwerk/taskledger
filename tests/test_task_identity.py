@@ -23,7 +23,7 @@ from taskledger.storage.task_identity import (
     scan_task_identity_inventory,
 )
 from taskledger.storage.task_ids import write_task_id_tombstone
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 
 
 def _init(tmp_path: Path):
@@ -38,7 +38,7 @@ def _migrated_task_37_fixture(tmp_path: Path):
     created = create_task(
         project, title="Migrated task 37", description="", slug="migrated-37"
     )
-    paths = resolve_v2_paths(project)
+    paths = resolve_taskledger_paths(project)
     task_dir = paths.tasks_dir / str(created.task_uuid)
     task_path = task_dir / "task.md"
     metadata, body = read_markdown_front_matter(task_path)
@@ -103,7 +103,7 @@ def test_identity_inventory_derives_aliases_for_new_tasks(
     project = _init(tmp_path)
     create_task(project, title="one", description="", slug="one")
     create_task(project, title="two", description="", slug="two")
-    paths = resolve_v2_paths(project)
+    paths = resolve_taskledger_paths(project)
 
     inventory = scan_task_identity_inventory(paths)
 
@@ -183,7 +183,7 @@ def test_loading_uuid_bundle_ignores_stale_numeric_display_id(tmp_path: Path) ->
 
     project = _init(tmp_path)
     created = create_task(project, title="merged", description="", slug="merged")
-    paths = resolve_v2_paths(project)
+    paths = resolve_taskledger_paths(project)
     task_path = paths.tasks_dir / str(created.task_uuid) / "task.md"
     metadata, body = read_markdown_front_matter(task_path)
     metadata["id"] = "task-0099"
@@ -200,7 +200,7 @@ def test_uuid_identity_allocation_is_unique_and_inventory_backed(
     tmp_path: Path,
 ) -> None:
     project = _init(tmp_path)
-    paths = resolve_v2_paths(project)
+    paths = resolve_taskledger_paths(project)
 
     with ThreadPoolExecutor(max_workers=4) as executor:
         allocations = list(
@@ -226,7 +226,7 @@ def test_legacy_task_directory_allocation_error_has_migration_details(
     tmp_path: Path,
 ) -> None:
     project = _init(tmp_path)
-    paths = resolve_v2_paths(project)
+    paths = resolve_taskledger_paths(project)
     (paths.tasks_dir / "task-0001").mkdir()
 
     with pytest.raises(LaunchError) as caught:

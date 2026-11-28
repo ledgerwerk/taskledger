@@ -4,7 +4,7 @@ from pathlib import Path
 
 from taskledger.services.maintenance import GCScope
 from taskledger.services.maintenance import garbage_collect as _garbage_collect
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 
 
 def garbage_collect(
@@ -18,7 +18,7 @@ def garbage_collect(
 ) -> dict[str, object]:
     """Inspect or explicitly collect eligible maintenance files."""
     return _garbage_collect(
-        resolve_v2_paths(workspace_root),
+        resolve_taskledger_paths(workspace_root),
         scope=scope,
         task_id=task_id,
         older_than=older_than,

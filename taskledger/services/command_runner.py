@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from taskledger.storage.artifact_policy import BoundedText, bound_text_to_bytes
 from taskledger.storage.atomic import atomic_write_text
-from taskledger.storage.task_store import resolve_v2_paths, task_artifacts_dir
+from taskledger.storage.task_store import resolve_taskledger_paths, task_artifacts_dir
 
 _IS_WINDOWS = platform.system() == "Windows"
 
@@ -220,7 +220,7 @@ def _write_command_artifact(
 ) -> ArtifactWriteResult:
     from taskledger.storage.project_context import load_project_context
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     limit = load_project_context(workspace_root).config.artifact_max_bytes
     bounded: BoundedText = bound_text_to_bytes(output, max_bytes=limit)
     artifact_dir = task_artifacts_dir(paths, task_id)

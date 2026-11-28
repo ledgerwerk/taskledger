@@ -27,7 +27,7 @@ from taskledger.storage.task_store import (
     resolve_code_review,
     resolve_lock,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_code_review,
 )
 from tests.support.builders import (
@@ -132,7 +132,7 @@ def test_storage_save_list_resolve_code_reviews(tmp_path: Path) -> None:
         body="stored",
     )
     save_code_review(ws, review)
-    paths = resolve_v2_paths(ws)
+    paths = resolve_taskledger_paths(ws)
     assert code_review_markdown_path(paths, task_id, "review-0001").exists()
     listed = list_code_reviews(ws, task_id)
     assert [item.review_id for item in listed] == ["review-0001"]

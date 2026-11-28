@@ -9,7 +9,7 @@ from taskledger.domain.lock import TaskLock
 from taskledger.errors import LaunchError
 from taskledger.migrations.legacy_init import init_legacy_project_state
 from taskledger.migrations.legacy_project_context import (
-    legacy_v2_paths,
+    legacy_taskledger_paths,
     load_legacy_project_context,
 )
 from taskledger.storage.locks import write_lock
@@ -44,7 +44,7 @@ def test_migration_quiescence_allows_empty_lock_set(tmp_path: Path) -> None:
 def test_migration_quiescence_reports_active_locks(tmp_path: Path) -> None:
     init_legacy_project_state(tmp_path)
     context = load_legacy_project_context(tmp_path)
-    paths = legacy_v2_paths(context)
+    paths = legacy_taskledger_paths(context)
     for task_id in ("task-001", "task-002"):
         task_dir = paths.tasks_dir / task_id
         task_dir.mkdir(parents=True, exist_ok=True)

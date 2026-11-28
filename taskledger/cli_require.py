@@ -23,7 +23,7 @@ from taskledger.storage.task_store import (
 )
 
 
-def register_require_v2_commands(app: typer.Typer) -> None:
+def register_require_commands(app: typer.Typer) -> None:
     @app.command("add")
     def add_command(
         ctx: typer.Context,

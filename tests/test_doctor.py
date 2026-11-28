@@ -23,10 +23,10 @@ from taskledger.domain.models import (
 )
 from taskledger.domain.sidecars import ValidationCheck
 from taskledger.services.doctor import (
-    inspect_v2_indexes,
-    inspect_v2_locks,
-    inspect_v2_project,
-    inspect_v2_schema,
+    inspect_indexes,
+    inspect_locks,
+    inspect_project,
+    inspect_schema,
 )
 from taskledger.storage.task_store import (
     save_active_task_state,
@@ -118,7 +118,7 @@ def _append_pipeline_config(path: Path, text: str) -> None:
 # specmason: req=REQ-0017 ac=AC-0188
 def test_inspect_healthy_project(tmp_path: Path) -> None:
     _setup_project(tmp_path)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert result["healthy"] is True
     assert result["errors"] == []
     counts = result["counts"]
@@ -137,7 +137,7 @@ def test_inspect_project_with_active_task(tmp_path: Path) -> None:
     save_active_task_state(
         tmp_path, ActiveTaskState(task_id=task.id, activated_by=_actor())
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert result["counts"]["active_task"] == 1
     assert result["healthy"] is True
 
@@ -153,7 +153,7 @@ def test_inspect_project_reports_malformed_handoff_record(tmp_path: Path) -> Non
         encoding="utf-8",
     )
 
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
 
     assert result["healthy"] is False
     assert any("handoff-0001.md" in error for error in result["errors"])
@@ -168,7 +168,7 @@ def test_inspect_project_warns_for_unsupported_legacy_sidecar(tmp_path: Path) ->
         encoding="utf-8",
     )
 
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
 
     assert any(
         "Unsupported pre-release legacy sidecar retained" in w
@@ -183,7 +183,7 @@ def test_inspect_project_active_task_missing(tmp_path: Path) -> None:
     save_active_task_state(
         tmp_path, ActiveTaskState(task_id="task-9999", activated_by=_actor())
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert result["healthy"] is False
     assert any("missing task task-9999" in e for e in result["errors"])
 
@@ -195,7 +195,7 @@ def test_inspect_project_active_task_done_warns(tmp_path: Path) -> None:
     save_active_task_state(
         tmp_path, ActiveTaskState(task_id=task.id, activated_by=_actor())
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("done" in w for w in result["warnings"])
 
 
@@ -203,7 +203,7 @@ def test_inspect_project_active_task_done_warns(tmp_path: Path) -> None:
 def test_inspect_broken_introduction_ref(tmp_path: Path) -> None:
     task = _task(introduction_ref="intro-9999")
     save_task(tmp_path, task)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("broken references" in str(e) for e in result["errors"])
 
 
@@ -220,7 +220,7 @@ def test_inspect_broken_requirement_ref(tmp_path: Path) -> None:
             requirements=(DependencyRequirement(task_id="task-9999"),),
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("broken references" in str(e) for e in result["errors"])
 
 
@@ -228,7 +228,7 @@ def test_inspect_broken_requirement_ref(tmp_path: Path) -> None:
 def test_inspect_accepted_plan_version_missing(tmp_path: Path) -> None:
     task = _task(accepted_plan_version=3)
     save_task(tmp_path, task)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("missing accepted plan" in e for e in result["errors"])
 
 
@@ -258,7 +258,7 @@ def test_inspect_multiple_accepted_plans(tmp_path: Path) -> None:
             criteria=(AcceptanceCriterion(id="ac-2", text="test"),),
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("multiple accepted plans" in e for e in result["errors"])
 
 
@@ -277,7 +277,7 @@ def test_inspect_accepted_plan_version_points_to_wrong_plan(tmp_path: Path) -> N
             criteria=(AcceptanceCriterion(id="ac-1", text="test"),),
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     # accepted_plan_version=2 but no plan v2 exists, and exactly one accepted plan (v1)
     assert any(
         "missing accepted plan" in e or "exactly one accepted" in e
@@ -292,7 +292,7 @@ def test_inspect_duplicate_todo_ids(tmp_path: Path) -> None:
     todo = TaskTodo(id="todo-1", text="same id")
     save_todos(tmp_path, TodoCollection(task_id=task.id, todos=(todo, todo)))
     # Per-record storage deduplicates by id (one file per id)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert not any("duplicate todo" in e for e in result["errors"])
 
 
@@ -318,7 +318,7 @@ def test_doctor_warns_for_worker_refs_without_enabled_pipeline(tmp_path: Path) -
         ),
     )
 
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
 
     assert any(
         "Todo todo-1 references worker step 'tester'" in w for w in result["warnings"]
@@ -360,7 +360,7 @@ def test_doctor_warns_for_worker_refs_missing_from_pipeline(tmp_path: Path) -> N
         ),
     )
 
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
 
     assert any("worker step 'tester'" in w for w in result["warnings"])
     assert any(
@@ -374,7 +374,7 @@ def test_doctor_warns_for_worker_refs_missing_from_pipeline(tmp_path: Path) -> N
 def test_inspect_transient_stage_in_status(tmp_path: Path) -> None:
     task = _task(status_stage="planning")
     save_task(tmp_path, task)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("persists transient stage" in e for e in result["errors"])
 
 
@@ -384,7 +384,7 @@ def test_inspect_multiple_running_runs(tmp_path: Path) -> None:
     save_task(tmp_path, task)
     save_run(tmp_path, _run(run_id="run-0001", status="running"))
     save_run(tmp_path, _run(run_id="run-0002", status="running"))
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("multiple running runs" in e for e in result["errors"])
 
 
@@ -393,7 +393,7 @@ def test_inspect_running_run_without_matching_lock(tmp_path: Path) -> None:
     task = _task()
     save_task(tmp_path, task)
     save_run(tmp_path, _run(run_id="run-0001", status="running"))
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any(
         "running run without a matching active lock" in e for e in result["errors"]
     )
@@ -421,7 +421,7 @@ def test_doctor_locks_reports_run_lock_mismatch(tmp_path: Path) -> None:
     save_task(tmp_path, task)
     save_run(tmp_path, _run(run_id="run-0001", status="running"))
 
-    result = inspect_v2_locks(tmp_path)
+    result = inspect_locks(tmp_path)
 
     assert result["healthy"] is False
     assert result["expired_locks"] == []
@@ -454,7 +454,7 @@ def test_doctor_reports_missing_lock_for_running_implementation_with_recovery_hi
         tmp_path,
         _run(run_id="run-0002", run_type="implementation", status="running"),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any(
         "running run without a matching active lock" in e for e in result["errors"]
     )
@@ -493,14 +493,14 @@ def test_doctor_accepts_cancelled_resumable_implementation_run_without_lock(
         _run(run_id="run-0002", run_type="implementation", status="running"),
     )
 
-    project_report = inspect_v2_project(tmp_path)
+    project_report = inspect_project(tmp_path)
     assert not any(
         "running run without a matching active lock" in str(error)
         for error in project_report["errors"]
     )
     assert project_report["run_lock_mismatches"] == []
 
-    lock_report = inspect_v2_locks(tmp_path)
+    lock_report = inspect_locks(tmp_path)
     assert lock_report["run_lock_mismatches"] == []
 
 
@@ -513,7 +513,7 @@ def test_inspect_lock_without_running_run(tmp_path: Path) -> None:
 
     lock = _lock(stage="planning", run_id="run-0001")
     _write_lock_yaml(task_lock_path(paths, task.id), lock)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("without a running run" in e for e in result["errors"])
 
 
@@ -533,7 +533,7 @@ def test_inspect_change_references_missing_run(tmp_path: Path) -> None:
             summary="changed",
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("references missing" in e for e in result["errors"])
 
 
@@ -555,7 +555,7 @@ def test_inspect_change_references_non_implementation_run(tmp_path: Path) -> Non
             summary="changed",
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("non-implementation run" in e for e in result["errors"])
 
 
@@ -573,7 +573,7 @@ def test_inspect_validation_run_references_missing_impl(tmp_path: Path) -> None:
             based_on_implementation_run="run-impl-9999",
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("references missing" in e for e in result["errors"])
 
 
@@ -599,7 +599,7 @@ def test_inspect_validation_check_references_missing_implementation_check(
             ),
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any(
         "references missing implementation check check-9999" in error
         for error in result["errors"]
@@ -622,7 +622,7 @@ def test_inspect_validation_run_references_non_impl_run(tmp_path: Path) -> None:
             based_on_implementation_run=impl_run.run_id,
         ),
     )
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("non-implementation run" in e for e in result["errors"])
 
 
@@ -633,7 +633,7 @@ def test_inspect_lock_references_missing_task(tmp_path: Path) -> None:
 
     lock = _lock(task_id="task-9999", stage="planning", run_id="run-0001")
     _write_lock_yaml(task_lock_path(paths, "task-9999"), lock)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("missing task" in e for e in result["errors"])
 
 
@@ -648,7 +648,7 @@ def test_inspect_lock_references_non_running_run(tmp_path: Path) -> None:
 
     lock = _lock(stage="planning", run_id=run.run_id)
     _write_lock_yaml(task_lock_path(paths, task.id), lock)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("non-running run" in e for e in result["errors"])
 
 
@@ -663,7 +663,7 @@ def test_inspect_lock_stage_run_type_mismatch(tmp_path: Path) -> None:
 
     lock = _lock(stage="planning", run_id=run.run_id)
     _write_lock_yaml(task_lock_path(paths, task.id), lock)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("does not match" in e for e in result["errors"])
 
 
@@ -682,7 +682,7 @@ def test_inspect_expired_lock(tmp_path: Path) -> None:
         expires_at="2020-01-01T00:00:00+00:00",
     )
     _write_lock_yaml(task_lock_path(paths, task.id), lock)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("Expired" in w for w in result["warnings"])
 
 
@@ -695,47 +695,47 @@ def test_inspect_lock_references_missing_run(tmp_path: Path) -> None:
 
     lock = _lock(stage="planning", run_id="run-9999")
     _write_lock_yaml(task_lock_path(paths, task.id), lock)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any("missing run" in e for e in result["errors"])
 
 
 # specmason: req=REQ-0017 ac=AC-0188
-def test_inspect_v2_locks_no_expired(tmp_path: Path) -> None:
+def test_inspect_locks_no_expired(tmp_path: Path) -> None:
     _setup_project(tmp_path)
-    result = inspect_v2_locks(tmp_path)
+    result = inspect_locks(tmp_path)
     assert result["healthy"] is True
     assert result["expired_locks"] == []
 
 
 # specmason: req=REQ-0017 ac=AC-0191
-def test_inspect_v2_schema_no_errors(tmp_path: Path) -> None:
+def test_inspect_schema_no_errors(tmp_path: Path) -> None:
     _setup_project(tmp_path)
-    result = inspect_v2_schema(tmp_path)
+    result = inspect_schema(tmp_path)
     assert result["healthy"] is True
 
 
 # specmason: req=REQ-0017 ac=AC-0188
-def test_inspect_v2_indexes_all_present(tmp_path: Path) -> None:
+def test_inspect_indexes_all_present(tmp_path: Path) -> None:
     _setup_project(tmp_path)
-    from taskledger.storage.indexes import rebuild_v2_indexes
+    from taskledger.storage.indexes import rebuild_taskledger_indexes
 
-    rebuild_v2_indexes(ensure_project_layout(tmp_path))
-    result = inspect_v2_indexes(tmp_path)
+    rebuild_taskledger_indexes(ensure_project_layout(tmp_path))
+    result = inspect_indexes(tmp_path)
     assert result["healthy"] is True
     assert result["missing_indexes"] == []
 
 
 # specmason: req=REQ-0017 ac=AC-0199
-def test_inspect_v2_indexes_ignores_removed_legacy_indexes(tmp_path: Path) -> None:
+def test_inspect_indexes_ignores_removed_legacy_indexes(tmp_path: Path) -> None:
     _setup_project(tmp_path)
-    from taskledger.storage.indexes import rebuild_v2_indexes
+    from taskledger.storage.indexes import rebuild_taskledger_indexes
 
-    rebuild_v2_indexes(ensure_project_layout(tmp_path))
+    rebuild_taskledger_indexes(ensure_project_layout(tmp_path))
     indexes_dir = ensure_project_layout(tmp_path).indexes_dir
     for name in ("tasks.json", "plan_versions.json", "latest_runs.json"):
         (indexes_dir / name).write_text("{not valid json", encoding="utf-8")
 
-    result = inspect_v2_indexes(tmp_path)
+    result = inspect_indexes(tmp_path)
 
     assert result["healthy"] is True
     assert "indexes/tasks.json" not in result["missing_indexes"]
@@ -744,13 +744,13 @@ def test_inspect_v2_indexes_ignores_removed_legacy_indexes(tmp_path: Path) -> No
 
 
 # specmason: req=REQ-0017 ac=AC-0185
-def test_inspect_v2_indexes_event_error(tmp_path: Path) -> None:
+def test_inspect_indexes_event_error(tmp_path: Path) -> None:
     paths = ensure_project_layout(tmp_path)
     # Write invalid event data
     events_dir = paths.events_dir
     bad_file = events_dir / "bad.md"
     bad_file.write_text("not valid frontmatter")
-    result = inspect_v2_indexes(tmp_path)
+    result = inspect_indexes(tmp_path)
     # The event loading should produce an error
     assert (
         result["healthy"] is False
@@ -774,7 +774,7 @@ def test_inspect_counts_include_plans_and_questions(tmp_path: Path) -> None:
         ),
     )
     save_run(tmp_path, _run(run_id="run-0001", status="finished"))
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     counts = result["counts"]
     assert counts["plans"] == 1
     assert counts["runs"] == 1
@@ -787,7 +787,7 @@ def test_doctor_warns_about_empty_orphan_slug_dir(tmp_path: Path) -> None:
     paths = ensure_project_layout(tmp_path)
     orphan_dir = paths.tasks_dir / "my-feature"
     orphan_dir.mkdir()
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any(
         "Orphan empty slug directory: my-feature/" in w for w in result["warnings"]
     )
@@ -802,7 +802,7 @@ def test_doctor_warns_about_non_empty_legacy_sidecar(tmp_path: Path) -> None:
     sidecar_dir = paths.tasks_dir / "my-feature"
     sidecar_dir.mkdir()
     (sidecar_dir / "some-file.yaml").write_text("some content")
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert any(
         "Legacy slug sidecar directory retained: my-feature/" in w
         for w in result["warnings"]
@@ -855,10 +855,10 @@ def test_doctor_paths_are_structured_read_only_and_continue_after_identity_confl
         }
 
     before = index_snapshot()
-    project_result = inspect_v2_project(tmp_path)
-    schema_result = inspect_v2_schema(tmp_path)
-    locks_result = inspect_v2_locks(tmp_path)
-    indexes_result = inspect_v2_indexes(tmp_path)
+    project_result = inspect_project(tmp_path)
+    schema_result = inspect_schema(tmp_path)
+    locks_result = inspect_locks(tmp_path)
+    indexes_result = inspect_indexes(tmp_path)
     after = index_snapshot()
 
     assert project_result["healthy"] is False
@@ -903,7 +903,7 @@ def test_doctor_paths_are_structured_read_only_and_continue_after_identity_confl
 def test_doctor_no_warning_for_canonical_task_dir(tmp_path: Path) -> None:
     task = _task(slug="my-feature")
     save_task(tmp_path, task)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert not any("slug" in w for w in result["warnings"])
 
 
@@ -930,7 +930,7 @@ def test_doctor_reports_oversized_artifact_without_reading_content(
         return original_read_bytes(self)
 
     monkeypatch.setattr(Path, "read_bytes", fail_read_bytes)
-    result = inspect_v2_project(tmp_path)
+    result = inspect_project(tmp_path)
     assert result["healthy"] is False
     assert any(
         item.get("code") == "ARTIFACT_FILE_TOO_LARGE"

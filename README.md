@@ -6,11 +6,12 @@
 # taskledger
 
 `taskledger` is a task-first durable state layer for staged coding work. New
-projects use Ledgercore's canonical `.ledger/ledger.toml` manifest and keep
-Taskledger configuration at `.ledger/taskledger/config.toml`. The manifest's
+projects register with Ledgercore's canonical `.ledger/ledger.toml` manifest and
+keep Taskledger configuration at `.ledger/taskledger/config.toml`. The
 `[ledgers.taskledger]` registration is authoritative; a config directory alone
-does not register the tool. Legacy `taskledger.toml`/`.taskledger` projects are
-supported only when no canonical manifest exists.
+does not register Taskledger. Legacy root `taskledger.toml` and `.taskledger/`
+data are migration inputs only. Normal operations require canonical registration
+and resolved mounts.
 
 ## Canonical workflow
 
@@ -34,9 +35,8 @@ handoff create | handoff show | handoff claim | handoff close
 ```
 
 Everything else is support, human inspection, advanced transfer/storage work,
-repair/migration, or beta project search. Those commands remain public, but
-they are not part of the baseline lifecycle agents should reach for first.
-
+repair/migration, or optional worker, release, and Git-sync tooling. It remains
+outside the baseline lifecycle agents should reach for first.
 The broader command surface is organized as:
 
 **Core workflow:**
@@ -49,7 +49,7 @@ The broader command surface is organized as:
 
 **Operations and advanced overlays:**
 
-- `context`, `pipeline`, `next-action`, `can`, `search`, `grep`, `symbols`, `deps`, `actor`, `view`, `usage`, `monitor`, `storage`, `sync`, `maintenance`
+- `context`, `pipeline`, `next-action`, `can`, `actor`, `view`, `usage`, `monitor`, `storage`, `sync`, `maintenance`
 
 **Repair and inspection:**
 
@@ -65,9 +65,9 @@ For corrupted UUID identity or allocation state, take a backup of the canonical 
 
 Taskledger is not a general project-management suite, issue tracker, CI system,
 release manager, or source-code intelligence platform. It is a local durable
-ledger for staged coding work. Optional reporting, sync, search, and worker
-pipeline features must not change the default task-first lifecycle unless a
-project explicitly opts in.
+ledger for staged coding work. Optional reporting, sync, and worker pipeline
+features must not change the default task-first lifecycle unless a project
+explicitly opts in.
 
 ## Opaque links and external artifacts
 
@@ -319,7 +319,7 @@ the final review with `taskledger review record` before answering. A
 chat-only review is not durable task evidence. Post-completion review
 records are append-only and do not reopen the task.
 
-To revise a proposed plan, prepare and check the editable draft before submitting it. Never edit `.taskledger/` files directly. Export to a distinct workspace file so an existing `plan.md` and local edits are preserved:
+To revise a proposed plan, prepare and check the editable draft before submitting it. Never edit Taskledger private state directly. Export to a distinct workspace file so an existing `plan.md` and local edits are preserved:
 
 ```bash
 taskledger plan export --version latest --file ./plan.revision.md
@@ -534,24 +534,12 @@ optional derived caches or registries and are not required for task correctness.
 
 ### Branch-scoped ledgers
 
-`.taskledger/` stays ignored and local. `taskledger.toml` is safe to commit and
-contains the current `ledger_ref`, optional parent ref, and the next logical task
-number for the checked-out source branch.
-
-When starting long-lived branch-local work, fork the ledger pointer after creating
-the Git branch:
-
-```bash
-git checkout -b feature-a
-taskledger ledger fork feature-a
-git add taskledger.toml
-```
-
-Returning to a branch whose `taskledger.toml` points back to `main` hides the
-feature branch's active task and task list. Two ledgers may both contain a logical
-`task-0030`; this is expected because task IDs are scoped by `ledger_ref`. Use
-`taskledger ledger adopt --from REF TASK_REF` when branch-local task history
-should be copied into the current ledger.
+Canonical projects may optionally isolate task histories by ledger ref.
+`taskledger ledger fork`, `ledger switch`, and `ledger adopt` operate across
+Ledgercore-resolved mounts and update `.ledger/taskledger/config.toml`. See
+[docs/usage.md](docs/usage.md#branch-scoped-ledger-work) for the workflow.
+Legacy root `taskledger.toml` pointers and `.taskledger/` directories are
+migration inputs only.
 
 Canonical Taskledger storage uses the schema-3 Ledgercore mounts:
 

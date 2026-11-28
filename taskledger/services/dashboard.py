@@ -16,7 +16,7 @@ from taskledger.storage.task_store import (
     read_lock,
     resolve_task,
     resolve_task_or_active,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 
@@ -31,7 +31,7 @@ def dashboard(
     else:
         task = resolve_task_or_active(workspace_root)
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     lock = read_lock(task_lock_path(paths, task.id))
     plans = list_plans(workspace_root, task.id)
     questions = list_questions(workspace_root, task.id)

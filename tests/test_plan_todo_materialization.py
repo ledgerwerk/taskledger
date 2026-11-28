@@ -86,7 +86,7 @@ Ship the feature.
                 str(tmp_path),
                 "--json",
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",

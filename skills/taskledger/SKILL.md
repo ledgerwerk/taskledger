@@ -45,11 +45,9 @@ review record
 handoff create | handoff review | handoff show | handoff claim | handoff release | handoff retarget | handoff close
 ```
 
-Treat release, storage movement, branch-ledger changes, repair/migration,
-network sync wrappers, sync hooks, `monitor` (human-only terminal observer),
-and source search helpers as advanced,
-human-oriented, repair, or beta support commands rather than normal lifecycle
-steps.
+Treat release, branch-ledger changes, repair/migration, network sync wrappers,
+sync hooks, and `monitor` (human-only terminal observer) as advanced,
+human-oriented, or repair support commands rather than normal lifecycle steps.
 
 ### Migration safety
 
@@ -148,18 +146,20 @@ If any `taskledger ...` command fails with a Python traceback before taskledger 
    - task-resource commands: `taskledger task show TASK_REF`, `taskledger task cancel TASK_REF --reason "..."`, `taskledger task uncancel TASK_REF --reason "..."`
    - workflow commands: `taskledger plan start --task TASK_REF`, `taskledger implement start --task TASK_REF`, `taskledger validate start --task TASK_REF`
 
-## Legacy branch-scoped ledger protocol (migration only)
+## Branch-scoped ledger protocol
 
-- For legacy projects without `.ledger/ledger.toml`, `.taskledger/` is ignored
-  local state and `taskledger.toml` is checked in and
-  stores the current `ledger_ref` and next task number.
-- After creating a long-lived Git branch in such a legacy project, run `taskledger ledger fork REF` and
-  commit the `taskledger.toml` change with the branch work.
-- Default legacy commands read only the current ledger under
-  `.taskledger/ledgers/<ledger_ref>/`.
-- Duplicate logical task IDs in different ledgers are expected. Use
-  `taskledger ledger adopt --from REF TASK_REF` when branch-local task history
-  should be copied into the current ledger.
+Ledger refs are optional namespaces for isolating task history. They are not
+required for normal task work.
+
+- In canonical projects, `taskledger ledger fork REF` creates a namespace across
+  Ledgercore-resolved mounts and updates `.ledger/taskledger/config.toml`.
+- Commit that config change with the Git branch when the active ledger pointer
+  should follow the branch.
+- Use `taskledger ledger switch REF` to select an existing namespace, and
+  `taskledger ledger adopt --from REF TASK_REF` to copy a task into the current
+  ledger.
+- Legacy root `taskledger.toml` pointers and `.taskledger/` directories are
+  migration inputs only. Canonical runtime does not fall back to them.
 
 ## Release boundary protocol
 
@@ -233,7 +233,7 @@ not create changelog entries, render changelog context, or edit `CHANGELOG.md`.
 20. After writing the plan, do not run `taskledger repair lock`; planning locks are released by plan proposal/upsert. Run `taskledger next-action`.
 21. After `taskledger plan upsert --from-answers`, run `taskledger question status`. If it still reports `Plan regeneration needed: True`, do not ask for approval. Inspect `taskledger question answers`, `taskledger plan show --version N`, and `taskledger doctor`.
 22. Before asking the user to approve, run `taskledger plan review --version N` and paste or summarize the rendered review. Then run `taskledger plan lint --version N` if the review did not include lint. Do not record approval until the user explicitly approves.
-23. Record approval only with clear user intent such as approve, accept, go ahead, or start implementation. Prefer `taskledger plan accept --version N --note "User approved in harness: ..."` for normal chat approval. Use `taskledger plan approve --version N --actor user --approval-source explicit_chat --note "..."` only when explicit actor/source metadata is needed (advanced).
+23. Record approval only with clear user intent such as approve, accept, go ahead, or start implementation. Use `taskledger plan accept --version N --note "User approved in harness: ..."` to record that decision.
 
 ### Approval presentation protocol
 
@@ -612,7 +612,7 @@ taskledger sync git push --message "Checkpoint task state."
 taskledger implement resume --reason "Reacquire implementation lock for existing running run."
 taskledger implement resume --repair-expired-lock --reason "Continue after expired lock."
 taskledger implement restart --summary "Fix failed validation findings."
-taskledger implement change --path taskledger/services/tasks.py --kind edit --summary "Hardened validation gates."
+taskledger implement change --path taskledger/services/validation_flow.py --kind edit --summary "Hardened validation gates."
 taskledger task uncancel --task TASK_REF --actor agent --allow-agent-uncancel --reason "User explicitly requested continuation in harness."
 taskledger todo done todo-0001 --evidence "uv run pytest -q" --artifact tests/test_parser.py
 taskledger validate check --criterion ac-0001 --status pass --evidence "uv run pytest -q"

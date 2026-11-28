@@ -14,7 +14,7 @@ from taskledger.api.task_runs import (
 )
 from taskledger.api.tasks import add_todo
 from taskledger.cli import app
-from taskledger.storage.task_store import resolve_v2_paths, task_lock_path
+from taskledger.storage.task_store import resolve_taskledger_paths, task_lock_path
 from tests.support.builders import (
     create_approved_task,
     create_done_task,
@@ -295,7 +295,7 @@ def test_user_dependency_waiver_unblocks_implementation(tmp_path: Path) -> None:
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--task",
                 "main-task",
                 "--version",
@@ -651,7 +651,7 @@ def test_mandatory_todo_blocks_validation_completion(tmp_path: Path) -> None:
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--task",
                 "validation-gate",
                 "--version",
@@ -892,7 +892,7 @@ def test_next_action_with_expired_lock_returns_repair_hint(tmp_path: Path) -> No
         == 0
     )
 
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), "task-0001")
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), "task-0001")
     lock_payload = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
     assert lock_path.stem == lock_payload["task_uuid"]
     lock_payload["expires_at"] = "2000-01-01T00:00:00+00:00"

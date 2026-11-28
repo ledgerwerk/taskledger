@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from taskledger.errors import LaunchError
-from taskledger.services.doctor import inspect_v2_project
+from taskledger.services.doctor import inspect_project
 from taskledger.services.git_utils import (
     git_root as _git_root,
 )
@@ -187,43 +187,6 @@ class SyncPreflightReport:
 
 
 @dataclass(slots=True, frozen=True)
-class StorageMoveReport:
-    source: str
-    target: str
-    mode: str
-    config_path: str
-    project_uuid: str | None
-    project_name: str
-    ledger_ref: str
-    inside_workspace: bool
-    adopted_existing: bool
-    backup_path: str | None
-    doctor_healthy: bool
-    doctor_errors: tuple[str, ...]
-    next_commands: tuple[str, ...]
-    warnings: tuple[str, ...]
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "kind": "storage_move",
-            "source": self.source,
-            "target": self.target,
-            "mode": self.mode,
-            "config_path": self.config_path,
-            "project_uuid": self.project_uuid,
-            "project_name": self.project_name,
-            "ledger_ref": self.ledger_ref,
-            "inside_workspace": self.inside_workspace,
-            "adopted_existing": self.adopted_existing,
-            "backup_path": self.backup_path,
-            "doctor_healthy": self.doctor_healthy,
-            "doctor_errors": list(self.doctor_errors),
-            "next_commands": list(self.next_commands),
-            "warnings": list(self.warnings),
-        }
-
-
-@dataclass(slots=True, frozen=True)
 class SyncCommitReport:
     git_root: str
     relative_path: str
@@ -350,7 +313,7 @@ def build_sync_preflight_report(workspace_root: Path) -> SyncPreflightReport:
     exists = taskledger_dir.exists()
     if exists:
         try:
-            doctor = inspect_v2_project(workspace_root)
+            doctor = inspect_project(workspace_root)
         except LaunchError as exc:
             doctor_healthy = False
             doctor_errors = (str(exc),)
@@ -382,22 +345,6 @@ def build_sync_preflight_report(workspace_root: Path) -> SyncPreflightReport:
         tracked_in_workspace_git=tracked_in_workspace_git,
         git_status_lines=git_status_lines,
         warnings=tuple(dict.fromkeys(warnings)),
-    )
-
-
-def move_taskledger_storage(
-    workspace_root: Path,
-    *,
-    target: Path,
-    mode: str,
-    adopt_existing: bool = False,
-    force: bool = False,
-) -> StorageMoveReport:
-    del target, mode, adopt_existing, force
-    load_project_context(workspace_root)
-    raise LaunchError(
-        "Canonical Taskledger storage has a fixed Ledgercore mount. "
-        "Use `taskledger migrate` for legacy storage transitions."
     )
 
 
@@ -464,9 +411,9 @@ def _build_lock_inventory(workspace_root: Path) -> LockInventory:
 
     Raises LaunchError if paths cannot be resolved (no fail-open).
     """
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return build_lock_inventory(paths)
 
 

@@ -120,14 +120,14 @@ def _require_contract(data: dict[str, object], *, expected_object_type: str) -> 
             f"expected {expected_object_type!r}, got {object_type!r}."
         )
     if "file_version" in data:
-        _require_v2_file_version(data)
+        _require_supported_file_version(data)
 
 
 def _int_or_default(value: object, default: int) -> int:
     return value if isinstance(value, int) else default
 
 
-def _require_v2_file_version(data: dict[str, object]) -> None:
+def _require_supported_file_version(data: dict[str, object]) -> None:
     version = _optional_string(data.get("file_version"))
     if version != TASKLEDGER_V2_FILE_VERSION:
         raise LaunchError(

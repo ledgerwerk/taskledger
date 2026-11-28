@@ -10,13 +10,13 @@ from taskledger.cli import app
 from taskledger.domain.sidecars import DependencyRequirement, RequirementCollection
 from taskledger.domain.task import IntroductionRecord
 from taskledger.storage.indexes import (
-    rebuild_v2_indexes,
+    rebuild_taskledger_indexes,
     remove_introduction_index_entry,
     update_dependency_index_entry,
     update_introduction_index_entry,
 )
 from taskledger.storage.task_store import (
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_introduction,
     save_requirements,
 )
@@ -29,7 +29,7 @@ def _read(path: Path) -> list[dict[str, object]]:
 
 def test_incremental_index_updates_match_rebuild(tmp_path: Path) -> None:
     init_workspace(tmp_path)
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     runner = CliRunner()
     for slug in ("required", "dependent"):
         result = runner.invoke(
@@ -45,7 +45,7 @@ def test_incremental_index_updates_match_rebuild(tmp_path: Path) -> None:
             ],
         )
         assert result.exit_code == 0, result.output
-    rebuild_v2_indexes(paths)
+    rebuild_taskledger_indexes(paths)
     intro = IntroductionRecord(
         id="intro-0001",
         slug="release",
@@ -68,7 +68,7 @@ def test_incremental_index_updates_match_rebuild(tmp_path: Path) -> None:
         "introductions": _read(paths.introductions_index_path),
         "dependencies": _read(paths.dependencies_index_path),
     }
-    rebuild_v2_indexes(paths)
+    rebuild_taskledger_indexes(paths)
     rebuilt = {
         "introductions": _read(paths.introductions_index_path),
         "dependencies": _read(paths.dependencies_index_path),
@@ -95,7 +95,7 @@ def test_canonical_writers_update_requirement_and_introduction_indexes(
 ) -> None:
     init_workspace(tmp_path)
     task = _create_task_for_index_test(tmp_path, "index-writers")
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
 
     save_requirements(
         tmp_path,
@@ -137,7 +137,7 @@ def test_lock_writers_update_active_lock_and_sidecar_indexes(tmp_path: Path) -> 
 
     init_workspace(tmp_path)
     task = _create_task_for_index_test(tmp_path, "lock-index")
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
     lock = TaskLock(
         lock_id="lock-test",
         task_id=task.id,
@@ -172,9 +172,9 @@ def test_lock_writers_update_active_lock_and_sidecar_indexes(tmp_path: Path) -> 
 
     assert task_lock_path(paths, task.id).is_file()
     assert (paths.indexes_dir / ".sidecar_index.dirty").is_file()
-    from taskledger.services.doctor import inspect_v2_indexes
+    from taskledger.services.doctor import inspect_indexes
 
-    assert "sidecar_index" in inspect_v2_indexes(tmp_path)["dirty_indexes"]
+    assert "sidecar_index" in inspect_indexes(tmp_path)["dirty_indexes"]
 
 
 def test_index_write_failure_marks_dirty_without_rebuilding(
@@ -190,7 +190,7 @@ def test_index_write_failure_marks_dirty_without_rebuilding(
     task = create_task(
         tmp_path, title="Before", description="Before.", slug="dirty-index"
     )
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
 
     with (
         patch.object(
@@ -206,7 +206,7 @@ def test_index_write_failure_marks_dirty_without_rebuilding(
 
     with (
         patch.object(indexes, "write_json", side_effect=OSError("index unavailable")),
-        patch.object(indexes, "rebuild_v2_indexes") as full_rebuild,
+        patch.object(indexes, "rebuild_taskledger_indexes") as full_rebuild,
     ):
         save_requirements(
             tmp_path,
@@ -231,10 +231,11 @@ def test_path_bound_sidecar_readers_do_not_resolve_project_paths(
 
     init_workspace(tmp_path)
     task = _create_task_for_index_test(tmp_path, "bound-readers")
-    paths = resolve_v2_paths(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
 
     with patch(
-        "taskledger.storage.task_store.resolve_v2_paths", side_effect=AssertionError
+        "taskledger.storage.task_store.resolve_taskledger_paths",
+        side_effect=AssertionError,
     ):
         assert load_requirements_from_paths(paths, task.id).requirements == ()
         assert list_code_reviews_from_paths(paths, task.id) == []

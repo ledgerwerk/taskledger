@@ -26,7 +26,7 @@ from taskledger.storage.task_store import (
     load_active_task_state,
     load_todos,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_numeric_sort_key,
 )
 
@@ -47,7 +47,7 @@ class TreeOptions:
 
 def build_tree(workspace_root: Path, options: TreeOptions) -> dict[str, Any]:
     context = load_project_context(workspace_root)
-    v2 = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     active_state = load_active_task_state(workspace_root)
     active_task_id = active_state.task_id if active_state else None
 
@@ -72,14 +72,14 @@ def build_tree(workspace_root: Path, options: TreeOptions) -> dict[str, Any]:
     }
 
     if options.include_all_ledgers:
-        ledgers_dir = v2.ledger_dir.parent
+        ledgers_dir = paths.ledger_dir.parent
         if ledgers_dir.exists():
             current_ref = context.ledger_state.ref
             for ledger_path in sorted(ledgers_dir.iterdir()):
                 if ledger_path.is_dir():
                     ref = ledger_path.name
                     is_current = ref == current_ref
-                    tasks, releases = _ledger_records(ledger_path, v2)
+                    tasks, releases = _ledger_records(ledger_path, paths)
                     ledger_data = _build_ledger(
                         workspace_root,
                         ref,
@@ -96,8 +96,8 @@ def build_tree(workspace_root: Path, options: TreeOptions) -> dict[str, Any]:
     else:
         ledger_data = _build_ledger(
             workspace_root,
-            v2.ledger_ref,
-            ledger_dir=v2.ledger_dir,
+            paths.ledger_ref,
+            ledger_dir=paths.ledger_dir,
             is_current=True,
             active_task_id=active_task_id,
             task_ref=options.task_ref,

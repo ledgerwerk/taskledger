@@ -1,15 +1,11 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from taskledger.api.storage import (
     storage_clear_override,
-    storage_migration_recover,
-    storage_migration_status,
-    storage_move,
     storage_path,
     storage_set,
     storage_validate,
@@ -183,63 +179,7 @@ def _render_storage_where(payload: dict[str, object]) -> str:
     return _render_legacy_storage_where(payload)
 
 
-def _render_storage_move(payload: dict[str, object]) -> str:
-    lines = [
-        f"{str(payload['mode']).capitalize()}d storage to {payload['target']}",
-        f"Config: {payload['config_path']}",
-        f"Source: {payload['source']}",
-    ]
-    backup_path = payload.get("backup_path")
-    if isinstance(backup_path, str) and backup_path:
-        lines.append(f"Backup: {backup_path}")
-    next_commands = payload.get("next_commands", [])
-    if isinstance(next_commands, list) and next_commands:
-        lines.append("Next:")
-        lines.extend(f"- {item}" for item in next_commands if isinstance(item, str))
-    warnings = payload.get("warnings", [])
-    if isinstance(warnings, list) and warnings:
-        lines.append("Warnings:")
-        lines.extend(f"- {item}" for item in warnings if isinstance(item, str))
-    return "\n".join(lines)
-
-
 def register_storage_commands(app: typer.Typer) -> None:
-    migration_app = typer.Typer(
-        add_completion=False, help="Inspect storage migration journals."
-    )
-    app.add_typer(migration_app, name="migration")
-
-    @migration_app.command("status")
-    def migration_status_command(
-        ctx: typer.Context,
-        journal: Annotated[Path, typer.Argument()],
-    ) -> None:
-        state = cli_state_from_context(ctx)
-        del state
-        try:
-            payload = storage_migration_status(journal)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
-            ctx, payload, result_type="storage_migration_status", human=str(payload)
-        )
-
-    @migration_app.command("recover")
-    def migration_recover_command(
-        ctx: typer.Context,
-        journal: Annotated[Path, typer.Argument()],
-    ) -> None:
-        state = cli_state_from_context(ctx)
-        del state
-        try:
-            payload = storage_migration_recover(journal)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
-            ctx, payload, result_type="storage_migration_recover", human=str(payload)
-        )
 
     @app.command("where")
     def where_command(ctx: typer.Context) -> None:
@@ -364,43 +304,4 @@ def register_storage_commands(app: typer.Typer) -> None:
             payload,
             result_type="storage_clear_override",
             human=_render_storage_where(payload),
-        )
-
-    @app.command("move")
-    def move_command(
-        ctx: typer.Context,
-        to: Annotated[str, typer.Option("--to", help="New taskledger_dir target.")],
-        mode: Annotated[
-            str,
-            typer.Option("--mode", help="Migration mode: copy or move."),
-        ] = "move",
-        adopt_existing: Annotated[
-            bool,
-            typer.Option("--adopt-existing", help="Adopt a non-empty existing target."),
-        ] = False,
-        force: Annotated[
-            bool,
-            typer.Option(
-                "--force",
-                help="Allow migration from an already external taskledger_dir.",
-            ),
-        ] = False,
-    ) -> None:
-        state = cli_state_from_context(ctx)
-        try:
-            payload = storage_move(
-                state.cwd,
-                target=Path(to),
-                mode=mode,
-                adopt_existing=adopt_existing,
-                force=force,
-            )
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
-            ctx,
-            payload,
-            result_type="storage_move",
-            human=_render_storage_move(payload),
         )

@@ -13,14 +13,11 @@ import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
-if TYPE_CHECKING:
-    from taskledger.storage.project_context import (
-        TaskledgerPaths,
-        TaskledgerProjectContext,
-    )
-
+import taskledger.storage.task_paths as _task_paths
+import taskledger.storage.task_records as _task_records
+import taskledger.storage.task_sidecars as _task_sidecars
 from taskledger import timing as _timing
 from taskledger.domain.models import (
     ActiveActorState,
@@ -32,21 +29,14 @@ from taskledger.domain.models import (
     FileLink,
     ImplementationCheckRecord,
     IntroductionRecord,
-    LinkCollection,
     PlanRecord,
     QuestionRecord,
     ReleaseRecord,
-    RequirementCollection,
     TaskHandoffRecord,
     TaskLock,
     TaskRecord,
     TaskRunRecord,
     TaskTodo,
-    TodoCollection,
-)
-from taskledger.domain.states import (
-    TASKLEDGER_SCHEMA_VERSION,
-    TASKLEDGER_V2_FILE_VERSION,
 )
 from taskledger.domain.task import is_archived_task
 from taskledger.errors import ActiveTaskNotFound, LaunchError, NoActiveTask
@@ -54,17 +44,66 @@ from taskledger.storage.frontmatter import (
     read_markdown_front_matter,
     write_markdown_front_matter,
 )
-from taskledger.storage.layout import require_mutable_v2_layout, require_v2_layout
+from taskledger.storage.layout import (
+    require_mutable_taskledger_layout,
+    require_taskledger_layout,
+)
 from taskledger.storage.locks import read_lock, remove_lock, update_lock, write_lock
-from taskledger.storage.paths import ProjectPaths, TaskledgerStoragePaths
+from taskledger.storage.paths import TaskledgerStoragePaths
 from taskledger.storage.physical_runs import (
     list_physical_runs_from_paths as _list_physical_runs_from_paths,
 )
-from taskledger.storage.record_reader import (
-    load_markdown_record as _load_markdown_record,
-)
+
+change_markdown_path = _task_paths.change_markdown_path
+check_markdown_path = _task_paths.check_markdown_path
+code_review_markdown_path = _task_paths.code_review_markdown_path
+handoff_markdown_path = _task_paths.handoff_markdown_path
+link_markdown_path = _task_paths.link_markdown_path
+plan_markdown_path = _task_paths.plan_markdown_path
+question_markdown_path = _task_paths.question_markdown_path
+release_filename = _task_paths.release_filename
+release_markdown_path = _task_paths.release_markdown_path
+requirement_markdown_path = _task_paths.requirement_markdown_path
+resolve_taskledger_paths = _task_paths.resolve_taskledger_paths
+run_markdown_path = _task_paths.run_markdown_path
+task_artifacts_dir = _task_paths.task_artifacts_dir
+task_audit_dir = _task_paths.task_audit_dir
+task_changes_dir = _task_paths.task_changes_dir
+task_checks_dir = _task_paths.task_checks_dir
+task_dir = _task_paths.task_dir
+task_handoffs_dir = _task_paths.task_handoffs_dir
+task_links_dir = _task_paths.task_links_dir
+task_links_path = _task_paths.task_links_path
+task_lock_path = _task_paths.task_lock_path
+task_markdown_path = _task_paths.task_markdown_path
+task_plans_dir = _task_paths.task_plans_dir
+task_questions_dir = _task_paths.task_questions_dir
+task_requirements_dir = _task_paths.task_requirements_dir
+task_requirements_path = _task_paths.task_requirements_path
+task_reviews_dir = _task_paths.task_reviews_dir
+task_runs_dir = _task_paths.task_runs_dir
+task_todos_dir = _task_paths.task_todos_dir
+task_todos_path = _task_paths.task_todos_path
+taskledger_paths_for_ledger_ref = _task_paths.taskledger_paths_for_ledger_ref
+taskledger_paths_from_context = _task_paths.taskledger_paths_from_context
+todo_markdown_path = _task_paths.todo_markdown_path
+
+_ensure_task_bundle = _task_records._ensure_task_bundle
+_link_id_from_path = _task_records._link_id_from_path
+_load_record = _task_records._load_record
+_requirement_id_from_task = _task_records._requirement_id_from_task
+_write_markdown_record = _task_records._write_markdown_record
+
+load_links = _task_sidecars.load_links
+load_requirements = _task_sidecars.load_requirements
+load_requirements_from_paths = _task_sidecars.load_requirements_from_paths
+load_todos = _task_sidecars.load_todos
+load_todos_from_paths = _task_sidecars.load_todos_from_paths
+save_links = _task_sidecars.save_links
+save_requirements = _task_sidecars.save_requirements
+save_requirements_from_paths = _task_sidecars.save_requirements_from_paths
+save_todos = _task_sidecars.save_todos
 from taskledger.storage.yaml_store import load_yaml_object, write_yaml_object
-from taskledger.timeutils import utc_now_iso
 
 T = TypeVar("T")
 
@@ -95,94 +134,11 @@ def _list_records(
 TaskVisibility = Literal["visible", "archived", "all"]
 
 
-def _link_id_from_path(path: str) -> str:
-    """Generate a deterministic link id from the path."""
-    from taskledger.storage.common import content_hash as lc_content_hash
 
-    digest = lc_content_hash(path)
-    assert digest is not None
-    return f"link-{digest[:8]}"
-
-
-def _requirement_id_from_task(task_id: str) -> str:
-    """Generate a deterministic requirement id from the required task id."""
-    import re
-
-    match = re.match(r"task-(\d+)", task_id)
-    if match:
-        return f"req-{match.group(1)}"
-    return f"req-{task_id}"
-
-
-def _v2_paths_from_taskledger_paths(
-    context: TaskledgerProjectContext, paths: TaskledgerPaths
-) -> TaskledgerStoragePaths:
-    ledger_dir = paths.ledger_data_dir
-    return TaskledgerStoragePaths(
-        workspace_root=context.project_root,
-        taskledger_root=paths.data_root,
-        runtime_root=paths.runtime_root,
-        ledger_ref=paths.ledger_ref,
-        ledger_dir=ledger_dir,
-        project_dir=ledger_dir,
-        introductions_dir=paths.introductions_dir,
-        releases_dir=paths.releases_dir,
-        tasks_dir=paths.tasks_dir,
-        plans_dir=ledger_dir / "plans",
-        questions_dir=ledger_dir / "questions",
-        runs_dir=ledger_dir / "runs",
-        changes_dir=ledger_dir / "changes",
-        events_dir=paths.events_dir,
-        indexes_dir=paths.ledger_indexes_dir,
-        active_task_path=paths.active_task_path,
-        actor_path=paths.actor_path,
-        harness_path=paths.harness_path,
-        active_locks_index_path=paths.active_locks_index_path,
-        dependencies_index_path=paths.dependencies_index_path,
-        introductions_index_path=paths.introductions_index_path,
-        project_uuid=context.project_uuid,
-    )
-
-
-def v2_paths_from_context(context: TaskledgerProjectContext) -> TaskledgerStoragePaths:
-    """Derive TaskledgerStoragePaths from an already-loaded project context.
-
-    This avoids re-loading the context when it is already available,
-    e.g. from a command-scoped runtime.
-    """
-    return _v2_paths_from_taskledger_paths(context, context.paths)
-
-
-def v2_paths_for_ledger_ref(
-    context: TaskledgerProjectContext, ledger_ref: str
-) -> TaskledgerStoragePaths:
-    """Derive paths for any canonical ledger namespace."""
-    from taskledger.storage.project_context import paths_for_ledger_ref
-
-    paths = paths_for_ledger_ref(context, ledger_ref)
-    return _v2_paths_from_taskledger_paths(context, paths)
-
-
-def resolve_v2_paths(workspace_root: Path) -> TaskledgerStoragePaths:
-    from taskledger.errors import LaunchError
-    from taskledger.storage.paths import probe_taskledger_project
-    from taskledger.storage.project_context import load_project_context
-
-    probe = probe_taskledger_project(workspace_root)
-    if probe.source == "none":
-        raise LaunchError(
-            "TASKLEDGER_NOT_INITIALIZED: Taskledger is not initialized for this "
-            "project. Run `taskledger init`.",
-            code="TASKLEDGER_NOT_INITIALIZED",
-            remediation=["Run `taskledger init`"],
-            details={"project_root": str(probe.project_root)},
-        )
-    context = load_project_context(workspace_root, require_initialized=False)
-    return v2_paths_from_context(context)
 
 
 def list_tasks(workspace_root: Path) -> list[TaskRecord]:
-    return list_tasks_from_paths(resolve_v2_paths(workspace_root))
+    return list_tasks_from_paths(resolve_taskledger_paths(workspace_root))
 
 
 def list_tasks_from_paths(paths: TaskledgerStoragePaths) -> list[TaskRecord]:
@@ -208,7 +164,7 @@ def list_tasks_by_visibility(
     visibility: TaskVisibility = "visible",
 ) -> list[TaskRecord]:
     return list_tasks_by_visibility_from_paths(
-        resolve_v2_paths(workspace_root), visibility=visibility
+        resolve_taskledger_paths(workspace_root), visibility=visibility
     )
 
 
@@ -326,7 +282,7 @@ def resolve_task(
     if normalized_id.startswith("task-") or (
         len(normalized_ref) == 36 and normalized_ref.count("-") == 4
     ):
-        paths = resolve_v2_paths(workspace_root)
+        paths = resolve_taskledger_paths(workspace_root)
         from taskledger.storage.task_identity import task_identity_for_ref
 
         try:
@@ -375,7 +331,7 @@ def resolve_task(
 
 
 def load_active_task_state(workspace_root: Path) -> ActiveTaskState | None:
-    return load_active_task_state_from_paths(resolve_v2_paths(workspace_root))
+    return load_active_task_state_from_paths(resolve_taskledger_paths(workspace_root))
 
 
 def active_task_state_from_bytes(
@@ -468,7 +424,7 @@ def save_active_task_state(
     workspace_root: Path,
     state: ActiveTaskState,
 ) -> ActiveTaskState:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     from taskledger.storage.task_identity import identity_mutation_lock
 
     with identity_mutation_lock(paths):
@@ -518,7 +474,7 @@ def _save_active_task_state_unlocked(
 
 
 def clear_active_task_state(workspace_root: Path) -> ActiveTaskState | None:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     from taskledger.storage.task_identity import identity_mutation_lock
 
     with identity_mutation_lock(paths):
@@ -529,7 +485,7 @@ def clear_active_task_state(workspace_root: Path) -> ActiveTaskState | None:
 
 
 def load_actor_state(workspace_root: Path) -> ActiveActorState | None:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     if not paths.actor_path.exists():
         return None
     payload = load_yaml_object(paths.actor_path, "actor state", missing="empty")
@@ -540,13 +496,13 @@ def save_actor_state(
     workspace_root: Path,
     state: ActiveActorState,
 ) -> ActiveActorState:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     write_yaml_object(paths.actor_path, state.to_dict())
     return state
 
 
 def clear_actor_state(workspace_root: Path) -> ActiveActorState | None:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     state = load_actor_state(workspace_root)
     if paths.actor_path.exists():
         paths.actor_path.unlink()
@@ -554,7 +510,7 @@ def clear_actor_state(workspace_root: Path) -> ActiveActorState | None:
 
 
 def load_harness_state(workspace_root: Path) -> ActiveHarnessState | None:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     if not paths.harness_path.exists():
         return None
     payload = load_yaml_object(paths.harness_path, "harness state", missing="empty")
@@ -565,13 +521,13 @@ def save_harness_state(
     workspace_root: Path,
     state: ActiveHarnessState,
 ) -> ActiveHarnessState:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     write_yaml_object(paths.harness_path, state.to_dict())
     return state
 
 
 def clear_harness_state(workspace_root: Path) -> ActiveHarnessState | None:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     state = load_harness_state(workspace_root)
     if paths.harness_path.exists():
         paths.harness_path.unlink()
@@ -608,7 +564,7 @@ def resolve_task_or_active(
 
 
 def save_task(workspace_root: Path, task: TaskRecord) -> TaskRecord:
-    return save_task_from_paths(require_mutable_v2_layout(workspace_root), task)
+    return save_task_from_paths(require_mutable_taskledger_layout(workspace_root), task)
 
 
 def save_task_from_paths(paths: TaskledgerStoragePaths, task: TaskRecord) -> TaskRecord:
@@ -664,7 +620,7 @@ def save_task_from_paths(paths: TaskledgerStoragePaths, task: TaskRecord) -> Tas
 
 
 def list_introductions(workspace_root: Path) -> list[IntroductionRecord]:
-    return list_introductions_from_paths(resolve_v2_paths(workspace_root))
+    return list_introductions_from_paths(resolve_taskledger_paths(workspace_root))
 
 
 def list_introductions_from_paths(
@@ -702,7 +658,7 @@ def _normalize_release(
 
 
 def list_releases(workspace_root: Path) -> list[ReleaseRecord]:
-    return list_releases_from_paths(resolve_v2_paths(workspace_root))
+    return list_releases_from_paths(resolve_taskledger_paths(workspace_root))
 
 
 def list_releases_from_paths(paths: TaskledgerStoragePaths) -> list[ReleaseRecord]:
@@ -716,7 +672,7 @@ def list_releases_from_paths(paths: TaskledgerStoragePaths) -> list[ReleaseRecor
 
 
 def resolve_release(workspace_root: Path, version: str) -> ReleaseRecord:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     path = release_markdown_path(paths, version)
     if not path.exists():
         raise LaunchError(f"Release not found: {version}")
@@ -724,7 +680,7 @@ def resolve_release(workspace_root: Path, version: str) -> ReleaseRecord:
 
 
 def save_release(workspace_root: Path, release: ReleaseRecord) -> ReleaseRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     release = _normalize_release(paths, release)
     path = release_markdown_path(paths, release.version)
     if path.exists():
@@ -734,7 +690,9 @@ def save_release(workspace_root: Path, release: ReleaseRecord) -> ReleaseRecord:
 
 
 def resolve_introduction(workspace_root: Path, ref: str) -> IntroductionRecord:
-    return resolve_introduction_from_paths(resolve_v2_paths(workspace_root), ref)
+    return resolve_introduction_from_paths(
+        resolve_taskledger_paths(workspace_root), ref
+    )
 
 
 def resolve_introduction_from_paths(
@@ -751,7 +709,7 @@ def save_introduction(
     workspace_root: Path, introduction: IntroductionRecord
 ) -> IntroductionRecord:
     return save_introduction_from_paths(
-        require_mutable_v2_layout(workspace_root), introduction
+        require_mutable_taskledger_layout(workspace_root), introduction
     )
 
 
@@ -804,7 +762,7 @@ def rewrite_task_refs(task_dir: Path, old_task_id: str, new_task_id: str) -> Non
 
 
 def list_plans(workspace_root: Path, task_id: str) -> list[PlanRecord]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return list_plans_from_paths(paths, task_id)
 
 
@@ -821,7 +779,7 @@ def list_plans_from_paths(
 
 
 def save_plan(workspace_root: Path, plan: PlanRecord) -> PlanRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     path = plan_markdown_path(paths, plan.task_id, plan.plan_version)
     if path.exists():
         raise LaunchError(
@@ -832,7 +790,7 @@ def save_plan(workspace_root: Path, plan: PlanRecord) -> PlanRecord:
 
 
 def overwrite_plan(workspace_root: Path, plan: PlanRecord) -> PlanRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     path = plan_markdown_path(paths, plan.task_id, plan.plan_version)
     _write_markdown_record(path, plan.to_dict(), plan.body)
     return plan
@@ -856,7 +814,7 @@ def resolve_plan(
 
 
 def list_questions(workspace_root: Path, task_id: str) -> list[QuestionRecord]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return list_questions_from_paths(paths, task_id)
 
 
@@ -883,7 +841,7 @@ def resolve_question(
 
 
 def save_question(workspace_root: Path, question: QuestionRecord) -> QuestionRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     path = question_markdown_path(paths, question.task_id, question.id)
     _write_markdown_record(path, question.to_dict(), _render_question_body(question))
     # Write-through sidecar index.
@@ -905,7 +863,7 @@ def save_question(workspace_root: Path, question: QuestionRecord) -> QuestionRec
 
 
 def list_runs(workspace_root: Path, task_id: str) -> list[TaskRunRecord]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return list_runs_from_paths(paths, task_id)
 
 
@@ -934,7 +892,7 @@ def resolve_run(workspace_root: Path, task_id: str, run_id: str) -> TaskRunRecor
 
 
 def save_run(workspace_root: Path, run: TaskRunRecord) -> TaskRunRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     path = run_markdown_path(paths, run.task_id, run.run_id)
     _write_markdown_record(path, run.to_dict(), _render_run_body(run))
     # Write-through sidecar index.
@@ -956,7 +914,7 @@ def save_run(workspace_root: Path, run: TaskRunRecord) -> TaskRunRecord:
 
 
 def list_changes(workspace_root: Path, task_id: str) -> list[CodeChangeRecord]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return list_changes_from_paths(paths, task_id)
 
 
@@ -973,7 +931,7 @@ def list_changes_from_paths(
 
 
 def save_change(workspace_root: Path, change: CodeChangeRecord) -> CodeChangeRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     path = change_markdown_path(paths, change.task_id, change.change_id)
     _write_markdown_record(path, change.to_dict(), change.summary)
     return change
@@ -990,7 +948,7 @@ def resolve_change(
 
 
 def list_checks(workspace_root: Path, task_id: str) -> list[ImplementationCheckRecord]:
-    return list_checks_from_paths(resolve_v2_paths(workspace_root), task_id)
+    return list_checks_from_paths(resolve_taskledger_paths(workspace_root), task_id)
 
 
 def list_checks_from_paths(
@@ -1007,7 +965,7 @@ def save_check(
     workspace_root: Path,
     check: ImplementationCheckRecord,
 ) -> ImplementationCheckRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     path = check_markdown_path(paths, check.task_id, check.check_id)
     _write_markdown_record(path, check.to_dict(), "")
     return check
@@ -1024,7 +982,9 @@ def resolve_check(
 
 
 def list_code_reviews(workspace_root: Path, task_id: str) -> list[CodeReviewRecord]:
-    return list_code_reviews_from_paths(resolve_v2_paths(workspace_root), task_id)
+    return list_code_reviews_from_paths(
+        resolve_taskledger_paths(workspace_root), task_id
+    )
 
 
 def list_code_reviews_from_paths(
@@ -1041,7 +1001,7 @@ def save_code_review(
     workspace_root: Path,
     review: CodeReviewRecord,
 ) -> CodeReviewRecord:
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     path = code_review_markdown_path(paths, review.task_id, review.review_id)
     _write_markdown_record(path, review.to_dict(), review.body)
     # Write-through sidecar index.
@@ -1082,7 +1042,7 @@ def resolve_code_review(
 
 def load_lock_records(workspace_root: Path) -> list[TaskLock]:
     """Load all readable lock files (no expiry filter)."""
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return load_lock_records_from_paths(paths)
 
 
@@ -1136,394 +1096,8 @@ def load_active_locks(workspace_root: Path) -> list[TaskLock]:
     ]
 
 
-def load_todos(workspace_root: Path, task_id: str) -> TodoCollection:
-    paths = resolve_v2_paths(workspace_root)
-    return load_todos_from_paths(paths, task_id)
 
 
-def load_todos_from_paths(
-    paths: TaskledgerStoragePaths, task_id: str
-) -> TodoCollection:
-    directory = task_todos_dir(paths, task_id)
-    records = sorted(
-        [_load_record(p, TaskTodo.from_dict) for p in directory.glob("todo-*.md")],
-        key=lambda t: t.id,
-    )
-    return TodoCollection(task_id=task_id, todos=tuple(records))
-
-
-def save_todos(workspace_root: Path, collection: TodoCollection) -> TodoCollection:
-    paths = require_v2_layout(workspace_root)
-    _ensure_task_bundle(paths, collection.task_id)
-    directory = task_todos_dir(paths, collection.task_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    keep_ids = set()
-    now = utc_now_iso()
-    for todo in collection.todos:
-        keep_ids.add(todo.id)
-        metadata = todo.to_dict()
-        metadata["task_id"] = collection.task_id
-        metadata["file_version"] = TASKLEDGER_V2_FILE_VERSION
-        metadata["schema_version"] = TASKLEDGER_SCHEMA_VERSION
-        metadata["object_type"] = "todo"
-        if "updated_at" not in metadata or metadata["updated_at"] is None:
-            metadata["updated_at"] = now
-        body = todo.text
-        path = todo_markdown_path(paths, collection.task_id, todo.id)
-        _write_markdown_record(path, metadata, body)
-    # Remove stale files
-    for path in directory.glob("todo-*.md"):
-        if path.stem not in keep_ids:
-            path.unlink()
-    # Write-through sidecar index.
-    try:
-        from taskledger.storage.sidecar_index import update_sidecar_summary
-
-        update_sidecar_summary(paths, collection.task_id, todos=list(collection.todos))
-    except Exception:
-        from taskledger.storage.indexes import mark_index_dirty
-
-        mark_index_dirty(paths, "sidecar_index", task_id=collection.task_id)
-        logging.getLogger(__name__).debug(
-            "Failed to update sidecar index for %s",
-            collection.task_id,
-            exc_info=True,
-        )
-    return collection
-
-
-def load_links(workspace_root: Path, task_id: str) -> LinkCollection:
-    paths = resolve_v2_paths(workspace_root)
-    directory = task_links_dir(paths, task_id)
-    records = sorted(
-        [_load_record(p, FileLink.from_dict) for p in directory.glob("link-*.md")],
-        key=lambda lk: lk.id or "",
-    )
-    return LinkCollection(task_id=task_id, links=tuple(records))
-
-
-def save_links(workspace_root: Path, collection: LinkCollection) -> LinkCollection:
-    paths = require_v2_layout(workspace_root)
-    _ensure_task_bundle(paths, collection.task_id)
-    directory = task_links_dir(paths, collection.task_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    keep_ids = set()
-    now = utc_now_iso()
-    for link in collection.links:
-        link_id = link.id or _link_id_from_path(link.path)
-        keep_ids.add(link_id)
-        metadata = link.to_dict()
-        metadata["id"] = link_id
-        metadata["task_id"] = collection.task_id
-        metadata["file_version"] = TASKLEDGER_V2_FILE_VERSION
-        metadata["schema_version"] = TASKLEDGER_SCHEMA_VERSION
-        metadata["object_type"] = "link"
-        if metadata.get("created_at") is None:
-            metadata["created_at"] = now
-        if metadata.get("updated_at") is None:
-            metadata["updated_at"] = now
-        body = link.path
-        path = link_markdown_path(paths, collection.task_id, link_id)
-        _write_markdown_record(path, metadata, body)
-    # Remove stale files
-    for path in directory.glob("link-*.md"):
-        if path.stem not in keep_ids:
-            path.unlink()
-    return collection
-
-
-def load_requirements(workspace_root: Path, task_id: str) -> RequirementCollection:
-    return load_requirements_from_paths(resolve_v2_paths(workspace_root), task_id)
-
-
-def load_requirements_from_paths(
-    paths: TaskledgerStoragePaths, task_id: str
-) -> RequirementCollection:
-    directory = task_requirements_dir(paths, task_id)
-    records = sorted(
-        [
-            _load_record(p, DependencyRequirement.from_dict)
-            for p in directory.glob("req-*.md")
-        ],
-        key=lambda r: r.id or "",
-    )
-    from taskledger.storage.task_identity import (
-        AMBIGUOUS_LEGACY_TASK_REF,
-        task_identity_for_stored_ref,
-    )
-
-    normalized: list[DependencyRequirement] = []
-    for requirement in records:
-        try:
-            required = task_identity_for_stored_ref(
-                paths,
-                task_id=requirement.required_task_id or requirement.task_id,
-                task_uuid=requirement.required_task_uuid,
-            )
-        except LaunchError as exc:
-            if exc.code == AMBIGUOUS_LEGACY_TASK_REF:
-                raise
-            normalized_requirement = requirement
-        else:
-            normalized_requirement = replace(
-                requirement,
-                task_id=required.task_id,
-                required_task_id=required.task_id,
-                required_task_uuid=str(required.task_uuid),
-            )
-        if (
-            normalized_requirement.parent_task_uuid
-            or normalized_requirement.parent_task_id
-        ):
-            try:
-                parent = task_identity_for_stored_ref(
-                    paths,
-                    task_id=normalized_requirement.parent_task_id or "",
-                    task_uuid=normalized_requirement.parent_task_uuid,
-                )
-            except LaunchError as exc:
-                if exc.code == AMBIGUOUS_LEGACY_TASK_REF:
-                    raise
-            else:
-                normalized_requirement = replace(
-                    normalized_requirement,
-                    parent_task_id=parent.task_id,
-                    parent_task_uuid=str(parent.task_uuid),
-                )
-        normalized.append(normalized_requirement)
-    return RequirementCollection(task_id=task_id, requirements=tuple(normalized))
-
-
-def save_requirements(
-    workspace_root: Path, collection: RequirementCollection
-) -> RequirementCollection:
-    return save_requirements_from_paths(
-        require_mutable_v2_layout(workspace_root), collection
-    )
-
-
-def save_requirements_from_paths(
-    paths: TaskledgerStoragePaths, collection: RequirementCollection
-) -> RequirementCollection:
-    _ensure_task_bundle(paths, collection.task_id)
-    directory = task_requirements_dir(paths, collection.task_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    keep_ids = set()
-    now = utc_now_iso()
-    for req in collection.requirements:
-        req_id = req.id or _requirement_id_from_task(req.task_id)
-        keep_ids.add(req_id)
-        metadata = req.to_dict()
-        metadata["id"] = req_id
-        metadata["task_id"] = collection.task_id
-        metadata["required_task_id"] = req.required_task_id or req.task_id
-        metadata["file_version"] = TASKLEDGER_V2_FILE_VERSION
-        metadata["schema_version"] = TASKLEDGER_SCHEMA_VERSION
-        metadata["object_type"] = "requirement"
-        if metadata.get("created_at") is None:
-            metadata["created_at"] = now
-        if metadata.get("updated_at") is None:
-            metadata["updated_at"] = now
-        body = (
-            f"Requires {req.required_task_id or req.task_id}"
-            f" to be {req.required_status}."
-        )
-        path = requirement_markdown_path(paths, collection.task_id, req_id)
-        _write_markdown_record(path, metadata, body)
-    for path in directory.glob("req-*.md"):
-        if path.stem not in keep_ids:
-            path.unlink()
-
-    from taskledger.storage.indexes import (
-        mark_index_dirty,
-        update_dependency_index_entry,
-    )
-
-    try:
-        update_dependency_index_entry(
-            paths,
-            collection.task_id,
-            [req.required_task_id or req.task_id for req in collection.requirements],
-        )
-    except Exception:
-        mark_index_dirty(paths, "dependencies", task_id=collection.task_id)
-        logging.getLogger(__name__).debug(
-            "Failed to update dependency index for %s",
-            collection.task_id,
-            exc_info=True,
-        )
-    return collection
-
-
-def task_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    from taskledger.storage.task_identity import task_identity_for_ref
-
-    return task_identity_for_ref(paths, task_id).path
-
-
-def task_markdown_path(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "task.md"
-
-
-def task_lock_path(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    from taskledger.storage.task_identity import task_uuid_from_ref
-
-    lock_dir = paths.runtime_root / "checkouts" / paths.ledger_ref / "locks"
-    try:
-        lock_name = str(task_uuid_from_ref(paths, task_id))
-    except LaunchError:
-        lock_name = task_id
-    uuid_path = lock_dir / f"{lock_name}.yaml"
-    legacy_path = lock_dir / f"{task_id}.yaml"
-    if not uuid_path.exists() and task_id.startswith("task-") and legacy_path.exists():
-        return legacy_path
-    if not uuid_path.exists() and not legacy_path.exists():
-        # Layout-5/task-directory migration can leave a lock beside the task
-        # record.  Read and repair paths must continue to see that lock until
-        # it is explicitly released; new locks still use the runtime location.
-        bundle_path = paths.tasks_dir / lock_name / "lock.yaml"
-        if bundle_path.exists():
-            return bundle_path
-    return uuid_path
-
-
-def task_todos_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "todos"
-
-
-def task_links_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "links"
-
-
-def task_requirements_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "requirements"
-
-
-def task_todos_path(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "todos.yaml"
-
-
-def task_links_path(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "links.yaml"
-
-
-def task_requirements_path(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "requirements.yaml"
-
-
-def todo_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, todo_id: str
-) -> Path:
-    return task_todos_dir(paths, task_id) / f"{todo_id}.md"
-
-
-def link_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, link_id: str
-) -> Path:
-    return task_links_dir(paths, task_id) / f"{link_id}.md"
-
-
-def requirement_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, req_id: str
-) -> Path:
-    return task_requirements_dir(paths, task_id) / f"{req_id}.md"
-
-
-def task_plans_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "plans"
-
-
-def task_questions_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "questions"
-
-
-def task_runs_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "runs"
-
-
-def task_changes_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "changes"
-
-
-def task_checks_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "checks"
-
-
-def task_reviews_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "reviews"
-
-
-def task_artifacts_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "artifacts"
-
-
-def task_audit_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "audit"
-
-
-def task_handoffs_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
-    return task_dir(paths, task_id) / "handoffs"
-
-
-def handoff_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, handoff_id: str
-) -> Path:
-    return task_handoffs_dir(paths, task_id) / f"{handoff_id}.md"
-
-
-def release_filename(version: str) -> str:
-    normalized = version.strip()
-    if not normalized:
-        raise LaunchError("Release version must not be empty.")
-    if normalized != version or any(char.isspace() for char in normalized):
-        raise LaunchError("Release version must not contain whitespace.")
-    if "/" in normalized or "\\" in normalized:
-        raise LaunchError("Release version must not contain path separators.")
-    if any(ord(char) < 32 for char in normalized):
-        raise LaunchError("Release version must not contain control characters.")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", normalized):
-        raise LaunchError(f"Unsupported release version: {version}")
-    return f"{normalized}.md"
-
-
-def release_markdown_path(
-    paths: TaskledgerStoragePaths | ProjectPaths, version: str
-) -> Path:
-    return paths.releases_dir / release_filename(version)
-
-
-def plan_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, version: int
-) -> Path:
-    return task_plans_dir(paths, task_id) / f"plan-v{version}.md"
-
-
-def question_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, question_id: str
-) -> Path:
-    return task_questions_dir(paths, task_id) / f"{question_id}.md"
-
-
-def run_markdown_path(paths: TaskledgerStoragePaths, task_id: str, run_id: str) -> Path:
-    return task_runs_dir(paths, task_id) / f"{run_id}.md"
-
-
-def change_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, change_id: str
-) -> Path:
-    return task_changes_dir(paths, task_id) / f"{change_id}.md"
-
-
-def check_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, check_id: str
-) -> Path:
-    return task_checks_dir(paths, task_id) / f"{check_id}.md"
-
-
-def code_review_markdown_path(
-    paths: TaskledgerStoragePaths, task_id: str, review_id: str
-) -> Path:
-    return task_reviews_dir(paths, task_id) / f"{review_id}.md"
 
 
 def _load_task(
@@ -1621,22 +1195,12 @@ def _load_code_review(path: Path) -> CodeReviewRecord:
     return _load_record(path, CodeReviewRecord.from_dict)
 
 
-def _load_record(path: Path, parser: Callable[[dict[str, object]], T]) -> T:
-    return _load_markdown_record(
-        path, parser, front_matter_reader=read_markdown_front_matter
-    )
-
-
-def _write_markdown_record(path: Path, metadata: dict[str, object], body: str) -> None:
-    metadata = dict(metadata)
-    metadata.pop("body", None)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_markdown_front_matter(path, metadata, body.rstrip() + "\n")
-
 
 def _task_latest_impl_run(workspace_root: Path, task_id: str) -> str | None:
     """Get latest_implementation_run from a task record."""
-    return _task_latest_impl_run_from_paths(resolve_v2_paths(workspace_root), task_id)
+    return _task_latest_impl_run_from_paths(
+        resolve_taskledger_paths(workspace_root), task_id
+    )
 
 
 def _task_latest_impl_run_from_paths(
@@ -1649,26 +1213,6 @@ def _task_latest_impl_run_from_paths(
         return None
 
 
-def _ensure_task_bundle(
-    paths: TaskledgerStoragePaths, task_id: str, *, bundle_dir: Path | None = None
-) -> None:
-    root = bundle_dir if bundle_dir is not None else task_dir(paths, task_id)
-    for directory in (
-        root,
-        root / "plans",
-        root / "questions",
-        root / "todos",
-        root / "links",
-        root / "requirements",
-        root / "runs",
-        root / "changes",
-        root / "checks",
-        root / "reviews",
-        root / "artifacts",
-        root / "audit",
-        root / "handoffs",
-    ):
-        directory.mkdir(parents=True, exist_ok=True)
 
 
 def _normalize_numeric_ref(ref: str, prefix: str) -> str:
@@ -1746,7 +1290,7 @@ def list_handoffs_with_errors(
     task_id: str,
 ) -> tuple[list[TaskHandoffRecord], list[str]]:
     return list_handoffs_with_errors_from_paths(
-        resolve_v2_paths(workspace_root), task_id
+        resolve_taskledger_paths(workspace_root), task_id
     )
 
 
@@ -1775,7 +1319,7 @@ def list_handoffs_with_errors_from_paths(
 def resolve_handoff(
     workspace_root: Path, task_id: str, handoff_ref: str
 ) -> TaskHandoffRecord:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     normalized_id = _normalize_resource_ref(workspace_root, handoff_ref, "handoff")
     path = handoff_markdown_path(paths, task_id, normalized_id)
     if not path.exists():
@@ -1794,7 +1338,7 @@ def _path_label(workspace_root: Path, path: Path) -> str:
 
 
 def save_handoff(workspace_root: Path, handoff: TaskHandoffRecord) -> Path:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     handoffs_dir = task_handoffs_dir(paths, handoff.task_id)
     handoffs_dir.mkdir(parents=True, exist_ok=True)
     path = handoff_markdown_path(paths, handoff.task_id, handoff.handoff_id)
@@ -1822,7 +1366,7 @@ def save_handoff(workspace_root: Path, handoff: TaskHandoffRecord) -> Path:
 
 def resolve_lock(workspace_root: Path, task_id: str) -> TaskLock | None:
     """Resolve a lock by task ID."""
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     lock_path = task_lock_path(paths, task_id)
     lock = read_lock(lock_path)
     if lock is None:
@@ -1845,7 +1389,7 @@ def resolve_lock(workspace_root: Path, task_id: str) -> TaskLock | None:
 
 def save_lock(workspace_root: Path, task_id: str, lock: TaskLock) -> Path:
     """Save a lock record and update its derived index entries."""
-    return save_lock_from_paths(resolve_v2_paths(workspace_root), task_id, lock)
+    return save_lock_from_paths(resolve_taskledger_paths(workspace_root), task_id, lock)
 
 
 def save_lock_from_paths(

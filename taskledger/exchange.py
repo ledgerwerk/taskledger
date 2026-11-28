@@ -45,22 +45,37 @@ from taskledger.storage.agent_logs import (
 from taskledger.storage.artifact_policy import ABSOLUTE_MAX_ARTIFACT_BYTES
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.events import append_event, load_events
-from taskledger.storage.indexes import rebuild_v2_indexes
+from taskledger.storage.indexes import rebuild_taskledger_indexes
 from taskledger.storage.locks import write_lock
 from taskledger.storage.project_context import load_project_context
 from taskledger.storage.project_identity import (
     assert_same_project_uuid,
     normalize_project_uuid,
 )
+
+# changelog_entries import removed; changelog belongs to releaseledger.
 from taskledger.storage.task_store import (
     TaskledgerStoragePaths,
+    list_changes,
+    list_checks,
+    list_code_reviews,
+    list_handoffs,
+    list_introductions,
+    list_plans,
+    list_questions,
+    list_releases,
+    list_runs,
+    list_tasks,
     load_active_locks,
     load_active_task_state,
+    load_links,
+    load_requirements,
+    load_todos,
     overwrite_plan,
     plan_markdown_path,
-    require_v2_layout,
+    require_taskledger_layout,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_active_task_state,
     save_change,
     save_check,
@@ -78,21 +93,6 @@ from taskledger.storage.task_store import (
     task_audit_dir,
     task_lock_path,
 )
-from taskledger.storage.task_store import list_changes as list_v2_changes
-from taskledger.storage.task_store import list_checks as list_v2_checks
-from taskledger.storage.task_store import list_code_reviews as list_v2_code_reviews
-from taskledger.storage.task_store import list_handoffs as list_v2_handoffs
-from taskledger.storage.task_store import list_introductions as list_v2_introductions
-from taskledger.storage.task_store import list_plans as list_v2_plans
-from taskledger.storage.task_store import list_questions as list_v2_questions
-from taskledger.storage.task_store import list_releases as list_v2_releases
-from taskledger.storage.task_store import list_runs as list_v2_runs
-from taskledger.storage.task_store import list_tasks as list_v2_tasks
-
-# changelog_entries import removed; changelog belongs to releaseledger.
-from taskledger.storage.task_store import load_links as load_v2_links
-from taskledger.storage.task_store import load_requirements as load_v2_requirements
-from taskledger.storage.task_store import load_todos as load_v2_todos
 from taskledger.timeutils import utc_now_iso
 
 ImportLockPolicy = Literal["drop", "keep", "quarantine"]
@@ -131,7 +131,7 @@ def export_project_payload(
         "version": 4,
         "schema_version": 2,
         "generated_at": utc_now_iso(),
-        "project_dir": str(resolve_v2_paths(workspace_root).project_dir),
+        "project_dir": str(resolve_taskledger_paths(workspace_root).project_dir),
         "archive_scope": archive_scope,
         "selected_task_ids": list(selected_ids),
         "options": {
@@ -262,12 +262,12 @@ def import_project_payload(
             "imported_task_ids": imported_task_ids,
             "next_task_id": next_task_id,
         }
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     _assert_task_uuid_content_compatible(
         workspace_root, incoming_task_records, check_existing=not replace
     )
     if replace:
-        _clear_v2_state(paths)
+        _clear_taskledger_state(paths)
     payload_for_import = dict(payload)
     payload_for_import["v2"] = rewritten_v2
     _import_v2_payload(
@@ -276,7 +276,7 @@ def import_project_payload(
         replace=replace,
         lock_policy=normalized_lock_policy,
     )
-    rebuilt_counts = rebuild_v2_indexes(paths)
+    rebuilt_counts = rebuild_taskledger_indexes(paths)
     counts = {key: value for key, value in rebuilt_counts.items()}
     (
         task_id_map,
@@ -346,10 +346,10 @@ def _export_v2_payload(
     include_bodies: bool = True,
     selected_task_ids: set[str] | None = None,
 ) -> dict[str, object]:
-    tasks = list_v2_tasks(workspace_root)
+    tasks = list_tasks(workspace_root)
     if selected_task_ids is not None:
         tasks = [task for task in tasks if task.id in selected_task_ids]
-    introductions = list_v2_introductions(workspace_root)
+    introductions = list_introductions(workspace_root)
     if selected_task_ids is not None:
         introductions = []
     payload: dict[str, object] = {
@@ -363,42 +363,42 @@ def _export_v2_payload(
         "releases": (
             []
             if selected_task_ids is not None
-            else [item.to_dict() for item in list_v2_releases(workspace_root)]
+            else [item.to_dict() for item in list_releases(workspace_root)]
         ),
         "plans": [
             plan.to_dict()
             for task in tasks
-            for plan in list_v2_plans(workspace_root, task.id)
+            for plan in list_plans(workspace_root, task.id)
         ],
         "questions": [
             question.to_dict()
             for task in tasks
-            for question in list_v2_questions(workspace_root, task.id)
+            for question in list_questions(workspace_root, task.id)
         ],
         "runs": [
             run.to_dict()
             for task in tasks
-            for run in list_v2_runs(workspace_root, task.id)
+            for run in list_runs(workspace_root, task.id)
         ],
         "changes": [
             change.to_dict()
             for task in tasks
-            for change in list_v2_changes(workspace_root, task.id)
+            for change in list_changes(workspace_root, task.id)
         ],
         "checks": [
             check.to_dict()
             for task in tasks
-            for check in list_v2_checks(workspace_root, task.id)
+            for check in list_checks(workspace_root, task.id)
         ],
         "code_reviews": [
             review.to_dict()
             for task in tasks
-            for review in list_v2_code_reviews(workspace_root, task.id)
+            for review in list_code_reviews(workspace_root, task.id)
         ],
         "handoffs": [
             handoff.to_dict()
             for task in tasks
-            for handoff in list_v2_handoffs(workspace_root, task.id)
+            for handoff in list_handoffs(workspace_root, task.id)
         ],
         "todos": [
             {
@@ -407,7 +407,7 @@ def _export_v2_payload(
                 "task_uuid": task.task_uuid,
             }
             for task in tasks
-            for todo in load_v2_todos(workspace_root, task.id).todos
+            for todo in load_todos(workspace_root, task.id).todos
         ],
         "links": [
             {
@@ -416,17 +416,17 @@ def _export_v2_payload(
                 "task_uuid": task.task_uuid,
             }
             for task in tasks
-            for link in load_v2_links(workspace_root, task.id).links
+            for link in load_links(workspace_root, task.id).links
         ],
         "requirements": [
             req.to_dict()
             for task in tasks
-            for req in load_v2_requirements(workspace_root, task.id).requirements
+            for req in load_requirements(workspace_root, task.id).requirements
         ],
         "locks": [item.to_dict() for item in load_active_locks(workspace_root)],
         "events": [
             item.to_dict()
-            for item in load_events(resolve_v2_paths(workspace_root).events_dir)
+            for item in load_events(resolve_taskledger_paths(workspace_root).events_dir)
             if selected_task_ids is None or item.task_id in selected_task_ids
         ],
         "agent_command_logs": [
@@ -485,12 +485,12 @@ def _build_import_task_id_map(
     uuid_task_ids: set[str],
     id_policy: ImportIdPolicy,
 ) -> dict[str, str]:
-    existing_ids = {task.id for task in list_v2_tasks(workspace_root)}
+    existing_ids = {task.id for task in list_tasks(workspace_root)}
     allocated_ids = set(existing_ids)
     from taskledger.storage.task_identity import task_identity_inventory
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    inventory = task_identity_inventory(resolve_v2_paths(workspace_root))
+    inventory = task_identity_inventory(resolve_taskledger_paths(workspace_root))
     next_number = max((entry.number for entry in inventory.entries), default=0) + 1
     id_map: dict[str, str] = {}
     for incoming in incoming_task_ids:
@@ -624,9 +624,9 @@ def _derive_import_aliases(
     workspace_root: Path, incoming_tasks: Sequence[dict[str, object]]
 ) -> tuple[dict[str, str], dict[str, str], list[str], list[str], str]:
     from taskledger.storage.task_identity import task_identity_inventory
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    inventory = task_identity_inventory(resolve_v2_paths(workspace_root))
+    inventory = task_identity_inventory(resolve_taskledger_paths(workspace_root))
     task_uuids = {str(entry.task_uuid) for entry in inventory.entries}
     incoming_by_id: list[tuple[str, str]] = []
     for item in incoming_tasks:
@@ -667,7 +667,7 @@ def _assert_task_uuid_content_compatible(
     existing_by_uuid = (
         {
             task.task_uuid: task
-            for task in list_v2_tasks(workspace_root)
+            for task in list_tasks(workspace_root)
             if task.task_uuid is not None
         }
         if check_existing
@@ -698,9 +698,9 @@ def _import_standalone_collections(
 ) -> None:
     """Import per-record collections from newer exports."""
     from taskledger.storage.task_identity import task_identity_for_ref
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
 
     def owner_task_id(item: dict[str, object], fallback: object = None) -> str:
         task_ref = item.get("task_uuid") or fallback or item.get("task_id")
@@ -759,7 +759,7 @@ def _import_v2_payload(  # noqa: C901
     raw_v2 = payload.get("v2")
     if not isinstance(raw_v2, dict):
         raise LaunchError("Import payload is missing v2 task state.")
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     tasks_to_import: list[TaskRecord] = []
     for item in _dict_list(raw_v2.get("tasks")):
         task = TaskRecord.from_dict(item)
@@ -863,9 +863,9 @@ def _import_releases(raw_v2: dict[str, object], workspace_root: Path) -> None:
     if not raw_releases:
         return
     from taskledger.storage.task_identity import task_identity_for_stored_ref
-    from taskledger.storage.task_store import resolve_v2_paths
+    from taskledger.storage.task_store import resolve_taskledger_paths
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     missing: set[str] = set()
     for item in raw_releases:
         task_id = str(item.get("boundary_task_id") or "")
@@ -887,7 +887,7 @@ def _import_releases(raw_v2: dict[str, object], workspace_root: Path) -> None:
         save_release(workspace_root, ReleaseRecord.from_dict(item))
 
 
-def _clear_v2_state(paths: TaskledgerStoragePaths) -> None:
+def _clear_taskledger_state(paths: TaskledgerStoragePaths) -> None:
     for entry in paths.tasks_dir.iterdir():
         if entry.is_symlink() or not entry.is_dir():
             entry.unlink()
@@ -933,7 +933,7 @@ def write_project_archive(
     overwrite: bool = False,
 ) -> dict[str, object]:
     """Export current-ledger state into a gzip-compressed tar archive."""
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     context = load_project_context(workspace_root)
     artifact_limit = context.config.artifact_max_bytes
     project_uuid = context.project_uuid
@@ -1489,7 +1489,7 @@ def _extract_artifact_members(
 ) -> int:
     if not artifact_members:
         return 0
-    paths = require_v2_layout(workspace_root)
+    paths = require_taskledger_layout(workspace_root)
     with tarfile.open(source_path, "r:gz") as tar:
         members = {m.name: m for m in tar.getmembers()}
         extracted = 0

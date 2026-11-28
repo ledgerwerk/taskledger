@@ -68,21 +68,25 @@ registrations and the legacy source remain in place by default. Metadata-only ta
 are backed up and replaced atomically; authoritative split-brain targets are blocked.
 Do not create bindings or copy task directories manually.
 
-## Legacy branch-local task work (migration only)
+## Branch-scoped ledger work
 
-When creating a long-lived Git branch, fork the Taskledger ledger pointer so
-active task state, plans, todos, events, indexes, and releases stay isolated
-from the parent branch:
+Canonical projects may optionally isolate task history by ledger ref. These
+commands create and select namespaces across Ledgercore-resolved mounts; they
+are not required for the normal task workflow:
 
 ```bash
 git checkout -b feature-a
 taskledger ledger fork feature-a
-git add taskledger.toml
+git add .ledger/taskledger/config.toml
 ```
 
-When Git later restores the parent branch's `taskledger.toml`, default
-commands read the parent ledger again. Duplicate logical IDs such as
-`task-0030` in two ledgers are expected. Use `taskledger ledger adopt --from feature-a task-0030` to copy branch-local task history into the current ledger.
+When Git restores the parent branch's `.ledger/taskledger/config.toml`, commands
+use the parent ledger again. Duplicate logical task IDs across ledgers are
+expected. Use `taskledger ledger switch REF` to select an existing namespace or
+`taskledger ledger adopt --from REF TASK_REF` to copy a task into the current
+ledger. Legacy root `taskledger.toml` pointers and `.taskledger/` directories are
+migration inputs only.
+
 Task-first workflow
 \-------------------
 
@@ -591,12 +595,10 @@ Progress: 0/1 todos done
 }
 ```
 
-All approval escape hatches require `--reason`:
+Record user approval only after explicit intent, using `plan accept`:
 
 ```bash
-taskledger plan approve --version 1 --actor user --approval-source explicit_chat --note "Ready." --no-materialize-todos --reason "trivial task"
-taskledger plan approve --version 1 --actor user --approval-source explicit_chat --note "Ready." --allow-empty-criteria --reason "no criteria needed"
-taskledger plan approve --version 1 --actor user --approval-source explicit_chat --note "Ready." --allow-lint-errors --reason "user accepted rough plan"
+taskledger plan accept --version 1 --note "User approved in harness: Ready."
 ```
 
 Use `plan command` to record diagnostic commands during planning:

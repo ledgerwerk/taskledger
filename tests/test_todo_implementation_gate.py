@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from taskledger.api.task_runs import start_implementation
 from taskledger.cli import app
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 from taskledger.storage.task_store import task_dir as resolve_task_dir
 from tests.support.builders import create_approved_task, init_workspace
 
@@ -380,7 +380,7 @@ Implement the feature.
                     "--root",
                     str(tmp_path),
                     "plan",
-                    "approve",
+                    "accept",
                     "--task",
                     "validation-hint",
                     "--version",
@@ -937,7 +937,7 @@ class TestLegacyTodoSidecars:
         )
         assert result.exit_code == 0
 
-        task_dir = resolve_task_dir(resolve_v2_paths(tmp_path), "task-0001")
+        task_dir = resolve_task_dir(resolve_taskledger_paths(tmp_path), "task-0001")
         todos_file = task_dir / "todos.yaml"
 
         legacy_todos = """schema_version: 1
@@ -982,7 +982,7 @@ todos:
     def test_legacy_todos_yaml_does_not_block_finish(self, tmp_path: Path) -> None:
         _prepare_task_for_implementation(tmp_path)
 
-        task_dir = resolve_task_dir(resolve_v2_paths(tmp_path), "task-0001")
+        task_dir = resolve_task_dir(resolve_taskledger_paths(tmp_path), "task-0001")
         todos_file = task_dir / "todos.yaml"
 
         legacy_todos = """schema_version: 1

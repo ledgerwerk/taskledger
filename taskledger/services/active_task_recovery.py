@@ -26,7 +26,7 @@ from taskledger.storage.task_store import (
     TaskledgerStoragePaths,
     active_task_state_from_bytes,
     read_active_task_state_raw,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
 )
 from taskledger.storage.yaml_store import write_yaml_object
 
@@ -322,7 +322,7 @@ def _target_task(
 def plan_active_task_repair(
     workspace_root: Path, *, action: str = "clear", target_uuid: str | None = None
 ) -> dict[str, object]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     inspection = inspect_active_task_reference(paths)
     raw_bytes: bytes | None = None
     snapshot_error: str | None = None
@@ -481,7 +481,7 @@ def repair_active_task(
     plan_id: str | None = None,
     reason: str = "",
 ) -> dict[str, object]:
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     planned = plan_active_task_repair(
         workspace_root, action=action, target_uuid=target_uuid
     )

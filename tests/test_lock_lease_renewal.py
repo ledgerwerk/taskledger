@@ -27,7 +27,7 @@ from taskledger.services.validation_flow import start_validation
 from taskledger.storage.locks import read_lock, update_lock
 from taskledger.storage.task_store import (
     load_todos,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 from tests.support.builders import create_approved_task, init_workspace
@@ -55,7 +55,7 @@ def _start_implementation(tmp_path: Path) -> tuple[str, Path]:
         slug="lease-renewal",
     )
     start_implementation(tmp_path, task_id, actor=ACTOR, harness=HARNESS)
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), task_id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
     return task_id, lock_path
 
 
@@ -169,7 +169,7 @@ def test_planning_lock_is_not_renewed_by_todo_completion(tmp_path: Path) -> None
     activate_task(tmp_path, task.id, reason="test setup")
     add_todo(tmp_path, task.id, text="Planning todo")
     start_planning(tmp_path, task.id)
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), task.id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task.id)
     lock = _read_lock(lock_path)
 
     set_todo_done(

@@ -48,7 +48,7 @@ def _lock(
     )
 
 
-def _make_v2_paths(workspace: Path) -> TaskledgerStoragePaths:
+def _make_taskledger_paths(workspace: Path) -> TaskledgerStoragePaths:
     """Build paths without walking parent directories."""
     ledger_dir = workspace / ".taskledger" / "ledgers" / "main"
     indexes_dir = ledger_dir / "indexes"
@@ -86,7 +86,7 @@ def _make_v2_paths(workspace: Path) -> TaskledgerStoragePaths:
 
 def _setup_project(tmp_path: Path) -> TaskledgerStoragePaths:
     """Create a minimal project structure with task directories."""
-    paths = _make_v2_paths(tmp_path)
+    paths = _make_taskledger_paths(tmp_path)
     task_dir = paths.tasks_dir / "task-0001"
     task_dir.mkdir(parents=True, exist_ok=True)
     return paths

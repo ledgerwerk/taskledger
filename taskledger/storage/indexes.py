@@ -80,7 +80,7 @@ def _update_index(
         return result
 
 
-def rebuild_v2_indexes(paths: TaskledgerStoragePaths) -> dict[str, int]:
+def rebuild_taskledger_indexes(paths: TaskledgerStoragePaths) -> dict[str, int]:
     from taskledger.storage.locks import lock_is_expired
     from taskledger.storage.sidecar_index import rebuild_sidecar_index
     from taskledger.storage.task_index import rebuild_task_index

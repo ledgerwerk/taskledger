@@ -580,7 +580,7 @@ def _resolve_answer_source(
     return "system_default"
 
 
-def register_question_v2_commands(app: typer.Typer) -> None:
+def register_question_commands(app: typer.Typer) -> None:
     app.command("add")(_add_command)
     app.command("add-many")(_add_many_command)
     app.command("list")(_list_command)

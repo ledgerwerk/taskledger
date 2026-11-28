@@ -17,10 +17,10 @@ from taskledger.cli_common import (
 )
 from taskledger.errors import LaunchError
 from taskledger.services.doctor import (
-    inspect_v2_indexes,
-    inspect_v2_locks,
-    inspect_v2_project,
-    inspect_v2_schema,
+    inspect_indexes,
+    inspect_locks,
+    inspect_project,
+    inspect_schema,
 )
 
 
@@ -31,7 +31,7 @@ def emit_reindex_command(ctx: typer.Context) -> None:
     except LaunchError as exc:
         emit_error(ctx, exc)
         raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    emit_payload(ctx, payload, human="reindexed v2 task state")
+    emit_payload(ctx, payload, human="reindexed task state")
 
 
 def _doctor_human(
@@ -125,7 +125,7 @@ def _doctor_human(
 
 def emit_doctor_command(ctx: typer.Context, *, verbose: bool = False) -> None:
     state = cli_state_from_context(ctx)
-    payload = inspect_v2_project(state.cwd)
+    payload = inspect_project(state.cwd)
     emit_payload(
         ctx,
         payload,
@@ -135,7 +135,7 @@ def emit_doctor_command(ctx: typer.Context, *, verbose: bool = False) -> None:
 
 def emit_doctor_locks_command(ctx: typer.Context) -> None:
     state = cli_state_from_context(ctx)
-    payload = inspect_v2_locks(state.cwd)
+    payload = inspect_locks(state.cwd)
     emit_payload(
         ctx,
         payload,
@@ -145,7 +145,7 @@ def emit_doctor_locks_command(ctx: typer.Context) -> None:
 
 def emit_doctor_schema_command(ctx: typer.Context) -> None:
     state = cli_state_from_context(ctx)
-    payload = inspect_v2_schema(state.cwd)
+    payload = inspect_schema(state.cwd)
     emit_payload(
         ctx,
         payload,
@@ -155,7 +155,7 @@ def emit_doctor_schema_command(ctx: typer.Context) -> None:
 
 def emit_doctor_indexes_command(ctx: typer.Context) -> None:
     state = cli_state_from_context(ctx)
-    payload = inspect_v2_indexes(state.cwd)
+    payload = inspect_indexes(state.cwd)
     emit_payload(
         ctx,
         payload,

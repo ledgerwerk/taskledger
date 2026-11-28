@@ -20,7 +20,7 @@ from taskledger.storage.project_config import (
     _validate_project_config_overrides,
     merge_project_config,
 )
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 from tests.support.builders import init_workspace
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
@@ -53,11 +53,11 @@ def _enable_agent_logging(tmp_path: Path) -> None:
 
 def _artifact_text(workspace_root: Path, artifact_ref: str) -> str:
     if artifact_ref.startswith("logs/"):
-        paths = resolve_v2_paths(workspace_root)
+        paths = resolve_taskledger_paths(workspace_root)
         return (paths.events_dir.parent / artifact_ref.removeprefix("logs/")).read_text(
             encoding="utf-8"
         )
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return (paths.project_dir / artifact_ref).read_text(encoding="utf-8")
 
 
@@ -114,7 +114,7 @@ Capture a managed shell transcript.
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",

@@ -92,12 +92,12 @@ def _usage_error_remediation(
             return [
                 "Lint has no waiver flags.",
                 (
-                    "Fix lint findings, or use plan approval waiver flags with "
-                    "explicit user intent."
+                    "Fix lint findings or use `plan accept --allow-lint-errors` "
+                    "with an explicit approval note and reason."
                 ),
                 (
-                    "Example: `taskledger plan approve --version N --actor user "
-                    '--allow-lint-errors --reason "..."`.'
+                    "Example: `taskledger plan accept --version N "
+                    '--allow-lint-errors --note "..." --reason "..."`.'
                 ),
             ]
     if command == "doctor" and "no such command 'errors'" in lower_message:

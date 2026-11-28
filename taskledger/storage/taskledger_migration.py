@@ -34,17 +34,17 @@ def require_no_active_taskledger_locks(project_root: Path) -> None:
         return
     if probe.source == "legacy":
         from taskledger.migrations.legacy_project_context import (
-            legacy_v2_paths,
+            legacy_taskledger_paths,
             load_legacy_project_context,
         )
 
-        paths = legacy_v2_paths(load_legacy_project_context(project_root))
+        paths = legacy_taskledger_paths(load_legacy_project_context(project_root))
     else:
         from taskledger.storage.project_context import load_project_context
-        from taskledger.storage.task_store import v2_paths_from_context
+        from taskledger.storage.task_store import taskledger_paths_from_context
 
         context = load_project_context(project_root, require_initialized=False)
-        paths = v2_paths_from_context(context)
+        paths = taskledger_paths_from_context(context)
 
     from taskledger.storage.lock_records import require_migration_safe_locks
 

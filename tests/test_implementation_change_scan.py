@@ -84,7 +84,7 @@ def _prepare_implementation(tmp_path: Path) -> None:
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--task",
                 "impl-scan",
                 "--version",

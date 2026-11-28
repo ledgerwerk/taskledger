@@ -315,12 +315,12 @@ def build_task_markdown_export_payload(
     )
     from taskledger.storage.task_store import (
         resolve_task,
-        resolve_v2_paths,
+        resolve_taskledger_paths,
         task_dir,
     )
 
     task = resolve_task(workspace_root, task_ref)
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     bundle_dir = task_dir(paths, task.id)
 
     # 1. Curated archive report

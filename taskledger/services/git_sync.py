@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import cast
 
 from taskledger.errors import LaunchError
-from taskledger.services.doctor import inspect_v2_project
+from taskledger.services.doctor import inspect_project
 from taskledger.services.doctor_checks.artifact_checks import find_oversized_artifacts
 from taskledger.services.git_utils import (
     git_root as _git_root,
@@ -134,7 +134,7 @@ def git_sync_status(
     taskledger_dir = context.paths.data_root.resolve()
     taskledger_dir_matches = storage_path.resolve() == taskledger_dir
     active_lock_count = _active_lock_count(context.project_root)
-    doctor = inspect_v2_project(context.project_root)
+    doctor = inspect_project(context.project_root)
     git_root = _git_root(config.repo_path)
     all_status_lines = _git_status_lines(config.repo_path)
     project_status_lines, outside_status_lines = _split_status_by_project(
@@ -238,7 +238,7 @@ def init_git_sync_repo(
             force=force_hooks,
             quiet=True,
         )
-    doctor = inspect_v2_project(workspace_root)
+    doctor = inspect_project(workspace_root)
     return {
         "kind": "taskledger_sync_git_init",
         "repo_path": config.repo_path.as_posix(),
@@ -317,7 +317,7 @@ def _git_sync_commit_with_config(
         raise LaunchError(
             "Resolved Taskledger data mount must match the sync repo project path."
         )
-    doctor = inspect_v2_project(context.project_root)
+    doctor = inspect_project(context.project_root)
     if not doctor["healthy"]:
         raise LaunchError(
             "taskledger doctor reported issues:\n"
@@ -459,7 +459,7 @@ def git_sync_pull(
             "Canonical sibling-repository pulls do not support --allow-dirty."
         )
     _run_git(config.repo_path, "pull", "--ff-only", config.remote, config.branch)
-    doctor = inspect_v2_project(workspace_root)
+    doctor = inspect_project(workspace_root)
     refreshed: dict[str, object] = {
         "kind": "taskledger_sync_git_direct",
         "repo_path": config.repo_path.as_posix(),

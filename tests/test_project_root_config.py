@@ -11,7 +11,7 @@ from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
 from taskledger.errors import LaunchError
 from taskledger.migrations.legacy_init import render_legacy_taskledger_toml
-from taskledger.services.doctor import inspect_v2_project
+from taskledger.services.doctor import inspect_project
 from taskledger.storage.ledger_config import load_ledger_identity
 from taskledger.storage.meta import StorageMeta
 from taskledger.storage.project_config import (
@@ -271,7 +271,7 @@ def test_doctor_reports_legacy_project_toml_requires_migration(
     _write_storage_root(legacy_dir)
     (legacy_dir / "project.toml").write_text('project_name = "legacy-project"\n')
 
-    doctor = inspect_v2_project(tmp_path)
+    doctor = inspect_project(tmp_path)
 
     assert not doctor["healthy"]
     assert any("TASKLEDGER_MIGRATION_REQUIRED" in error for error in doctor["errors"])

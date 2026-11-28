@@ -1,7 +1,7 @@
 # Taskledger architecture
 
-`taskledger` is a task-first CLI and Python package for staged coding work.
-The canonical workflow is:
+`taskledger` is a task-first CLI and Python package for staged coding work. Its
+canonical workflow is:
 
 ```text
 task -> plan -> approval -> implement -> validate -> done
@@ -9,64 +9,48 @@ task -> plan -> approval -> implement -> validate -> done
 
 ## Owning layers
 
-- `taskledger/domain/` owns lifecycle enums, policies, record models, and the
-  canonical `TASKLEDGER_STORAGE_LAYOUT_VERSION` constant.
-- `taskledger/storage/` owns persisted task bundles, locks, and the
-  `task_sidecars.json` summary index. Low-level atomic I/O, JSON I/O, YAML
-  I/O, front matter parsing, and cross-ledger ref parsing are delegated to
-  `ledgercore`.
-- `taskledger/services/` owns task lifecycle orchestration, including
-  `plan_input.py`, `plan_lint.py`, `plan_review.py`, `planning_flow.py`,
-  `implementation_flow.py`, `workspace_snapshot.py`, `validation_flow.py`,
-  `handoff.py`, `doctor.py`, and `navigation.py`.
-- `taskledger/api/*` exposes stable public wrappers.
-- `taskledger/cli*.py` wires Typer commands only.
+- `taskledger/domain/` owns lifecycle policies, states, and persisted record
+  models.
+- `taskledger/storage/` owns canonical task bundles, locks, and derived indexes.
+  Project identity and named mounts come from Ledgercore. The historical
+  `.taskledger/` layout and root `taskledger.toml` are migration inputs only.
+- `taskledger/services/` owns lifecycle orchestration and focused read models.
+  Task operations are split across `task_lifecycle.py`, `task_collections.py`,
+  `task_queries.py`, `task_views.py`, and `run_store.py`. Doctor inspection is
+  split across `doctor_checks/`, with `doctor.py` kept as a thin facade.
+  Capability decisions and Markdown report rendering live in
+  `task_capabilities.py` and `task_report_rendering.py`.
+- `taskledger/api/` defines the supported Python API boundary.
+- `taskledger/cli_*.py` registers command groups and translates CLI input to API
+  or service calls.
 
 ## Storage model
 
-Markdown records are canonical. Task, plan, and run reads come from those
-records directly. Canonical Taskledger uses four Ledgercore mounts: durable
-`data`, checkout-local `runtime`, diagnostic `logs`, and rebuildable cache
-`indexes`. The default data mount is external sibling storage; runtime and logs
-use user-data and indexes use cache. Local machine overrides live in
-`.ledger/ledger.local.toml`.
-
-Active/session state and workspace snapshot manifests are runtime data. Raw event
-and agent-command logs are diagnostic logs. Small semantic run summaries and
-task records remain in data. Indexes are always derived from data and may be
-deleted and rebuilt without task-history loss. The historical `.taskledger/`
-layout and root `taskledger.toml` are compatibility and migration inputs only.
+Markdown records are canonical. Task bundles use UUIDv7 directory identity;
+indexes are derived caches and may be rebuilt. Ledgercore resolves the durable
+`data`, checkout-local `runtime`, diagnostic `logs`, and rebuildable `indexes`
+mounts. Local machine overrides live in `.ledger/ledger.local.toml`.
 
 ## Lifecycle flow
 
-`plan start` opens planning. `plan guidance` reports the active project
-planning profile. `plan template` writes a fresh plan skeleton, and
-`plan check --file plan.md` runs the preflight parser in
-`taskledger/services/plan_input.py` without mutating state. `plan upsert`
-persists the plan; `plan lint` surfaces blocking issues; `plan review`
-produces the approval brief; `plan accept --note "..."` records the
-user-only decision.
-
-`implement start` acquires a lock, starts a run, and captures a workspace
-snapshot through `taskledger/services/workspace_snapshot.py`. `validate start`
-blocks when the current workspace diverges; `implement snapshot refresh --reason "..."` is the only sanctioned recovery path. Validation checks
-gate completion. Code-review records extend traceability as append-only
-evidence without creating a new lifecycle stage.
+`plan start` opens planning. `plan guidance`, `plan template`, and `plan check`
+help prepare input; `plan upsert` persists the proposal, and `plan accept`
+records the user-only approval decision. Implementation and validation use
+matching runs and locks, preserve workspace snapshot checks, and require todo
+and acceptance-criterion evidence before completion. Code-review records extend
+traceability without creating a lifecycle stage.
 
 ## Command surface
 
-The supported command groups are `task`, `plan`, `question`, `implement`,
-`validate`, `todo`, `intro`, `file`, `link`, `require`, `release`, `lock`,
-`handoff`, `context`, `actor`, `harness`, `view`, `tree`, `next-action`,
-`can`, `search`, `grep`, `symbols`, `deps`, `doctor`, `repair`,
-`migrate`, `init`, `status`, `export`, `import`, `snapshot`, `storage`,
-`sync`, `ledger`, `pipeline`, `commands`, `review`, `monitor`, `usage`, and
-`ref`. The authoritative source for the complete command surface and flags
-is `taskledger/command_inventory.py` and `docs/command_contract.md`.
+The registered CLI inventory is authoritative in
+`taskledger/command_inventory.py`. Use `docs/command_contract.md` for grammar,
+options, migration and journal workflows, and `docs/public_surface.md` for the
+supported surface and agent path. Removed beta source-intelligence commands are
+not part of the supported CLI.
 
 ## Architecture records
 
-Arc42 architecture records live under the canonical Archledger data mount
-`.ledger/archledger/data/` and are the source of `docs/architecture.md`. Skills
-(`skills/taskledger/SKILL.md`) and `docs/architecture_taskledger_split.md` live
-outside the Python package and outside the Archledger build output.
+Arc42 records live under `.ledger/archledger/data/` and generate
+`docs/architecture.md`. This focused architecture note and
+`skills/taskledger/SKILL.md` are maintained separately from the Archledger
+build output.

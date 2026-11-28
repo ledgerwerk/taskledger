@@ -17,7 +17,7 @@ from taskledger.services.task_lifecycle import activate_task, record_completed_t
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.task_store import (
     list_runs_from_paths,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_run,
     task_artifacts_dir,
 )
@@ -55,7 +55,7 @@ def test_gc_marks_referenced_files_and_applies_only_reported_old_artifacts(
 ) -> None:
     workspace = _workspace(tmp_path)
     task_id = _recorded_task(workspace)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     artifact_root = task_artifacts_dir(paths, task_id)
     old_unreferenced = artifact_root / "old-unreferenced.log"
     old_referenced = artifact_root / "old-referenced.log"
@@ -105,7 +105,7 @@ def test_gc_runtime_snapshot_requires_terminal_summarized_run_and_retention(
 ) -> None:
     workspace = _workspace(tmp_path)
     task_id = _recorded_task(workspace)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     run = next(
         run
         for run in list_runs_from_paths(paths, task_id)
@@ -164,7 +164,7 @@ def test_gc_preserves_active_task_artifacts_and_rejects_symlink_escape(
     active_task = create_task(workspace, title="Active", description="", slug="active")
     activate_task(workspace, active_task.id, reason="test setup")
     start_planning(workspace, active_task.id)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     active_artifact = task_artifacts_dir(paths, active_task.id) / "active.log"
     _make_old(active_artifact)
     assert (
@@ -201,7 +201,7 @@ def test_gc_preserves_active_task_artifacts_and_rejects_symlink_escape(
 
 def test_gc_removes_only_old_quarantined_cache_generations(tmp_path: Path) -> None:
     workspace = _workspace(tmp_path)
-    paths = resolve_v2_paths(workspace)
+    paths = resolve_taskledger_paths(workspace)
     quarantine = paths.indexes_dir.with_name(
         f"{paths.indexes_dir.name}.quarantine-test-generation"
     )

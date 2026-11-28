@@ -13,7 +13,7 @@ from taskledger.domain.actor import ActorRef
 from taskledger.domain.event import TaskEvent
 from taskledger.services.monitor import monitor_snapshot, render_monitor_text
 from taskledger.storage.events import append_event
-from taskledger.storage.task_store import resolve_v2_paths, save_task
+from taskledger.storage.task_store import resolve_taskledger_paths, save_task
 from tests.support.builders import (
     create_approved_task,
     create_failed_validation_task,
@@ -91,7 +91,7 @@ def test_monitor_snapshot_groups_in_progress_and_ready_tasks(tmp_path: Path) -> 
 def test_monitor_snapshot_lists_newest_activity_first(tmp_path: Path) -> None:
     ws = init_workspace(tmp_path)
     task = create_task(ws, title="Activity task", slug="activity-task", description="x")
-    paths = resolve_v2_paths(ws)
+    paths = resolve_taskledger_paths(ws)
     append_event(
         paths.events_dir,
         TaskEvent(
@@ -205,7 +205,7 @@ def test_monitor_activity_scope_task_filters_to_selected_task(
     ws = init_workspace(tmp_path)
     task_a = create_task(ws, title="Task A", slug="task-a", description="x")
     task_b = create_task(ws, title="Task B", slug="task-b", description="x")
-    paths = resolve_v2_paths(ws)
+    paths = resolve_taskledger_paths(ws)
     append_event(
         paths.events_dir,
         TaskEvent(
@@ -240,7 +240,7 @@ def test_monitor_activity_scope_ledger_shows_all(tmp_path: Path) -> None:
     ws = init_workspace(tmp_path)
     task_a = create_task(ws, title="Task A", slug="task-a", description="x")
     task_b = create_task(ws, title="Task B", slug="task-b", description="x")
-    paths = resolve_v2_paths(ws)
+    paths = resolve_taskledger_paths(ws)
     append_event(
         paths.events_dir,
         TaskEvent(

@@ -64,7 +64,7 @@ from taskledger.storage.task_store import (
     resolve_plan,
     resolve_run,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 from taskledger.storage.worker_pipeline_config import WorkerStepConfig
@@ -260,7 +260,7 @@ def build_handoff_payload(
     )
     latest_impl = _latest_run(runs, "implementation")
     latest_validation = _latest_run(runs, "validation")
-    lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
+    lock = read_lock(task_lock_path(resolve_taskledger_paths(workspace_root), task.id))
     check_reuse_by_id: dict[str, dict[str, object]] = {}
     if request.context_for in {"validator", "full"} and latest_validation is not None:
         check_reuse_by_id = {

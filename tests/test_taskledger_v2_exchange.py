@@ -25,7 +25,11 @@ from taskledger.exchange import (
     read_project_archive,
 )
 from taskledger.storage.agent_logs import load_agent_command_logs
-from taskledger.storage.task_store import resolve_v2_paths, task_dir, task_lock_path
+from taskledger.storage.task_store import (
+    resolve_taskledger_paths,
+    task_dir,
+    task_lock_path,
+)
 from tests.support.builders import init_workspace
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
@@ -166,7 +170,7 @@ def _archive_with_extra_member(*, member_name: str, member_size: int) -> bytes:
 
 
 def _task_lock_paths(project_root: Path, task_id: str) -> list[Path]:
-    paths = resolve_v2_paths(project_root)
+    paths = resolve_taskledger_paths(project_root)
     path = task_lock_path(paths, task_id)
     return [path] if path.exists() else []
 
@@ -228,7 +232,7 @@ Keep implementation open for export/import testing.
                 "--root",
                 str(project_root),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",
@@ -304,7 +308,7 @@ Exchange test setup.
                 "--root",
                 str(project_root),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",
@@ -838,7 +842,7 @@ Finish the boundary task.
                 "--root",
                 str(source_root),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",
@@ -1011,7 +1015,7 @@ def test_import_replace_quarantines_lock_and_allows_resume(tmp_path: Path) -> No
 
     assert not _task_lock_paths(dest_root, "task-0001")
     imported_lock_audits = sorted(
-        (task_dir(resolve_v2_paths(dest_root), "task-0001") / "audit").glob(
+        (task_dir(resolve_taskledger_paths(dest_root), "task-0001") / "audit").glob(
             "imported-lock-*.yaml"
         )
     )
@@ -1581,7 +1585,7 @@ def test_import_single_task_artifacts_follow_renumbered_task_id(tmp_path: Path) 
         ).exit_code
         == 0
     )
-    source_task_dir = task_dir(resolve_v2_paths(source_root), "task-0001")
+    source_task_dir = task_dir(resolve_taskledger_paths(source_root), "task-0001")
     source_artifact = source_task_dir / "artifacts" / "run-0001" / "out.txt"
     source_artifact.parent.mkdir(parents=True, exist_ok=True)
     source_artifact.write_text("artifact-output\n", encoding="utf-8")
@@ -1606,7 +1610,7 @@ def test_import_single_task_artifacts_follow_renumbered_task_id(tmp_path: Path) 
         )
     )
     imported_artifact = (
-        task_dir(resolve_v2_paths(dest_root), source_task_dir.name)
+        task_dir(resolve_taskledger_paths(dest_root), source_task_dir.name)
         / "artifacts"
         / "run-0001"
         / "out.txt"
@@ -2025,7 +2029,7 @@ def test_export_with_run_artifacts_includes_artifact_members(tmp_path: Path) -> 
         ).exit_code
         == 0
     )
-    task_path = task_dir(resolve_v2_paths(source_root), "task-0001")
+    task_path = task_dir(resolve_taskledger_paths(source_root), "task-0001")
     artifact_path = task_path / "artifacts" / "run.log"
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_path.write_text("artifact-output\n", encoding="utf-8")
@@ -2052,7 +2056,9 @@ def test_export_with_run_artifacts_includes_artifact_members(tmp_path: Path) -> 
     )
     assert import_result.exit_code == 0, import_result.output
     imported_artifact = (
-        task_dir(resolve_v2_paths(dest_root), task_path.name) / "artifacts" / "run.log"
+        task_dir(resolve_taskledger_paths(dest_root), task_path.name)
+        / "artifacts"
+        / "run.log"
     )
     assert imported_artifact.read_text(encoding="utf-8") == "artifact-output\n"
 

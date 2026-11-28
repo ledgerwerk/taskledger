@@ -12,8 +12,8 @@ from taskledger.storage.artifact_policy import (
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.task_store import (
     TaskledgerStoragePaths,
-    require_mutable_v2_layout,
-    resolve_v2_paths,
+    require_mutable_taskledger_layout,
+    resolve_taskledger_paths,
 )
 
 
@@ -29,7 +29,7 @@ def append_agent_command_log(
     workspace_root: Path,
     record: AgentCommandLogRecord,
 ) -> Path:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     logs_dir = agent_logs_dir(paths)
     logs_dir.mkdir(parents=True, exist_ok=True)
     agent_log_artifacts_dir(paths).mkdir(parents=True, exist_ok=True)
@@ -52,7 +52,7 @@ def load_agent_command_logs(
 ) -> list[AgentCommandLogRecord]:
     if limit is not None and limit <= 0:
         return []
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     logs_dir = agent_logs_dir(paths)
     if not logs_dir.exists():
         return []
@@ -103,7 +103,7 @@ def detect_duplicate_log_ids(
     task_id: str | None = None,
 ) -> list[str]:
     """Return log IDs that appear more than once for the given task."""
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     logs_dir = agent_logs_dir(paths)
     if not logs_dir.exists():
         return []
@@ -140,7 +140,7 @@ def write_agent_command_artifact(
     suffix: str,
     content: str,
 ) -> str:
-    paths = require_mutable_v2_layout(workspace_root)
+    paths = require_mutable_taskledger_layout(workspace_root)
     artifacts_dir = agent_log_artifacts_dir(paths)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     safe_suffix = suffix.replace("/", "-").replace("\\", "-")

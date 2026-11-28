@@ -233,14 +233,14 @@ def inspect_task_directory_layout(
     """Inspect every canonical ledger's physical task-directory layout."""
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.project_context import load_project_context
-    from taskledger.storage.task_store import v2_paths_for_ledger_ref
+    from taskledger.storage.task_store import taskledger_paths_for_ledger_ref
 
     context = load_project_context(workspace_root, require_initialized=False)
     meta = read_storage_meta(context.project_root)
     declared_version = meta.storage_layout_version if meta is not None else None
     ledger_layouts = tuple(
         inspect_ledger_task_directory_layout(
-            v2_paths_for_ledger_ref(context, ledger_ref),
+            taskledger_paths_for_ledger_ref(context, ledger_ref),
             declared_version=declared_version,
         )
         for ledger_ref in discover_canonical_ledger_refs(context)

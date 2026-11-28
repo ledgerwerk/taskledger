@@ -24,13 +24,13 @@ from taskledger.services.run_store import (
 from taskledger.services.task_events import append_task_event as _append_event
 from taskledger.services.task_policy import cli_error as _cli_error
 from taskledger.services.task_queries import optional_run as _optional_run
-from taskledger.storage.indexes import rebuild_v2_indexes
+from taskledger.storage.indexes import rebuild_taskledger_indexes
 from taskledger.storage.project_context import require_mutable_project_context
 from taskledger.storage.task_store import (
     list_changes,
-    require_v2_layout,
+    require_taskledger_layout,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_run,
     save_task,
     task_dir,
@@ -40,8 +40,8 @@ from taskledger.timeutils import utc_now_iso
 
 def reindex(workspace_root: Path) -> dict[str, object]:
     context = require_mutable_project_context(workspace_root)
-    paths = require_v2_layout(workspace_root)
-    counts = rebuild_v2_indexes(paths)
+    paths = require_taskledger_layout(workspace_root)
+    counts = rebuild_taskledger_indexes(paths)
     _append_event(
         workspace_root,
         "*",
@@ -167,7 +167,7 @@ def repair_orphaned_planning_run(
             "reason": repair_reason,
         },
     )
-    rebuild_v2_indexes(resolve_v2_paths(workspace_root))
+    rebuild_taskledger_indexes(resolve_taskledger_paths(workspace_root))
     return {
         "kind": "run_repair",
         "action": "finished_orphan_run",
@@ -194,7 +194,7 @@ def repair_planning_command_changes(
             EXIT_CODE_BAD_INPUT,
         )
     task = resolve_task(workspace_root, task_ref)
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     changes = list_changes(workspace_root, task.id)
     repaired_changes: list[str] = []
     dry_run_summary: list[str] = []
@@ -258,7 +258,7 @@ def repair_planning_command_changes(
             )
 
     if not dry_run:
-        rebuild_v2_indexes(paths)
+        rebuild_taskledger_indexes(paths)
 
     return {
         "kind": "planning_command_changes_repair",

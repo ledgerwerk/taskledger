@@ -83,7 +83,7 @@ LAYOUT_MIGRATIONS: tuple[LayoutMigration, ...] = (
         to_version=3,
         name="branch-scoped-ledgers",
         apply=lambda workspace_root: (
-            _migrate_v2_unscoped_state_to_branch_scoped_ledgers(workspace_root)
+            _migrate_unscoped_state_to_branch_scoped_ledgers(workspace_root)
         ),
     ),
     LayoutMigration(
@@ -277,23 +277,23 @@ def scan_records_for_migration(
     return needed
 
 
-def _migration_v2_paths(workspace_root: Path) -> Any:
+def _migration_taskledger_paths(workspace_root: Path) -> Any:
     from taskledger.storage.paths import probe_taskledger_project
 
     probe = probe_taskledger_project(workspace_root)
     if probe.source == "legacy":
         from taskledger.migrations.legacy_project_context import (
-            legacy_v2_paths,
+            legacy_taskledger_paths,
             load_legacy_project_context,
         )
 
-        return legacy_v2_paths(load_legacy_project_context(workspace_root))
+        return legacy_taskledger_paths(load_legacy_project_context(workspace_root))
 
     from taskledger.storage.project_context import load_project_context
-    from taskledger.storage.task_store import v2_paths_from_context
+    from taskledger.storage.task_store import taskledger_paths_from_context
 
     context = load_project_context(workspace_root, require_initialized=False)
-    return v2_paths_from_context(context)
+    return taskledger_paths_from_context(context)
 
 
 def inspect_records_for_migration(
@@ -304,7 +304,7 @@ def inspect_records_for_migration(
     Returns records whose schema_version is below the current target and any
     malformed Markdown/frontmatter records encountered during the scan.
     """
-    paths = _migration_v2_paths(workspace_root)
+    paths = _migration_taskledger_paths(workspace_root)
     needed: list[MigrationNeeded] = []
     issues: list[MigrationScanIssue] = []
     if not paths.tasks_dir.exists():
@@ -587,7 +587,7 @@ def _renumber_ledger_task(old_task_dir: Path, new_task_id: str) -> None:
     _renumber_root_task(old_task_dir, new_task_id)
 
 
-def _migrate_v2_unscoped_state_to_branch_scoped_ledgers(workspace_root: Path) -> None:
+def _migrate_unscoped_state_to_branch_scoped_ledgers(workspace_root: Path) -> None:
     """Migrate legacy root-level task state into branch-scoped ledgers (layout v2→v3).
 
     This migration:
@@ -598,7 +598,7 @@ def _migrate_v2_unscoped_state_to_branch_scoped_ledgers(workspace_root: Path) ->
     - Removes and rebuilds indexes
     - Rebuilds derived indexes after the move
     """
-    from taskledger.storage.indexes import rebuild_v2_indexes
+    from taskledger.storage.indexes import rebuild_taskledger_indexes
     from taskledger.storage.paths import load_project_locator
 
     locator = load_project_locator(workspace_root)
@@ -662,7 +662,7 @@ def _migrate_v2_unscoped_state_to_branch_scoped_ledgers(workspace_root: Path) ->
         shutil.rmtree(root_indexes)
 
     # Rebuild target ledger indexes from canonical records
-    rebuild_v2_indexes(_migration_v2_paths(workspace_root))
+    rebuild_taskledger_indexes(_migration_taskledger_paths(workspace_root))
 
 
 def _scan_file(

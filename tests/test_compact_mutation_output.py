@@ -94,7 +94,7 @@ def _init_and_prepare_for_implementation(tmp_path: Path) -> None:
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--task",
                 "test-task",
                 "--version",

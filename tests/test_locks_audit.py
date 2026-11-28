@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from taskledger.cli import app
 from taskledger.storage.project_context import load_project_context
-from taskledger.storage.task_store import resolve_v2_paths, task_lock_path
+from taskledger.storage.task_store import resolve_taskledger_paths, task_lock_path
 
 
 def _enable_event_logging(tmp_path: Path) -> None:
@@ -137,7 +137,7 @@ def test_stale_lock_blocks_new_run_until_explicit_break(tmp_path: Path) -> None:
         == 0
     )
 
-    lock_path = task_lock_path(resolve_v2_paths(tmp_path), "task-0001")
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), "task-0001")
     lock_payload = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
     lock_payload["expires_at"] = "2000-01-01T00:00:00+00:00"
     lock_path.write_text(

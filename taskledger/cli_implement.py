@@ -559,7 +559,7 @@ def snapshot_refresh_command(
     )
 
 
-def register_implement_v2_commands(app: typer.Typer) -> None:
+def register_implement_commands(app: typer.Typer) -> None:
     command_context_settings = {
         "allow_extra_args": True,
         "ignore_unknown_options": True,

@@ -17,7 +17,7 @@ from taskledger.storage.task_store import (
     list_tasks,
     resolve_release,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     save_release,
 )
 from taskledger.timeutils import utc_now_iso
@@ -84,7 +84,7 @@ def tag_release(
             "previous_version": release.previous_version,
         },
     )
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return {
         "kind": "release",
         "ledger_ref": paths.ledger_ref,
@@ -103,7 +103,7 @@ def show_release(workspace_root: Path, version: str) -> dict[str, object]:
     boundary_task = resolve_task(
         workspace_root, release.boundary_task_uuid or release.boundary_task_id
     )
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     return {
         "kind": "release",
         "ledger_ref": paths.ledger_ref,
@@ -157,7 +157,7 @@ def _append_release_event(
     if not event_logging_enabled(workspace_root):
         return None
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     event_task = resolve_task(workspace_root, task_id)
     timestamp = utc_now_iso()
     event_id = next_event_id(paths.events_dir, timestamp)

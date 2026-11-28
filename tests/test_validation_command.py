@@ -7,7 +7,7 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from taskledger.cli import app
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 from tests.support.builders import create_implemented_task, init_workspace
 
 runner = CliRunner()
@@ -146,7 +146,7 @@ def test_validate_command_stores_large_output_artifact(tmp_path: Path) -> None:
     assert isinstance(command, dict)
     artifact_path = command["artifact_path"]
     assert isinstance(artifact_path, str)
-    assert (resolve_v2_paths(tmp_path).project_dir / artifact_path).exists()
+    assert (resolve_taskledger_paths(tmp_path).project_dir / artifact_path).exists()
 
 
 def test_validate_command_bounds_configured_artifact(tmp_path: Path) -> None:
@@ -184,7 +184,7 @@ def test_validate_command_bounds_configured_artifact(tmp_path: Path) -> None:
     assert isinstance(command, dict)
     artifact_ref = command["artifact_path"]
     assert isinstance(artifact_ref, str)
-    artifact = resolve_v2_paths(tmp_path).project_dir / artifact_ref
+    artifact = resolve_taskledger_paths(tmp_path).project_dir / artifact_ref
     assert artifact.stat().st_size <= 2048
     text = artifact.read_text(encoding="utf-8")
     assert "HEAD" in text

@@ -13,7 +13,7 @@ from typing import Literal
 from taskledger.errors import LaunchError
 from taskledger.ids import TASK_ID_FORMAT, parse_uuid7
 from taskledger.storage.frontmatter import read_markdown_front_matter
-from taskledger.storage.layout import require_mutable_v2_layout
+from taskledger.storage.layout import require_mutable_taskledger_layout
 from taskledger.storage.paths import TaskledgerStoragePaths
 
 
@@ -364,7 +364,7 @@ def allocate_task_directory(
     max_attempts: int = 32,
 ) -> tuple[str, Path]:
     return allocate_task_directory_from_paths(
-        require_mutable_v2_layout(workspace_root), max_attempts=max_attempts
+        require_mutable_taskledger_layout(workspace_root), max_attempts=max_attempts
     )
 
 

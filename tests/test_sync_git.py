@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
 from taskledger.services.git_utils import run_git
-from taskledger.storage.task_store import resolve_v2_paths, task_dir
+from taskledger.storage.task_store import resolve_taskledger_paths, task_dir
 
 pytestmark = [
     pytest.mark.cli,
@@ -108,7 +108,11 @@ def _init_sync_workspace(
 
 
 def _sync_project_path(workspace: Path, sync_repo: Path) -> str:
-    return resolve_v2_paths(workspace).taskledger_root.relative_to(sync_repo).as_posix()
+    return (
+        resolve_taskledger_paths(workspace)
+        .taskledger_root.relative_to(sync_repo)
+        .as_posix()
+    )
 
 
 # specmason: req=REQ-0057 ac=AC-0620
@@ -572,7 +576,7 @@ def test_sync_git_push_rejects_oversized_artifact_before_commit(
     )
     assert create_result.exit_code == 0, _output(create_result)
     artifact = (
-        task_dir(resolve_v2_paths(workspace), "task-0001")
+        task_dir(resolve_taskledger_paths(workspace), "task-0001")
         / "artifacts"
         / "run-0001-command-0001.log"
     )

@@ -111,7 +111,7 @@ Keep worker pipeline JSON payloads explicit and stable.
                 "--root",
                 str(tmp_path),
                 "plan",
-                "approve",
+                "accept",
                 "--version",
                 "1",
                 "--actor",
@@ -214,7 +214,7 @@ def test_json_failure_envelope_includes_structured_error(tmp_path: Path) -> None
             str(tmp_path),
             "--json",
             "plan",
-            "approve",
+            "accept",
             "--task",
             "question-blocked",
             "--version",
@@ -225,7 +225,7 @@ def test_json_failure_envelope_includes_structured_error(tmp_path: Path) -> None
     assert result.exit_code == 3
     payload = json.loads(result.stdout)
     assert payload["ok"] is False
-    assert payload["command"] == "plan.approve"
+    assert payload["command"] == "plan.accept"
     assert payload["error"]["code"] == "UNAVAILABLE"
     assert payload["error"]["message"]
     assert payload["error"]["exit_code"] == 3

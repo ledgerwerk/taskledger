@@ -25,7 +25,7 @@ from taskledger.errors import LaunchError
 from taskledger.services.lock_inventory import build_lock_inventory
 from taskledger.services.storage_locations import build_storage_location_report
 from taskledger.storage.locks import lock_status
-from taskledger.storage.task_store import resolve_v2_paths
+from taskledger.storage.task_store import resolve_taskledger_paths
 from tests.support.builders import init_workspace
 
 # ---------------------------------------------------------------------------
@@ -194,7 +194,7 @@ class TestLockInventory:
     def test_lock_inventory_counts_expired_separately(self, tmp_path: Path) -> None:
         """Expired locks are not counted as active."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         # Write one active and one expired lock.
         _write_lock_yaml(paths.tasks_dir, "task-0001", expired=False)
@@ -208,7 +208,7 @@ class TestLockInventory:
     def test_lock_inventory_keeps_parse_error_path(self, tmp_path: Path) -> None:
         """Malformed lock files are tracked with their path and error."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         _write_malformed_lock_yaml(paths.tasks_dir, "task-0001")
 
@@ -224,7 +224,7 @@ class TestLockInventory:
     def test_lock_inventory_classifies_dead_local_owner(self, tmp_path: Path) -> None:
         """Lock with non-running PID is classified as dead local process."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         # Use a PID that is almost certainly not running.
         _write_lock_yaml(paths.tasks_dir, "task-0001", pid=999999999)
@@ -241,7 +241,7 @@ class TestLockInventory:
     def test_lock_inventory_migration_blockers(self, tmp_path: Path) -> None:
         """Migration blockers include malformed and active non-safe locks."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         _write_malformed_lock_yaml(paths.tasks_dir, "task-0001")
         _write_lock_yaml(paths.tasks_dir, "task-0002", expired=True)
@@ -255,7 +255,7 @@ class TestLockInventory:
     def test_lock_inventory_safe_repairable(self, tmp_path: Path) -> None:
         """Safe repairable includes expired and dead local process."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         _write_lock_yaml(paths.tasks_dir, "task-0001", expired=True)
         _write_lock_yaml(paths.tasks_dir, "task-0002", expired=False)
@@ -296,7 +296,7 @@ class TestStorageWhereRendering:
     def test_storage_where_lock_breakdown(self, tmp_path: Path) -> None:
         """Storage report includes lock breakdown with correct counts."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         _write_lock_yaml(paths.tasks_dir, "task-0001", expired=False)
         _write_lock_yaml(paths.tasks_dir, "task-0002", expired=True)
@@ -425,7 +425,7 @@ class TestBulkLockRepair:
     def test_bulk_lock_repair_dry_run(self, tmp_path: Path) -> None:
         """Dry-run reports what would be repaired without mutation."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         _write_lock_yaml(paths.tasks_dir, "task-0001", expired=True)
 
@@ -437,7 +437,7 @@ class TestBulkLockRepair:
     def test_bulk_lock_repair_requires_reason_for_apply(self, tmp_path: Path) -> None:
         """Apply mode requires a non-empty reason."""
         init_workspace(tmp_path)
-        paths = resolve_v2_paths(tmp_path)
+        paths = resolve_taskledger_paths(tmp_path)
 
         _write_lock_yaml(paths.tasks_dir, "task-0001", expired=True)
 

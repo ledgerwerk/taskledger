@@ -26,13 +26,13 @@ from taskledger.storage.meta import StorageMeta, read_storage_meta, write_storag
 
 def _task_file_by_id(workspace_root: Path, task_id: str) -> Path:
     from taskledger.migrations.legacy_project_context import (
-        legacy_v2_paths,
+        legacy_taskledger_paths,
         load_legacy_project_context,
     )
     from taskledger.storage.task_identity import task_identity_inventory
 
     context = load_legacy_project_context(workspace_root)
-    inventory = task_identity_inventory(legacy_v2_paths(context))
+    inventory = task_identity_inventory(legacy_taskledger_paths(context))
     return inventory.by_task_id[task_id].path / "task.md"
 
 
@@ -416,24 +416,24 @@ class TestMigrateCLI:
 class TestDoctorSchemaLayoutVersion:
     # specmason: req=REQ-0054 ac=AC-0563
     def test_doctor_schema_missing_storage_yaml(self, tmp_path: Path) -> None:
-        from taskledger.services.doctor import inspect_v2_schema
+        from taskledger.services.doctor import inspect_schema
         from taskledger.storage.init import init_canonical_project_state
 
         init_canonical_project_state(tmp_path, data_storage="project")
         storage_yaml = tmp_path / ".ledger" / "taskledger" / "data" / "storage.yaml"
         storage_yaml.unlink()
 
-        result = inspect_v2_schema(tmp_path)
+        result = inspect_schema(tmp_path)
         assert not result["healthy"]
         assert any("storage.yaml" in error for error in result["errors"])
 
     # specmason: req=REQ-0054 ac=AC-0563
     def test_doctor_schema_up_to_date(self, tmp_path: Path) -> None:
-        from taskledger.services.doctor import inspect_v2_schema
+        from taskledger.services.doctor import inspect_schema
         from taskledger.storage.init import init_canonical_project_state
 
         init_canonical_project_state(tmp_path, data_storage="project")
-        result = inspect_v2_schema(tmp_path)
+        result = inspect_schema(tmp_path)
         layout_errors = [
             error
             for error in result["errors"]
@@ -460,7 +460,7 @@ class TestDoctorSchemaLayoutVersion:
 
     # specmason: req=REQ-0054 ac=AC-0564
     def test_doctor_schema_reports_malformed_task_record(self, tmp_path: Path) -> None:
-        from taskledger.services.doctor import inspect_v2_schema
+        from taskledger.services.doctor import inspect_schema
         from taskledger.storage.init import init_canonical_project_state
 
         context, _ = init_canonical_project_state(tmp_path, data_storage="project")
@@ -469,7 +469,7 @@ class TestDoctorSchemaLayoutVersion:
         task_path = task_dir / "task.md"
         task_path.write_text("---\nobject_type: task\nslug: [\n---\n", encoding="utf-8")
 
-        result = inspect_v2_schema(tmp_path)
+        result = inspect_schema(tmp_path)
 
         assert not result["healthy"]
         assert any(str(task_path) in error for error in result["errors"])

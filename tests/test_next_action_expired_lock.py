@@ -9,7 +9,7 @@ import yaml
 from typer.testing import CliRunner
 
 from taskledger.cli import app
-from taskledger.storage.task_store import resolve_v2_paths, task_lock_path
+from taskledger.storage.task_store import resolve_taskledger_paths, task_lock_path
 from tests.support.builders import (
     create_approved_task,
     init_workspace,
@@ -24,7 +24,7 @@ def _json(output: str) -> dict:
 
 
 def _expire_lock(tmp: Path, task_id: str) -> dict:
-    lock_path = task_lock_path(resolve_v2_paths(tmp), task_id)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp), task_id)
     lock_payload = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
     lock_payload["expires_at"] = "2000-01-01T00:00:00+00:00"
     lock_path.write_text(

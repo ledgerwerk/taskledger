@@ -99,7 +99,7 @@ def _render_lock_show(payload: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
-def register_lock_v2_commands(app: typer.Typer) -> None:
+def register_lock_commands(app: typer.Typer) -> None:
     @app.command("show")
     def show_command(
         ctx: typer.Context,

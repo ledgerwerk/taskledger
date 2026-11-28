@@ -30,7 +30,7 @@ from taskledger.storage.task_store import (
     load_active_task_state_from_paths,
     load_lock_records_from_paths,
     resolve_task,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 
@@ -61,7 +61,7 @@ def _lock_payload(
     task_id: str,
     actor: ActorRef,
 ) -> dict[str, object]:
-    lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task_id))
+    lock = read_lock(task_lock_path(resolve_taskledger_paths(workspace_root), task_id))
     diagnostics = diagnose_lock(lock, task_id=task_id, current_actor=actor)
     run_id = lock.run_id if lock is not None else None
     stage = lock.stage if lock is not None else None
@@ -122,7 +122,9 @@ def _active_payload(
         if isinstance(next_action_payload, dict) and "active_stage" not in payload:
             payload["active_stage"] = next_action_payload.get("active_stage")
     if "active_stage" not in payload:
-        lock = read_lock(task_lock_path(resolve_v2_paths(workspace_root), task.id))
+        lock = read_lock(
+            task_lock_path(resolve_taskledger_paths(workspace_root), task.id)
+        )
         payload["active_stage"] = derive_active_stage(
             lock,
             list_runs(workspace_root, task.id),
@@ -178,7 +180,7 @@ def usage_payload(
     harness = resolve_harness(cwd=workspace_root, workspace_root=workspace_root)
     warnings: list[str] = []
 
-    paths = resolve_v2_paths(workspace_root)
+    paths = resolve_taskledger_paths(workspace_root)
     sidecars = load_sidecar_index(paths)
     all_tasks = list_task_summary_records(paths, visibility="visible")
     visible_tasks = (

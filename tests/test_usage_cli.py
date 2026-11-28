@@ -15,7 +15,7 @@ from taskledger.services.usage import usage_payload
 from taskledger.storage.locks import read_lock, update_lock
 from taskledger.storage.task_store import (
     list_handoffs,
-    resolve_v2_paths,
+    resolve_taskledger_paths,
     task_lock_path,
 )
 from tests.support.builders import (
@@ -130,7 +130,7 @@ def test_usage_reports_expired_lock_in_inbox(tmp_path: Path) -> None:
     )
     start_implementation(ws, task_id)
 
-    paths = resolve_v2_paths(ws)
+    paths = resolve_taskledger_paths(ws)
     lock_path = task_lock_path(paths, task_id)
     lock = read_lock(lock_path)
     assert lock is not None
