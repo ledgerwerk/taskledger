@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+from importlib.util import find_spec
 
 from taskledger import api
 from taskledger.command_inventory import COMMAND_DISPOSITIONS, COMMAND_METADATA
@@ -112,3 +113,13 @@ def test_supported_api_manifest_and_service_wrapper_boundaries() -> None:
     handoff_api = importlib.import_module("taskledger.api.handoff")
     handoff_service = importlib.import_module("taskledger.services.handoff")
     assert handoff_api.render_handoff is handoff_service.render_handoff
+
+
+def test_removed_source_intelligence_import_paths_are_absent() -> None:
+    for module_name in (
+        "taskledger.search",
+        "taskledger.api.search",
+        "taskledger.cli_search",
+        "taskledger.services.workspace_search",
+    ):
+        assert find_spec(module_name) is None, module_name

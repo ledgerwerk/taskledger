@@ -649,11 +649,17 @@ def test_cross_machine_first_task_mutation_recovers_local_state_without_init(
     stale_cache = before.paths.indexes_root / "stale-cache.json"
     stale_cache.write_text("stale\n", encoding="utf-8")
 
-    next_task = _create_task(project_b, "next durable task")
+    next_task = runner.invoke(
+        app, ["--root", str(project_b), "task", "create", "next durable task"]
+    )
+    assert next_task.exit_code == 0, next_task.stdout
+    assert "task-0002" in next_task.stdout
 
-    assert next_task.id == "task-0002"
     assert len(list_tasks(project_b)) == 2
     assert existing_task_file.read_bytes() == existing_task_bytes
+    doctor_result = runner.invoke(app, ["--root", str(project_b), "doctor"])
+    assert doctor_result.exit_code == 0, doctor_result.stdout
+    assert "healthy: true" in doctor_result.stdout.lower()
     after = load_project_context(project_b)
     assert (after.paths.runtime_root / ".ledger-project.toml").is_file()
     assert (after.paths.logs_root / ".ledger-project.toml").is_file()

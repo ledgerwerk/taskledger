@@ -13,22 +13,23 @@ participants:
 trigger:
   Developer creates a long-lived Git branch and runs taskledger ledger fork
   REF
-result: Each long-lived branch has its own isolated task ledger under .taskledger/ledgers/.
+result:
+  Legacy branch-scoped task state uses .taskledger/ledgers only for projects
+  without canonical Ledgercore registration.
 body_format: markdown
 kind: runtime
-version: 5
+version: 7
 ---
 
-**Trigger**: Developer creates a long-lived Git branch and runs `taskledger ledger fork REF`.
+This scenario describes legacy branch-scoped ledgers only. It applies to projects without canonical Ledgercore registration and is migration-era behavior, not the current storage model.
+
+**Trigger**: A developer in a legacy project runs `taskledger ledger fork REF` while preparing branch-local task state.
 
 **Flow**:
 
-1. `ledger fork feature-a` → Creates a new ledger directory under `.taskledger/ledgers/feature-a/`
-2. Commits the updated `taskledger.toml` (with new `ledger_ref`) with the branch work
-3. Default commands now read/write only the current ledger under `.taskledger/ledgers/<ledger_ref>/`
-4. Tasks in different ledgers are isolated; duplicate logical task IDs are expected across ledgers
-5. `ledger adopt --from feature-a task-0030` copies a branch-local task into the current ledger when merging
+1. The legacy command records the selected ledger in root `taskledger.toml` and creates branch-scoped state under `.taskledger/ledgers/<ledger_ref>/`.
+2. Default legacy commands read and write only the selected branch ledger.
+3. Duplicate logical task IDs can exist in separate legacy ledgers.
+4. `taskledger ledger adopt` copies a selected task into the current legacy ledger when needed.
 
-**Result**: Each long-lived branch has its own isolated task ledger. The active ledger is determined by `ledger_ref` in `taskledger.toml`.
-
-**Key source**: `taskledger/cli_ledger.py`, `taskledger/storage/ledger_config.py`, `taskledger/storage/task_store.py`.
+**Result**: This legacy layout is an explicit migration input. Canonical projects instead use `.ledger/ledger.toml`, `.ledger/taskledger/config.toml`, and Ledgercore-resolved mounts; they do not create or use the legacy paths.

@@ -12,7 +12,7 @@ environment: development
 maps_building_blocks: []
 body_format: markdown
 kind: deploy
-version: 2
+version: 3
 ---
 
 **Node**: Developer workstation or CI runner.
@@ -21,14 +21,23 @@ version: 2
 
 - Python 3.10+
 - taskledger (pip installed)
-- Host project with `taskledger.toml` config
+- Host project registered with Ledgercore
+
+**Canonical project configuration**:
+
+- `.ledger/ledger.toml` identifies the Ledgercore project and its mounts
+- `.ledger/taskledger/config.toml` contains Taskledger configuration
+- `.ledger/ledger.local.toml` is an optional machine-local override
 
 **Storage**:
 
-- `.taskledger/` directory in project root (Markdown and YAML front matter files)
-- `task_sidecars.json` summary index under `.taskledger/ledgers/<ledger_ref>/`
-- Project config at `taskledger.toml`
+- Taskledger durable Markdown records use the Ledgercore-resolved `data` mount
+- Rebuildable task and sidecar indexes use the resolved cache `indexes` mount
+- `runtime` and `logs` are separate resolved mounts for local runtime state and diagnostics
+- Physical mount paths are resolved by Ledgercore rather than fixed by Taskledger
 
-**Network**: None required.
+Root `taskledger.toml` and `.taskledger/` are legacy migration inputs, not the current deployment layout.
+
+**Network**: None required for normal local operation.
 
 **Installation**: `pip install taskledger` or `pip install -e .` from source. Single entry point: `taskledger` CLI.

@@ -31,6 +31,23 @@ indexes are derived caches and may be rebuilt. Ledgercore resolves the durable
 `data`, checkout-local `runtime`, diagnostic `logs`, and rebuildable `indexes`
 mounts. Local machine overrides live in `.ledger/ledger.local.toml`.
 
+## Deferred imports and SCC policy
+
+The strict architecture gate requires zero eager multi-module SCCs, no layer violations,
+and no module or function size violations. The function-scope import budget is 504.
+The current count is 503, with one import of headroom.
+
+One all-scope multi-module SCC remains across storage, migration, and opaque-reference
+support. Its 35 function-scope internal edges are listed with per-edge rationales in
+`scripts/check_architecture.py`. These imports defer operation-specific work such as
+migration, cache bootstrap and rebuild, project-context resolution, derived-index
+updates, and resource-reference parsing. They are not a general exemption for imports
+that only hide architectural coupling.
+
+The strict checker rejects any new function-scope edge inside a multi-module SCC
+unless it is explicitly reviewed and given a rationale. The eager import graph must
+continue to have zero multi-module SCCs.
+
 ## Lifecycle flow
 
 `plan start` opens planning. `plan guidance`, `plan template`, and `plan check`

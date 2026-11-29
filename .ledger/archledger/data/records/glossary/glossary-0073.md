@@ -12,7 +12,7 @@ definition:
   sequential worker steps.
 body_format: markdown
 kind: glossary
-version: 3
+version: 4
 ---
 
-An optional advisory overlay configured in `taskledger.toml` that guides fresh-context handoffs through a sequence of worker steps (for example `planner`, `tester`, `implementer`, `reviewer`). Worker pipelines do not override lifecycle gates; they are advisory workflow guidance. Configured via `taskledger/storage/worker_pipeline_config.py` and surfaced through `taskledger pipeline show` and the `worker_pipeline` block in `taskledger next-action`.
+An optional advisory overlay that guides fresh-context handoffs through a sequence of worker steps (for example, `planner`, `tester`, `implementer`, and `reviewer`). Worker pipelines do not override lifecycle gates. For canonical projects, configuration is stored in `.ledger/taskledger/config.toml`; legacy root `taskledger.toml` settings are migration input only. The feature is implemented by `taskledger/storage/worker_pipeline_config.py` and surfaced through `taskledger pipeline show` and the `worker_pipeline` block in `taskledger next-action`.

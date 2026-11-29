@@ -15,7 +15,7 @@ risks: []
 tags: []
 body_format: markdown
 kind: block
-version: 2
+version: 3
 ---
 
-Stable Python function wrappers under `taskledger/api/` that mirror the CLI surface for programmatic use. Each module (tasks, plans, handoff, locks, task runs, sync, reviews, search, etc.) exposes functions that accept workspace paths and return dictionaries matching the JSON output shape. The API layer calls Services directly.
+Stable Python function wrappers under `taskledger/api/` expose the explicitly supported public API for programmatic task management. API modules provide task, planning, question, run, review, lock, handoff, introduction, release-boundary, storage, configuration, sync, repair, and maintenance operations. Their functions accept workspace paths and return structured Python values corresponding to the public API contracts. The API layer calls Services directly; removed source-intelligence operations are not part of the current API.

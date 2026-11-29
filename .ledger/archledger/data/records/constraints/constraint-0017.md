@@ -10,7 +10,7 @@ category: technical
 impact: State is file-based; query performance depends on index rebuilds.
 body_format: markdown
 kind: constraint
-version: 3
+version: 4
 ---
 
-All durable state is stored as Markdown files with YAML front matter in `.taskledger/`. This makes state human-readable, diffable in Git, and inspectable without taskledger. The trade-off is that query performance depends on file scanning and `task_sidecars.json` summary index rebuilding rather than a database engine. The sidecar index is maintained in place by per-task sidecar writes and rebuilt from canonical records on miss.
+Canonical task state is stored as Markdown records with YAML front matter in the Ledgercore-resolved Taskledger `data` mount, organized by the Taskledger ledger and task-bundle layout. This keeps state human-readable and diffable without tying the architecture to a checkout-local storage path. Rebuildable task and sidecar indexes live in the resolved cache `indexes` mount and can be reconstructed from canonical records. Query performance therefore depends on file scanning and derived-index rebuilding rather than a database engine.

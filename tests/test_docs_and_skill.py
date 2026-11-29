@@ -591,3 +591,66 @@ def test_identity_recovery_runbook_is_backup_first_and_readio_scoped() -> None:
         "was accessed or changed" in runbook
     )
     assert "do not discover, access, or mutate that external ledger" in skill
+
+
+def test_active_architecture_is_canonical() -> None:
+    archledger_root = ROOT / ".ledger" / "archledger" / "data"
+    source_paths = [
+        *sorted((archledger_root / "profiles" / "arc42" / "sections").glob("*.md")),
+        *sorted((archledger_root / "records").rglob("*.md")),
+    ]
+    active_records: list[str] = []
+    for path in source_paths:
+        content = path.read_text(encoding="utf-8")
+        parts = content.split("---", 2)
+        if len(parts) != 3:
+            continue
+        if re.search(r"(?m)^status:\s*(?:accepted|proposed)\s*$", parts[1]):
+            active_records.append(content)
+
+    source_text = "\n".join(active_records)
+    architecture = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    combined = f"{source_text}\n{architecture}"
+    stale_claims = (
+        "The system boundary is the `.taskledger/` directory",
+        (
+            "All durable state is stored as Markdown files with YAML "
+            "front matter in `.taskledger/`"
+        ),
+        "`taskledger init` creates `taskledger.toml` and `.taskledger/`",
+        "search/symbol operations",
+        "`taskledger/api/search.py`",
+        "full-text search use pure-Python implementations",
+        "worker-pipeline configuration in `taskledger.toml`",
+        "events/` directory under `.taskledger/ledgers/",
+        "JSON index files under `.taskledger/indexes/`",
+        (
+            "Each long-lived branch has its own isolated task ledger under "
+            ".taskledger/ledgers/."
+        ),
+    )
+    for claim in stale_claims:
+        assert claim not in combined, claim
+
+    assert "`.ledger/ledger.toml`" in source_text
+    assert "`.ledger/taskledger/config.toml`" in source_text
+    assert "Ledgercore-resolved" in architecture
+
+
+def test_documentation_freshness_uses_canonical_documentledger_layout() -> None:
+    freshness = (ROOT / "docs" / "documentation_freshness.md").read_text(
+        encoding="utf-8"
+    )
+    assert ".ledger/documentledger/config.toml" in freshness
+    assert ".ledger/documentledger/data/" in freshness
+    assert "documentledger finish" in freshness
+    assert (
+        "Root-level `.documentledger.toml` and `.documentledger/` are not "
+        "the canonical configuration or state locations"
+    ) in freshness
+
+
+def test_release_checklist_uses_a_version_neutral_package_variable() -> None:
+    checklist = (ROOT / "docs" / "release_checklist.md").read_text(encoding="utf-8")
+    assert ': "${VERSION:?Set VERSION to the intended package version}"' in checklist
+    assert not re.search(r"(?m)^\s*VERSION\s*=\s*(?:v)?\d+\.\d+", checklist)

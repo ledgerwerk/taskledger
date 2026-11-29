@@ -50,3 +50,18 @@ def test_init_json_initializes_default_storage(tmp_path: Path) -> None:
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
     assert payload["result"]["kind"] == "taskledger_init"
+    assert (workspace / ".ledger" / "ledger.toml").is_file()
+    assert (workspace / ".ledger" / "taskledger" / "config.toml").is_file()
+    assert not (workspace / ".taskledger").exists()
+    assert not (workspace / ".taskledger.toml").exists()
+    assert not (workspace / "taskledger.toml").exists()
+
+    created = CliRunner().invoke(
+        app, ["--root", str(workspace), "task", "create", "First task"]
+    )
+    assert created.exit_code == 0, created.stdout
+    assert "task-0001" in created.stdout
+
+    doctor = CliRunner().invoke(app, ["--root", str(workspace), "doctor"])
+    assert doctor.exit_code == 0, doctor.stdout
+    assert "healthy: true" in doctor.stdout.lower()

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from taskledger.errors import LaunchError
+from taskledger.timeutils import utc_now_iso
 
 
 @dataclass(slots=True, frozen=True)
@@ -21,8 +22,6 @@ class WorkspaceSnapshot:
 def capture_workspace_snapshot(workspace_root: Path) -> WorkspaceSnapshot:
     """Best-effort capture of the current workspace git state."""
     import hashlib
-
-    from taskledger.timeutils import utc_now_iso
 
     root = git_root(workspace_root)
     if root is None:

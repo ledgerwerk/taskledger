@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 
 from scripts.check_architecture import (
+    DEFERRED_SCC_EDGE_RATIONALES,
     MAX_FUNCTION_SCOPE_IMPORTS,
     _ImportVisitor,
     _strict_violations,
@@ -42,6 +43,37 @@ if TYPE_CHECKING:
     assert visitor.edges == {"pkg.eager", "pkg.deferred", "pkg.types"}
     assert visitor.eager_edges == {"pkg.eager"}
     assert len(visitor.function_imports) == 1
+
+
+def test_deferred_scc_edges_have_explicit_rationales() -> None:
+    report = analyze()
+    approved_edges = {
+        (f"taskledger.{source}", f"taskledger.{target}"): rationale
+        for source, targets in DEFERRED_SCC_EDGE_RATIONALES.items()
+        for target, rationale in targets.items()
+    }
+    observed_edges = set(report["deferred_scc_edges"])
+
+    assert observed_edges
+    assert observed_edges <= set(approved_edges)
+    assert all(approved_edges[edge].strip() for edge in observed_edges)
+    assert all(
+        rationale.strip()
+        for targets in DEFERRED_SCC_EDGE_RATIONALES.values()
+        for rationale in targets.values()
+    )
+
+    report_with_unreviewed_edge = {
+        **report,
+        "deferred_scc_edges": [
+            *report["deferred_scc_edges"],
+            ("taskledger.storage.index_cache", "taskledger.services.unreviewed"),
+        ],
+    }
+    assert any(
+        "unreviewed deferred imports" in violation
+        for violation in _strict_violations(report_with_unreviewed_edge)
+    )
 
 
 def test_architecture_report_captures_import_and_size_baseline() -> None:

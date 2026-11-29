@@ -23,12 +23,12 @@ related_adrs:
   - adr-0051
 body_format: markdown
 kind: strategy
-version: 5
+version: 6
 ---
 
 ## Strategy
 
-The codebase is organized into five layers with target dependency direction: CLI (`taskledger/cli*.py`) -> API (`taskledger/api/`) -> Services (`taskledger/services/`) -> Domain (`taskledger/domain/`) + Storage (`taskledger/storage/`). The Domain layer has no I/O dependencies. Storage owns canonical taskledger persistence and atomic record I/O, delegating low-level primitives (atomic writes, JSON I/O, YAML I/O, front matter parsing, cross-ledger ref parsing) to `ledgercore`. Other layers may perform bounded filesystem operations for external inputs and outputs (reports, Git sync, search, CLI file arguments). CLI should prefer API wrappers for public workflows, but current sanctioned exceptions are tracked in `tests/test_service_boundaries.py`.
+The codebase is organized into five layers with target dependency direction: CLI (`taskledger/cli*.py`) -> API (`taskledger/api/`) -> Services (`taskledger/services/`) -> Domain (`taskledger/domain/`) + Storage (`taskledger/storage/`). The Domain layer has no I/O dependencies. Storage owns canonical Taskledger persistence and atomic record I/O, delegating low-level primitives (atomic writes, JSON I/O, YAML I/O, front matter parsing, cross-ledger ref parsing) to `ledgercore`. Other layers may perform bounded filesystem operations for external inputs and outputs such as reports, Git sync, and CLI file arguments. CLI should prefer API wrappers for public workflows, but current sanctioned exceptions are tracked in `tests/test_service_boundaries.py`.
 
 ## Trade-offs
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from taskledger.domain.models import PlanRecord
+from taskledger.domain.models import PlanRecord, TaskTodo
 from taskledger.domain.states import EXIT_CODE_BAD_INPUT
 from taskledger.errors import LaunchError
 from taskledger.storage.task_store import resolve_taskledger_paths
@@ -89,7 +89,6 @@ def _editable_front_matter(plan: PlanRecord) -> dict[str, object]:
 
 
 def _todo_payload(todo: object) -> dict[str, object]:
-    from taskledger.domain.models import TaskTodo
 
     if not isinstance(todo, TaskTodo):
         raise TypeError("todo must be TaskTodo")

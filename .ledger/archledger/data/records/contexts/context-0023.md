@@ -16,7 +16,7 @@ channels:
   - in_process_python_imports
 body_format: markdown
 kind: context
-version: 8
+version: 9
 ---
 
-Python code imports from `taskledger.api.*` modules to manage tasks programmatically. The API layer (`taskledger/api/tasks.py`, `taskledger/api/plans.py`, `taskledger/api/task_runs.py`, `taskledger/api/locks.py`, `taskledger/api/handoff.py`, `taskledger/api/sync.py`, `taskledger/api/reviews.py`, `taskledger/api/search.py`, `taskledger/api/storage.py`, `taskledger/api/config.py`, `taskledger/api/introductions.py`, `taskledger/api/releases.py`, `taskledger/api/questions.py`, `taskledger/api/project.py`) provides function wrappers that mirror CLI operations without subprocess overhead. Returned dictionaries match the JSON output shape.
+Python code imports the explicitly supported `taskledger.api.*` modules to manage tasks programmatically. The public API covers task lifecycle, plans, task runs, locks, handoffs, sync, reviews, storage, configuration, introductions, release boundaries, questions, project setup, repair, and maintenance. These wrappers provide in-process access without CLI subprocess overhead, and returned dictionaries follow the documented API contracts. Removed source-intelligence modules are not part of the current API.

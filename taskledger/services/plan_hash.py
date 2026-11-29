@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from taskledger.domain.models import PlanRecord
+from taskledger.storage.common import content_hash as lc_content_hash
 
 
 def approved_plan_content_hash(plan: PlanRecord) -> str:
@@ -16,7 +17,6 @@ def approved_plan_content_hash(plan: PlanRecord) -> str:
         "todos": [item.to_dict() for item in plan.todos],
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    from taskledger.storage.common import content_hash as lc_content_hash
 
     result = lc_content_hash(canonical)
     assert result is not None

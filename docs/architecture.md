@@ -1,6 +1,6 @@
 ---
 title: "Architecture Documentation"
-version: 9
+version: 11
 generator: "archledger 0.4.0"
 arc42_template_version: "9.0-EN"
 ---
@@ -67,10 +67,10 @@ Taskledger operates under several fixed constraints that shape its architecture:
 
 - **Python 3.10+ with minimal ledgercore-backed dependencies**
   - Impact: Limits runtime to Python 3.10+ with three dependencies; no database or native extensions.
-  - Notes: Runtime dependencies are limited to `typer`, `click`, `PyYAML`, `tomli` (Python <3.11 only), and `ledgercore` (for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). This constraint ensures easy installation in constrained environments (CI, containers, Termux) and avoids dependency conflicts with host projects. The trade-off is that features like full-text search use pure-Python implementations rather than native libraries.
+  - Notes: Runtime dependencies are limited to `typer`, `click`, `PyYAML`, `tomli` (Python <3.11 only), and `ledgercore` (for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). This constraint supports installation in CI, containers, and other constrained environments while avoiding dependency conflicts with host projects. Taskledger manages task state without a database or native extensions; source-search functionality is outside the current product boundary.
 - **File-system canonical storage with sidecar summary index**
   - Impact: State is file-based; query performance depends on index rebuilds.
-  - Notes: All durable state is stored as Markdown files with YAML front matter in `.taskledger/`. This makes state human-readable, diffable in Git, and inspectable without taskledger. The trade-off is that query performance depends on file scanning and `task_sidecars.json` summary index rebuilding rather than a database engine. The sidecar index is maintained in place by per-task sidecar writes and rebuilt from canonical records on miss.
+  - Notes: Canonical task state is stored as Markdown records with YAML front matter in the Ledgercore-resolved Taskledger `data` mount, organized by the Taskledger ledger and task-bundle layout. This keeps state human-readable and diffable without tying the architecture to a checkout-local storage path. Rebuildable task and sidecar indexes live in the resolved cache `indexes` mount and can be reconstructed from canonical records. Query performance therefore depends on file scanning and derived-index rebuilding rather than a database engine.
 - **CLI-first with machine-readable JSON output**
   - Impact: JSON envelope shape and exit codes are public API contracts; breaking changes require version bumps.
   - Notes: The CLI is the primary interface. Every command supports `--json` for machine-readable output with a stable envelope shape (`ok`, `command`, `result_type`, `result`, `events`, `warnings`) and deterministic exit codes. This enables agent harnesses and CI pipelines to consume output programmatically without parsing human text.
@@ -80,14 +80,7 @@ Taskledger operates under several fixed constraints that shape its architecture:
 
 # Context and Scope
 
-Taskledger operates as a self-contained tool within a software development project. It interacts with four categories of external actors:
-
-1. **Agent harnesses** (pi, codex, chatgpt, and similar) invoke taskledger CLI commands to create tasks, propose plans, log implementation changes, run validation checks, and manage handoffs. They consume `--json` output.
-2. **Human developers** use the CLI directly in terminals for task creation, plan review, approval, lock management, and inspection (`status`, `context`, `next-action`, `doctor`, `monitor`).
-3. **CI systems** may invoke taskledger for status checks, validation, snapshot/export operations, and `taskledger trace` bundles.
-4. **Python library consumers** import from `taskledger.api.*` to programmatically manage tasks without the CLI subprocess.
-
-The system boundary is the `.taskledger/` directory and the `taskledger.toml` config file at the project root. Everything inside `.taskledger/` is taskledger-owned state. Everything outside is the host project source code. Taskledger does not depend on any external services, databases, or network endpoints. It reads the host project file system for search/symbol operations but does not modify files outside `.taskledger/`.
+Taskledger operates within a software development project registered by Ledgercore. The canonical project manifest is `.ledger/ledger.toml`, with Taskledger configuration at `.ledger/taskledger/config.toml`; Ledgercore resolves the Taskledger `data`, `runtime`, `logs`, and `indexes` mounts. These logical mounts, rather than a checkout-local directory boundary, identify Taskledger-owned state. Root `taskledger.toml` and `.taskledger/` are legacy migration inputs only. Taskledger does not depend on external services, databases, or network endpoints. It manages task state and opaque references, and does not provide source search or symbol-analysis operations.
 
 ## Business Context
 
@@ -138,7 +131,7 @@ Key architectural choices:
 
 ## Strategy
 
-The codebase is organized into five layers with target dependency direction: CLI (`taskledger/cli*.py`) -> API (`taskledger/api/`) -> Services (`taskledger/services/`) -> Domain (`taskledger/domain/`) + Storage (`taskledger/storage/`). The Domain layer has no I/O dependencies. Storage owns canonical taskledger persistence and atomic record I/O, delegating low-level primitives (atomic writes, JSON I/O, YAML I/O, front matter parsing, cross-ledger ref parsing) to `ledgercore`. Other layers may perform bounded filesystem operations for external inputs and outputs (reports, Git sync, search, CLI file arguments). CLI should prefer API wrappers for public workflows, but current sanctioned exceptions are tracked in `tests/test_service_boundaries.py`.
+The codebase is organized into five layers with target dependency direction: CLI (`taskledger/cli*.py`) -> API (`taskledger/api/`) -> Services (`taskledger/services/`) -> Domain (`taskledger/domain/`) + Storage (`taskledger/storage/`). The Domain layer has no I/O dependencies. Storage owns canonical Taskledger persistence and atomic record I/O, delegating low-level primitives (atomic writes, JSON I/O, YAML I/O, front matter parsing, cross-ledger ref parsing) to `ledgercore`. Other layers may perform bounded filesystem operations for external inputs and outputs such as reports, Git sync, and CLI file arguments. CLI should prefer API wrappers for public workflows, but current sanctioned exceptions are tracked in `tests/test_service_boundaries.py`.
 
 ## Trade-offs
 
@@ -264,7 +257,7 @@ Source refs: `taskledger/cli.py`, `taskledger/cli_common.py`, `taskledger/comman
 **Interfaces:**
 **Location:**
 
-Stable Python function wrappers under `taskledger/api/` that mirror the CLI surface for programmatic use. Each module (tasks, plans, handoff, locks, task runs, sync, reviews, search, etc.) exposes functions that accept workspace paths and return dictionaries matching the JSON output shape. The API layer calls Services directly.
+Stable Python function wrappers under `taskledger/api/` expose the explicitly supported public API for programmatic task management. API modules provide task, planning, question, run, review, lock, handoff, introduction, release-boundary, storage, configuration, sync, repair, and maintenance operations. Their functions accept workspace paths and return structured Python values corresponding to the public API contracts. The API layer calls Services directly; removed source-intelligence operations are not part of the current API.
 
 #### Services Layer
 
@@ -342,19 +335,16 @@ The runtime view traces the main operational scenarios through the system:
 
 ## Editable plan input preflight
 
-**Trigger**: Agent or user edits a plan file and runs `taskledger plan check` and `taskledger plan upsert`.
+**Trigger**: An agent or user edits a plan file and runs `taskledger plan check` and `taskledger plan upsert`.
 
 **Flow**:
 
-1. `plan check --file plan.md` -> Pure preflight parser in `taskledger/services/plan_input.py` returns a `plan_input_check` payload with `passed`, indexed `issues`, and parsed counts. No state mutation.
-2. Worker-pipeline configuration in `taskledger.toml` is consulted to validate `worker_step` todo tags when present.
+1. `plan check --file plan.md` runs the pure preflight parser in `taskledger/services/plan_input.py`, returning indexed issues and parsed counts without mutating state.
+2. For canonical projects, worker-pipeline settings are read from `.ledger/taskledger/config.toml` and validate `worker_step` todo tags when configured. Legacy root configuration is read only through explicit migration compatibility.
 3. `plan upsert --file plan.md` (or `--from-answers`) runs the same parser, persists the plan as a `PlanRecord`, and materializes todos.
-4. `plan lint --version N` runs structural lint over the proposed plan body and front matter.
-5. `plan review --version N` renders the approval brief used by the user-only approval command.
+4. `plan lint --version N` checks plan structure; `plan review --version N` renders the approval brief.
 
-**Result**: Plan is persisted with no parse errors, no lint errors, and no stale answers. Approval can proceed.
-
-**Key source**: `taskledger/services/plan_input.py`, `taskledger/services/plan_lint.py`, `taskledger/services/plan_review.py`, `taskledger/cli_plan.py`.
+**Result**: A valid plan is persisted without parse errors or stale answers, ready for explicit user approval.
 
 ## Doctor integrity check
 
@@ -362,19 +352,18 @@ The runtime view traces the main operational scenarios through the system:
 
 ## Branch-scoped ledger selection and fork
 
-**Trigger**: Developer creates a long-lived Git branch and runs `taskledger ledger fork REF`.
+This scenario describes legacy branch-scoped ledgers only. It applies to projects without canonical Ledgercore registration and is migration-era behavior, not the current storage model.
+
+**Trigger**: A developer in a legacy project runs `taskledger ledger fork REF` while preparing branch-local task state.
 
 **Flow**:
 
-1. `ledger fork feature-a` → Creates a new ledger directory under `.taskledger/ledgers/feature-a/`
-2. Commits the updated `taskledger.toml` (with new `ledger_ref`) with the branch work
-3. Default commands now read/write only the current ledger under `.taskledger/ledgers/<ledger_ref>/`
-4. Tasks in different ledgers are isolated; duplicate logical task IDs are expected across ledgers
-5. `ledger adopt --from feature-a task-0030` copies a branch-local task into the current ledger when merging
+1. The legacy command records the selected ledger in root `taskledger.toml` and creates branch-scoped state under `.taskledger/ledgers/<ledger_ref>/`.
+2. Default legacy commands read and write only the selected branch ledger.
+3. Duplicate logical task IDs can exist in separate legacy ledgers.
+4. `taskledger ledger adopt` copies a selected task into the current legacy ledger when needed.
 
-**Result**: Each long-lived branch has its own isolated task ledger. The active ledger is determined by `ledger_ref` in `taskledger.toml`.
-
-**Key source**: `taskledger/cli_ledger.py`, `taskledger/storage/ledger_config.py`, `taskledger/storage/task_store.py`.
+**Result**: This legacy layout is an explicit migration input. Canonical projects instead use `.ledger/ledger.toml`, `.ledger/taskledger/config.toml`, and Ledgercore-resolved mounts; they do not create or use the legacy paths.
 
 ## Implementation workspace snapshot lifecycle
 
@@ -394,21 +383,16 @@ The runtime view traces the main operational scenarios through the system:
 
 ## Git sync workflow for shared state
 
-**Trigger**: Developer runs `taskledger sync git init` to set up an external sync repo.
+**Trigger**: A developer configures Git synchronization for a shared Taskledger state store.
 
 **Flow**:
 
-1. `sync git init` → Moves or copies `.taskledger/` content into a dedicated Git repository, updates `taskledger.toml` with `external_dir`
-2. `sync preflight` → Checks that no active locks would conflict with a sync operation
-3. `sync git commit --message "..."` → Commits current state to the sync repo
-4. `sync git export-local` / `sync git import-local` → Exchanges state between the sync repo and the project
-5. `sync git status` → Shows working tree status of the sync repo
-6. `sync git paths` → Shows resolved paths for the sync repo and project
-7. `cd "$(taskledger sync git cd)"` → Opens a shell in the sync repo directory for manual Git operations
+1. `taskledger sync git init` configures a Git-backed repository for the Ledgercore-resolved Taskledger `data` mount, with an optional explicit repository and project path.
+2. `sync git status` and `sync git paths` inspect the resolved data location and repository state.
+3. `sync git pull` and `sync git push` exchange the durable data mount through user-controlled Git operations.
+4. `runtime`, `logs`, and cache `indexes` are not part of the canonical durable-data sync; indexes are rebuildable from data.
 
-**Result**: Taskledger state is stored in a separate Git repository that can be versioned and shared manually. The design intentionally avoids automated push/pull to prevent merge conflicts — users run `git push`/`git pull` directly in the sync repo.
-
-**Key source**: `taskledger/services/git_sync.py`, `taskledger/cli_sync.py`, `taskledger/api/sync.py`.
+**Result**: Shared task data follows the canonical Ledgercore mount layout. The physical path is resolved by Ledgercore, not by root `taskledger.toml` or a `.taskledger/` directory. Users control Git network operations; Taskledger does not automate push or pull.
 
 ## Migration, reindex, and doctor interaction
 
@@ -436,10 +420,10 @@ The runtime view traces the main operational scenarios through the system:
 Taskledger is a single-node, file-system-based tool. Deployment consists of:
 
 - **Installation**: `pip install taskledger` (PyPI) or local `pip install -e .`
-- **Project initialization**: `taskledger init` creates `taskledger.toml` and `.taskledger/` in the project root
-- **Runtime**: The CLI runs as a Python process, reading and writing the project `.taskledger/` directory. No daemon, no server.
-- **CI integration**: taskledger commands can be run in CI pipelines for status checks, validation, snapshot and export operations, and `taskledger trace` bundles
-- **Agent integration**: Agent harnesses invoke taskledger CLI commands as subprocess calls
+- **Project initialization**: `taskledger init` registers or initializes the Ledgercore project at `.ledger/ledger.toml` and the Taskledger configuration at `.ledger/taskledger/config.toml`; canonical initialization does not create root `taskledger.toml` or `.taskledger/`
+- **Runtime**: The CLI runs as a Python process and reads or writes through Ledgercore-resolved Taskledger mounts. There is no daemon or server.
+- **CI integration**: Taskledger commands can be run in CI pipelines for status checks, validation, snapshot and export operations, and trace bundles
+- **Agent integration**: Agent harnesses invoke Taskledger CLI commands as subprocess calls
 
 ## Local development deployment
 
@@ -449,15 +433,24 @@ Taskledger is a single-node, file-system-based tool. Deployment consists of:
 
 - Python 3.10+
 - taskledger (pip installed)
-- Host project with `taskledger.toml` config
+- Host project registered with Ledgercore
+
+**Canonical project configuration**:
+
+- `.ledger/ledger.toml` identifies the Ledgercore project and its mounts
+- `.ledger/taskledger/config.toml` contains Taskledger configuration
+- `.ledger/ledger.local.toml` is an optional machine-local override
 
 **Storage**:
 
-- `.taskledger/` directory in project root (Markdown and YAML front matter files)
-- `task_sidecars.json` summary index under `.taskledger/ledgers/<ledger_ref>/`
-- Project config at `taskledger.toml`
+- Taskledger durable Markdown records use the Ledgercore-resolved `data` mount
+- Rebuildable task and sidecar indexes use the resolved cache `indexes` mount
+- `runtime` and `logs` are separate resolved mounts for local runtime state and diagnostics
+- Physical mount paths are resolved by Ledgercore rather than fixed by Taskledger
 
-**Network**: None required.
+Root `taskledger.toml` and `.taskledger/` are legacy migration inputs, not the current deployment layout.
+
+**Network**: None required for normal local operation.
 
 **Installation**: `pip install taskledger` or `pip install -e .` from source. Single entry point: `taskledger` CLI.
 
@@ -469,9 +462,9 @@ Cross-cutting concerns that span multiple layers:
 - **JSON output envelope**: All CLI commands emit a consistent JSON envelope with `ok`, `command`, `result_type`, `result`, `events`, and `warnings` fields when `--json` is passed. Error envelopes add `code`, `message`, `details`, and `remediation`.
 - **YAML front matter serialization**: All canonical records use YAML front matter (`---` delimited) for metadata and Markdown for body. Serialization and deserialization live in `taskledger/storage/frontmatter.py`, backed by `ledgercore`.
 - **Atomic file writes**: All file writes go through `ledgercore` atomic primitives (temp file, flush, fsync, `os.replace`, directory fsync) to prevent corruption.
-- **Action and event logging (default-on)**: Mutations append immutable `TaskEvent` records to the ledger-level `events/` directory under `.taskledger/ledgers/<ledger_ref>/`. Action and event logging is enabled by default; set `[event_logging] enabled = false` to disable new records. Existing records remain readable. Source: `taskledger/storage/events.py`, `taskledger/services/task_events.py`, `taskledger/domain/event.py`.
+- **Action and event logging (default-on)**: Mutations append immutable `TaskEvent` records to the ledger-level `events/` collection in the Ledgercore-resolved Taskledger `data` mount. Action and event logging is enabled by default; set `[event_logging] enabled = false` in `.ledger/taskledger/config.toml` to disable new records for a canonical project. Existing records remain readable. Source: `taskledger/storage/events.py`, `taskledger/services/task_events.py`, `taskledger/domain/event.py`.
 - **Exit code taxonomy**: Errors map to stable exit codes (0=success, 1=generic, 2=bad input, 3=workflow rejection, 4=lock conflict, 5=missing, 6=storage, 7=validation failed).
-- **Opaque cross-ledger references**: Task refs, plan versions, file links, and handoff targets remain opaque strings. Taskledger does not interpret ledgercore global refs, archledger IDs, SpecWeave feature paths, or other external system identifiers.
+- **Opaque cross-ledger references**: Task refs, plan versions, file links, and handoff targets remain opaque strings. Taskledger does not interpret ledgercore global refs, Archledger IDs, SpecWeave feature paths, or other external system identifiers.
 - **Read-model reuse**: `view`, `status`, `tree`, and `monitor` commands consume service-level read models. These presentations are read-only and do not bypass lifecycle services.
 - **Editable plan input**: `taskledger plan check` is a pure preflight parser in `taskledger/services/plan_input.py`. It rejects malformed YAML, normalizes the `description` alias to `text`, and surfaces indexed issues before any plan upsert. `plan lint` runs additional structural checks; `plan review` renders the approval brief.
 
@@ -493,7 +486,7 @@ All file writes go through `atomic_write_text` (temp file, flush, fsync, `os.rep
 
 ## Append-only event log
 
-Mutations append an immutable `TaskEvent` record to the ledger-level `events/` directory under `.taskledger/ledgers/<ledger_ref>/`. Action and event logging is enabled by default; set `[event_logging] enabled = false` in `taskledger.toml` to disable new event records. Existing records remain readable regardless of the setting. Events are never modified or deleted. Each event has a deterministic ID, name (for example `task.created`, `plan.approved`, `lock.acquired`, `validation.check.logged`, `code_review.recorded`, `implementation.snapshot.refreshed`), timestamp, and actor metadata. Events support audit trails, monitor activity, handoff context, and `task transcript` output. Duplicate event detection prevents re-appending on retry. Source: `taskledger/storage/events.py`, `taskledger/services/task_events.py`, `taskledger/services/agent_logging.py`, `taskledger/services/agent_transcripts.py`, `taskledger/domain/event.py`.
+Mutations append immutable `TaskEvent` records to the ledger-level `events/` collection in the Ledgercore-resolved Taskledger `data` mount. Event logging is enabled by default; set `[event_logging] enabled = false` in `.ledger/taskledger/config.toml` to disable new records for a canonical project. Legacy root configuration is migration input only. Existing records remain readable regardless of the setting. Events are never modified or deleted. Each event has a deterministic ID, name (for example, `task.created`, `plan.approved`, `lock.acquired`, `validation.check.logged`, `code_review.recorded`, and `implementation.snapshot.refreshed`), timestamp, and actor metadata. Events support audit trails, monitor activity, handoff context, and `task transcript` output. Duplicate event detection prevents re-appending on retry. Source: `taskledger/storage/events.py`, `taskledger/services/task_events.py`, `taskledger/services/agent_logging.py`, `taskledger/services/agent_transcripts.py`, `taskledger/domain/event.py`.
 
 ## Exit code taxonomy
 
@@ -501,11 +494,11 @@ Stable exit codes for CLI and error classification: 0 (success), 1 (generic fail
 
 ## Editable plan input preflight
 
-Editable plan input is a preflight parser in `taskledger/services/plan_input.py`. It accepts YAML front matter with `goal`, `files`, `test_commands`, `expected_outputs`, `acceptance_criteria`, and `todos`, plus optional `generation_reason` and waiver reason fields. Criterion `description` is normalized to `text` as a compatibility alias. Worker-pipeline configuration in `taskledger.toml` validates `worker_step` todo tags. `taskledger plan check --file plan.md` returns a `plan_input_check` payload with `passed`, `summary`, indexed `issues`, and parsed counts. `plan upsert` consumes the same parser; `plan lint` runs additional structural checks; `plan review` renders the approval brief.
+Editable plan input is a preflight parser in `taskledger/services/plan_input.py`. It accepts YAML front matter with `goal`, `files`, `test_commands`, `expected_outputs`, `acceptance_criteria`, and `todos`, plus optional `generation_reason` and waiver reason fields. Criterion `description` is normalized to `text` as a compatibility alias. For canonical projects, worker-pipeline configuration in `.ledger/taskledger/config.toml` validates `worker_step` todo tags. `taskledger plan check --file plan.md` returns a `plan_input_check` payload with `passed`, `summary`, indexed `issues`, and parsed counts. `plan upsert` consumes the same parser; `plan lint` runs additional structural checks; `plan review` renders the approval brief.
 
 ## Implementation workspace snapshot
 
-When `taskledger implement start` is called, `taskledger/services/workspace_snapshot.py` captures a Git and content snapshot of the implementation workspace. The content snapshot (`worktree-content:v1`) records per-path status, kind, size, and content hash for files outside `.taskledger/`. The implementation run persists `workspace_git_commit`, `workspace_dirty`, `workspace_diff_hash`, `workspace_status_hash`, `workspace_snapshot_at`, `workspace_content_hash`, `workspace_paths_hash`, `workspace_entry_count`, `workspace_snapshot_format`, and `workspace_snapshot_ref`. `taskledger validate start` calls `compare_implementation_snapshot` and blocks validation when the current workspace diverges. The sanctioned recovery path is `taskledger implement snapshot refresh --reason "..."`, which records a new snapshot, appends an `implementation.snapshot.refreshed` event, and returns a structured payload with `old_snapshot` and `new_snapshot` details.
+When `taskledger implement start` is called, `taskledger/services/workspace_snapshot.py` captures a Git and content snapshot of the implementation workspace. The content snapshot (`worktree-content:v1`) records per-path status, kind, size, and content hash while excluding the legacy `.taskledger/` root and any Taskledger-managed roots inside the worktree that Ledgercore resolves for `data`, `runtime`, `logs`, and `indexes`. The implementation run persists `workspace_git_commit`, `workspace_dirty`, `workspace_diff_hash`, `workspace_status_hash`, `workspace_snapshot_at`, `workspace_content_hash`, `workspace_paths_hash`, `workspace_entry_count`, `workspace_snapshot_format`, and `workspace_snapshot_ref`. `taskledger validate start` calls `compare_implementation_snapshot` and blocks validation when the current workspace diverges. The sanctioned recovery path is `taskledger implement snapshot refresh --reason "..."`, which records a new snapshot, appends an `implementation.snapshot.refreshed` event, and returns a structured payload with `old_snapshot` and `new_snapshot` details.
 
 ## Durable code-review evidence
 
@@ -524,7 +517,7 @@ Key architecture decisions documented as ADR records:
 
 ## Markdown/YAML front matter as canonical format
 
-**Document version:** 9
+**Document version:** 11
 
 ## Context
 
@@ -549,15 +542,15 @@ Store all records as Markdown files with YAML front matter (`---` delimited). Me
 
 ## Sidecar summary index as derived rebuildable cache
 
-**Document version:** 9
+**Document version:** 11
 
 ## Context
 
-Listing tasks, locks, and dependencies requires scanning many front matter files. Need a way to speed up queries without adding a database.
+Listing tasks, locks, and dependencies requires scanning many front matter files. A rebuildable index can speed queries without adding a database.
 
 ## Decision
 
-Maintain JSON index files under `.taskledger/indexes/` as derived caches. They are rebuilt from canonical records by `taskledger reindex` and checked by `doctor indexes`. They are never the source of truth.
+Maintain JSON index files in the Ledgercore-resolved Taskledger `indexes` mount as derived caches. They are rebuilt from canonical records by `taskledger reindex` and checked by `doctor indexes`. They are never the source of truth. The physical cache path is resolved by Ledgercore.
 
 ## Consequences
 
@@ -574,7 +567,7 @@ Maintain JSON index files under `.taskledger/indexes/` as derived caches. They a
 
 ## Explicit lifecycle gates with policy decisions
 
-**Document version:** 9
+**Document version:** 11
 
 ## Context
 
@@ -598,7 +591,7 @@ Implement lifecycle gates as pure policy functions in `taskledger/domain/policie
 
 ## Typer CLI framework
 
-**Document version:** 9
+**Document version:** 11
 
 ## Context
 
@@ -622,7 +615,7 @@ Use Typer (built on Click) for the CLI. Typer provides type-annotated parameters
 
 ## Task bundle directory layout
 
-**Document version:** 9
+**Document version:** 11
 
 ## Context
 
@@ -652,7 +645,7 @@ Storage layout 6 migrates layout-5 numeric task bundles to deterministic UUIDv7 
 
 ## External skill packaging
 
-**Document version:** 9
+**Document version:** 11
 
 ## Context
 

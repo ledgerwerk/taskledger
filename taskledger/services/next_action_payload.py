@@ -11,6 +11,7 @@ from taskledger.domain.models import (
     TaskRecord,
     TaskTodo,
 )
+from taskledger.storage.common import content_hash as lc_content_hash
 from taskledger.storage.locks import lock_is_expired
 
 
@@ -22,7 +23,6 @@ def _answer_snapshot_hash(questions: list[QuestionRecord]) -> str | None:
     ]
     if not answered:
         return None
-    from taskledger.storage.common import content_hash as lc_content_hash
 
     return f"sha256:{lc_content_hash(chr(10).join(sorted(answered)))}"
 

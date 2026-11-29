@@ -12,7 +12,72 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "taskledger"
 MAX_MODULE_LINES = 1500
 MAX_FUNCTION_LINES = 250
-MAX_FUNCTION_SCOPE_IMPORTS = 507
+MAX_FUNCTION_SCOPE_IMPORTS = 504
+
+
+DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
+    "migrations.legacy_project_context": {
+        "storage.task_store": "Canonical migration path lookup.",
+    },
+    "storage.index_cache": {
+        "storage.indexes": "Rebuild missing or dirty cache.",
+        "storage.task_store": "Find canonical task paths.",
+    },
+    "storage.indexes": {
+        "storage.sidecar_index": "Load sidecar summaries on rebuild.",
+        "storage.task_index": "Load task summaries on rebuild.",
+        "storage.task_store": "Scan task records on rebuild.",
+    },
+    "storage.layout": {
+        "storage.project_context": "Resolve context for layout checks.",
+        "storage.task_store": "Inspect canonical task paths.",
+    },
+    "storage.migrations": {
+        "migrations.legacy_project_context": "Read legacy source on migration.",
+        "storage.indexes": "Rebuild indexes after migration.",
+        "storage.project_context": "Resolve context for migration.",
+        "storage.task_directory_migration": "Convert UUID bundles on demand.",
+        "storage.task_store": "Read or write migrated records.",
+    },
+    "storage.project_context": {
+        "storage.index_cache": "Bootstrap cache before mutation.",
+        "storage.local_state": "Read local state when relevant.",
+        "storage.migrations": "Reconcile mutable project layout.",
+    },
+    "storage.sidecar_index": {
+        "storage.indexes": "Update sidecar summaries.",
+        "storage.task_store": "Resolve task for sidecar summary.",
+    },
+    "storage.task_directory_migration": {
+        "migrations.legacy_project_context": "Read legacy context during conversion.",
+        "storage.indexes": "Rebuild indexes after conversion.",
+        "storage.project_context": "Validate project during conversion.",
+        "storage.task_layout": "Inspect layout during conversion.",
+        "storage.task_store": "Read or write converted records.",
+    },
+    "storage.task_index": {
+        "storage.indexes": "Use shared index store.",
+        "storage.task_store": "Resolve task for index operation.",
+    },
+    "storage.task_layout": {
+        "storage.project_context": "Resolve project for layout checks.",
+        "storage.task_directory_migration": "Inspect migration journal on demand.",
+        "storage.task_store": "Inspect task paths for diagnostics.",
+    },
+    "storage.task_paths": {
+        "storage.project_context": "Resolve canonical mounts on demand.",
+    },
+    "storage.task_sidecars": {
+        "storage.indexes": "Update indexes after sidecar writes.",
+        "storage.sidecar_index": "Update sidecar task summary.",
+    },
+    "storage.task_store": {
+        "refs": "Parse refs only for link operations.",
+        "storage.indexes": "Update index after task mutation.",
+        "storage.sidecar_index": "Update sidecar summary after mutation.",
+        "storage.task_index": "Update task summary after mutation.",
+    },
+}
 
 
 def _module_for(path: Path, root: Path) -> tuple[str, str]:
@@ -231,6 +296,18 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
     function_imports.sort(key=lambda item: item["id"])
     long_functions.sort(key=lambda item: item["function"])
 
+    deferred_scc_edges = sorted(
+        {
+            (item["id"].split("::", 1)[0], target)
+            for item in function_imports
+            for target in item["targets"]
+            if any(
+                item["id"].split("::", 1)[0] in component and target in component
+                for component in components
+            )
+        }
+    )
+
     return {
         "metrics": {
             "production_python_files": len(files),
@@ -239,6 +316,7 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
         },
         "multi_module_sccs": components,
         "eager_multi_module_sccs": eager_components,
+        "deferred_scc_edges": deferred_scc_edges,
         "layer_violations": layer_violations,
         "modules_over_1500_lines": large_modules,
         "functions_over_250_lines": long_functions,
@@ -250,6 +328,20 @@ def _strict_violations(report: dict[str, Any]) -> list[str]:
     violations: list[str] = []
     if report["eager_multi_module_sccs"]:
         violations.append("eager import graph contains multi-module SCCs")
+
+    approved_deferred_edges = {
+        (f"taskledger.{source}", f"taskledger.{target}")
+        for source, targets in DEFERRED_SCC_EDGE_RATIONALES.items()
+        for target in targets
+    }
+    unreviewed_deferred_edges = sorted(
+        set(report["deferred_scc_edges"]) - approved_deferred_edges
+    )
+    if unreviewed_deferred_edges:
+        violations.append(
+            "unreviewed deferred imports in multi-module SCC: "
+            f"{len(unreviewed_deferred_edges)}"
+        )
     if report["metrics"]["function_scope_imports"] > MAX_FUNCTION_SCOPE_IMPORTS:
         violations.append(
             f"{report['metrics']['function_scope_imports']} function-scope imports "

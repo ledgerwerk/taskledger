@@ -22,6 +22,7 @@ sync
 service_boundary_whitelist
 documentation_freshness
 release_checklist
+v0.8-compatibility
 changelog
 ```
 

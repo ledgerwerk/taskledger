@@ -292,6 +292,9 @@ def test_layout5_migration_allows_and_preserves_expired_lock(
 def test_layout5_migration_recovers_a_prepared_partial_rename(
     tmp_path: Path,
 ) -> None:
+    from typer.testing import CliRunner
+
+    from taskledger.cli import app
     from taskledger.storage.task_directory_migration import (
         _JOURNAL_NAME,
         _build_rename_plan,
@@ -327,6 +330,10 @@ def test_layout5_migration_recovers_a_prepared_partial_rename(
     assert not (paths.tasks_dir / "task-0001").exists()
     assert not (paths.tasks_dir / "task-0003").exists()
     assert '"status": "complete"' in journal_path.read_text(encoding="utf-8")
+
+    doctor = CliRunner().invoke(app, ["--root", str(root), "doctor"])
+    assert doctor.exit_code == 0, doctor.stdout
+    assert "healthy: true" in doctor.stdout.lower()
 
 
 def test_layout5_migration_blocks_unresolved_git_conflicts(

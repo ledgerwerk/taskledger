@@ -215,12 +215,34 @@ def test_metadata_only_target_is_backed_up_and_replaced(tmp_path: Path) -> None:
         "Ledgercore sibling store\n", encoding="utf-8"
     )
 
-    from taskledger.storage.layout_migration import apply_layout_migration
+    from typer.testing import CliRunner
 
-    result = apply_layout_migration(tmp_path, sibling_ledger_root=sibling)
+    from taskledger.cli import app
 
-    assert result["status"] == "applied"
-    backup = Path(str(result["backup"]))
+    runner = CliRunner()
+    args = [
+        "--root",
+        str(tmp_path),
+        "--json",
+        "migrate",
+        "apply",
+        "--adopt-sibling-store",
+        "--sibling-ledger-root",
+        str(sibling),
+        "--source-data-root",
+        str(source),
+    ]
+    dry_run = runner.invoke(app, [*args, "--dry-run"])
+    assert dry_run.exit_code == 0, dry_run.stdout
+    dry_payload = json.loads(dry_run.stdout)
+    assert dry_payload["result"]["status"] == "dry_run"
+    assert dry_payload["result"]["inspection"]["ready"] is True
+
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.stdout
+    payload = json.loads(result.stdout)["result"]
+    assert payload["status"] == "applied"
+    backup = Path(str(payload["backup"]))
     assert (backup / "target-data" / ".ledger-project.toml").is_file()
     assert (target / "ledgers" / "main" / "tasks" / "task-0001.md").is_file()
     assert source.is_dir()
