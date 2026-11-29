@@ -7,12 +7,6 @@ The whitelist is debt tracking, not a permanent exception list. When an item
 drops below budget or is removed, update this note and the related test
 constants.
 
-## Module line budget whitelist (>2000 lines)
-
-- `taskledger/storage/layout_migration.py`
-  - Current reason: Unified topology and internal-layout migration status/apply orchestration.
-  - Target split direction: Extract the physical-layout reconciliation adapter from migration orchestration.
-
 ## Current split status
 
 Implemented in this tranche:
@@ -26,20 +20,9 @@ Implemented in this tranche:
 - Doctor orchestration is a thin `services/doctor.py` facade over focused checks;
   task capability decisions and Markdown report rendering have dedicated owners.
 
-## Function line budget whitelist (>250 lines)
-## Function line budget whitelist (>250 lines)
+## Function line budget (>250 lines)
 
-- `taskledger/services/doctor_checks/task_checks.py::_scan_task_integrity_phases`
-  - Current reason: Sub-phases of task scanning with per-task lock, run, and validation checks.
-
-- `taskledger/cli_sync.py::register_sync_commands`
-  - Current reason: Git-sync and hook commands are registered together in the sync group.
-
-- `taskledger/storage/layout_migration.py::_apply_migration_phases`
-  - Current reason: Migration apply logic covers file moves, UUID resolution, and config rewriting.
-
-- `taskledger/storage/layout_migration.py::_inspect_migration_phases`
-  - Current reason: Migration inspect logic covers candidate discovery, config analysis, and issue assembly.
+No production functions currently exceed the 250-line budget.
 
 ## CLI→services import whitelist
 

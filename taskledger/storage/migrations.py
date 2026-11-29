@@ -82,8 +82,8 @@ LAYOUT_MIGRATIONS: tuple[LayoutMigration, ...] = (
         from_version=2,
         to_version=3,
         name="branch-scoped-ledgers",
-        apply=lambda workspace_root: (
-            _migrate_unscoped_state_to_branch_scoped_ledgers(workspace_root)
+        apply=lambda workspace_root: _migrate_unscoped_state_to_branch_scoped_ledgers(
+            workspace_root
         ),
     ),
     LayoutMigration(

@@ -134,9 +134,6 @@ def _list_records(
 TaskVisibility = Literal["visible", "archived", "all"]
 
 
-
-
-
 def list_tasks(workspace_root: Path) -> list[TaskRecord]:
     return list_tasks_from_paths(resolve_taskledger_paths(workspace_root))
 
@@ -1096,10 +1093,6 @@ def load_active_locks(workspace_root: Path) -> list[TaskLock]:
     ]
 
 
-
-
-
-
 def _load_task(
     path: Path,
     *,
@@ -1195,7 +1188,6 @@ def _load_code_review(path: Path) -> CodeReviewRecord:
     return _load_record(path, CodeReviewRecord.from_dict)
 
 
-
 def _task_latest_impl_run(workspace_root: Path, task_id: str) -> str | None:
     """Get latest_implementation_run from a task record."""
     return _task_latest_impl_run_from_paths(
@@ -1211,8 +1203,6 @@ def _task_latest_impl_run_from_paths(
         return task.latest_implementation_run
     except Exception:  # noqa: BLE001
         return None
-
-
 
 
 def _normalize_numeric_ref(ref: str, prefix: str) -> str:

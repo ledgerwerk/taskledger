@@ -24,13 +24,15 @@ from taskledger.domain.actor import ActorRef
 from taskledger.domain.lock import TaskLock
 from taskledger.domain.models import TaskRunRecord
 from taskledger.errors import LaunchError
+from taskledger.services.allocation_identity_conflicts import (
+    apply_identity_conflict_repair_batch,
+    plan_identity_conflict_recovery,
+)
 from taskledger.services.allocation_recovery import (
     _assert_unprotected,
     _remaining_identity_claim_conflicts,
-    apply_identity_conflict_repair_batch,
     list_allocation_repair_transactions,
     plan_allocation_recovery,
-    plan_identity_conflict_recovery,
     recover_allocation_repair_transaction,
 )
 from taskledger.services.doctor import inspect_locks, inspect_project
@@ -2457,9 +2459,9 @@ def test_identity_conflict_batch_rolls_back_after_second_action_failure(
         action["legacy_task_id"]: Path(action["tombstone_path"]).read_bytes()
         for action in actions
     }
-    from taskledger.services import allocation_recovery
+    from taskledger.services import allocation_identity_conflicts
 
-    original_verify = allocation_recovery._verify_identity_conflict_action
+    original_verify = allocation_identity_conflicts._verify_identity_conflict_action
 
     def fail_second_action(paths_arg: object, action: dict[str, object]) -> None:
         if action["legacy_task_id"] == "task-0040":
@@ -2467,7 +2469,7 @@ def test_identity_conflict_batch_rolls_back_after_second_action_failure(
         original_verify(paths_arg, action)
 
     monkeypatch.setattr(
-        "taskledger.services.allocation_recovery._verify_identity_conflict_action",
+        "taskledger.services.allocation_identity_conflicts._verify_identity_conflict_action",
         fail_second_action,
     )
     result = apply_identity_conflict_repair_batch(
@@ -2509,7 +2511,7 @@ def test_identity_conflict_journal_recovers_interrupted_batch(
             raise KeyboardInterrupt("simulated process interruption")
 
     monkeypatch.setattr(
-        "taskledger.services.allocation_recovery._verify_identity_conflict_action",
+        "taskledger.services.allocation_identity_conflicts._verify_identity_conflict_action",
         interrupt_second_action,
     )
     with pytest.raises(KeyboardInterrupt, match="simulated process interruption"):

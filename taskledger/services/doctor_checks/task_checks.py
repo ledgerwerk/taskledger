@@ -12,13 +12,14 @@ from taskledger.domain.models import (
     TaskRecord,
     TaskRunRecord,
 )
+from taskledger.domain.plan import PlanRecord
 from taskledger.domain.sidecars import TaskTodo
 from taskledger.services.worker_pipeline_config import load_worker_pipeline_config
 from taskledger.storage.locks import lock_is_expired
 from taskledger.storage.task_store import TaskledgerStoragePaths
 
 
-def _scan_task_integrity_phases(  # noqa: C901
+def _scan_task_integrity_phases(
     *,
     workspace_root: Path,
     paths: TaskledgerStoragePaths,
@@ -36,17 +37,12 @@ def _scan_task_integrity_phases(  # noqa: C901
     diagnostics: list[dict[str, object]],
 ) -> None:
     """Scan per-task integrity: plans, todos, run/lock consistency, change refs."""
-    from taskledger.domain.policies import derive_active_stage
     from taskledger.storage.task_store import (
-        change_markdown_path,
-        list_changes_from_paths,
-        list_checks_from_paths,
         list_handoffs_with_errors_from_paths,
         list_plans_from_paths,
         load_requirements_from_paths,
         load_todos_from_paths,
         resolve_introduction_from_paths,
-        run_markdown_path,
     )
 
     pipeline = load_worker_pipeline_config(workspace_root)
@@ -118,6 +114,49 @@ def _scan_task_integrity_phases(  # noqa: C901
             diagnostics=diagnostics,
         )
 
+        _scan_run_lock_integrity_for_task(
+            current_task=task,
+            accepted=accepted,
+            locks=locks,
+            task_runs=task_runs,
+            errors=errors,
+            repair_hints=repair_hints,
+            run_lock_mismatches=run_lock_mismatches,
+        )
+
+        _scan_change_integrity_for_task(
+            current_task=task,
+            workspace_root=workspace_root,
+            paths=paths,
+            run_map=run_map,
+            errors=errors,
+            diagnostics=diagnostics,
+        )
+
+        _scan_validation_run_integrity_for_task(
+            current_task=task,
+            workspace_root=workspace_root,
+            paths=paths,
+            task_runs=task_runs,
+            run_map=run_map,
+            errors=errors,
+            diagnostics=diagnostics,
+        )
+
+
+def _scan_run_lock_integrity_for_task(
+    *,
+    current_task: TaskRecord,
+    accepted: Sequence[PlanRecord],
+    locks: Sequence[TaskLock],
+    task_runs: dict[str, list[TaskRunRecord]],
+    errors: list[str],
+    repair_hints: list[str],
+    run_lock_mismatches: list[dict[str, object]],
+) -> None:
+    from taskledger.domain.policies import derive_active_stage
+
+    for task in (current_task,):
         # Run/lock consistency
         active_lock = next(
             (
@@ -247,6 +286,23 @@ def _scan_task_integrity_phases(  # noqa: C901
                 f'`taskledger repair lock --task {task.id} --reason "..."`.'
             )
 
+
+def _scan_change_integrity_for_task(
+    *,
+    current_task: TaskRecord,
+    workspace_root: Path,
+    paths: TaskledgerStoragePaths,
+    run_map: dict[tuple[str, str], TaskRunRecord],
+    errors: list[str],
+    diagnostics: list[dict[str, object]],
+) -> None:
+    from taskledger.storage.task_store import (
+        change_markdown_path,
+        list_changes_from_paths,
+        run_markdown_path,
+    )
+
+    for task in (current_task,):
         # Change validation
         for change in list_changes_from_paths(paths, task.id):
             change_run = run_map.get((task.id, change.implementation_run))
@@ -322,6 +378,20 @@ def _scan_task_integrity_phases(  # noqa: C901
                     repair_hints=hints,
                 )
 
+
+def _scan_validation_run_integrity_for_task(
+    *,
+    current_task: TaskRecord,
+    workspace_root: Path,
+    paths: TaskledgerStoragePaths,
+    task_runs: dict[str, list[TaskRunRecord]],
+    run_map: dict[tuple[str, str], TaskRunRecord],
+    errors: list[str],
+    diagnostics: list[dict[str, object]],
+) -> None:
+    from taskledger.storage.task_store import list_checks_from_paths, run_markdown_path
+
+    for task in (current_task,):
         # Validation run checks
         implementation_check_ids = {
             check.check_id for check in list_checks_from_paths(paths, task.id)

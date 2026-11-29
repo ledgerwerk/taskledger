@@ -19,6 +19,7 @@ from taskledger.domain.states import (
 )
 from taskledger.errors import LaunchError
 from taskledger.ids import TASK_ID_FORMAT, next_project_id
+from taskledger.services.run_lookup import _current_lock, _require_run
 from taskledger.services.task_events import (
     append_task_event,
     default_actor,
@@ -39,8 +40,6 @@ from taskledger.storage.task_store import (
     list_runs,
     load_active_locks,
     remove_lock_from_paths,
-    resolve_lock,
-    resolve_run,
     resolve_task,
     resolve_taskledger_paths,
     save_lock_from_paths,
@@ -604,16 +603,6 @@ def _require_lock(workspace_root: Path, task_id: str) -> TaskLock:
     return lock
 
 
-def _require_run(
-    workspace_root: Path,
-    task: TaskRecord,
-    run_id: str | None,
-) -> TaskRunRecord:
-    if run_id is None:
-        raise _cli_error("No active run is recorded for the task.", EXIT_CODE_MISSING)
-    return resolve_run(workspace_root, task.id, run_id)
-
-
 def _resumable_implementation_run(
     workspace_root: Path,
     task: TaskRecord,
@@ -647,11 +636,6 @@ def _require_running_run(
             EXIT_CODE_INVALID_TRANSITION,
         )
     return run
-
-
-def _current_lock(workspace_root: Path, task_id: str) -> TaskLock | None:
-
-    return resolve_lock(workspace_root, task_id)
 
 
 def renew_lock_lease(

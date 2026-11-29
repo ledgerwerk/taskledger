@@ -11,14 +11,15 @@ from taskledger.storage.project_context import load_project_context
 
 
 def _canonical_project(root: Path):
+    root.mkdir(parents=True, exist_ok=True)
     result = CliRunner().invoke(
         app, ["--root", str(root), "init", "--create-sibling-store"]
     )
     assert result.exit_code == 0, result.stdout
-    marker = root.parent / "ledger" / ".ledger-store"
+    context = load_project_context(root)
+    marker = context.project_root.parent / "ledger" / ".ledger-store"
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text("Ledgercore sibling store\n", encoding="utf-8")
-    context = load_project_context(root)
     assert marker.is_file()
     return context
 

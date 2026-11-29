@@ -12,6 +12,8 @@ if TYPE_CHECKING:
         TaskledgerPaths,
         TaskledgerProjectContext,
     )
+
+
 def _taskledger_paths_from_project_paths(
     context: TaskledgerProjectContext, paths: TaskledgerPaths
 ) -> TaskledgerStoragePaths:
@@ -79,6 +81,7 @@ def resolve_taskledger_paths(workspace_root: Path) -> TaskledgerStoragePaths:
         )
     context = load_project_context(workspace_root, require_initialized=False)
     return taskledger_paths_from_context(context)
+
 
 def task_dir(paths: TaskledgerStoragePaths, task_id: str) -> Path:
     from taskledger.storage.task_identity import task_identity_for_ref

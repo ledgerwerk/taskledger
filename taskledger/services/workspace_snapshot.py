@@ -18,7 +18,7 @@ from taskledger.services.git_utils import (
     git_root,
     run_git,
 )
-from taskledger.services.run_store import _current_lock, _require_run
+from taskledger.services.run_lookup import _current_lock, _require_run
 from taskledger.services.task_events import append_task_event as _append_event
 from taskledger.services.task_policy import cli_error as _cli_error
 from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived

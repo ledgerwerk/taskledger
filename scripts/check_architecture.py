@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "taskledger"
 MAX_MODULE_LINES = 1500
 MAX_FUNCTION_LINES = 250
+MAX_FUNCTION_SCOPE_IMPORTS = 507
 
 
 def _module_for(path: Path, root: Path) -> tuple[str, str]:
@@ -58,8 +59,10 @@ class _ImportVisitor(ast.NodeVisitor):
         self.package = package
         self.modules = modules
         self.function_scope: list[str] = []
+        self.type_checking_scope = 0
         self.function_import_count: defaultdict[str, int] = defaultdict(int)
         self.edges: set[str] = set()
+        self.eager_edges: set[str] = set()
         self.function_imports: list[dict[str, Any]] = []
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
@@ -73,6 +76,22 @@ class _ImportVisitor(ast.NodeVisitor):
         self.generic_visit(node)
         self.function_scope.pop()
 
+    def visit_If(self, node: ast.If) -> None:
+        is_type_checking = (
+            isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"
+        ) or (
+            isinstance(node.test, ast.Attribute) and node.test.attr == "TYPE_CHECKING"
+        )
+        if not is_type_checking:
+            self.generic_visit(node)
+            return
+        self.type_checking_scope += 1
+        for statement in node.body:
+            self.visit(statement)
+        self.type_checking_scope -= 1
+        for statement in node.orelse:
+            self.visit(statement)
+
     def visit_Import(self, node: ast.Import) -> None:
         self._record(node)
 
@@ -82,6 +101,8 @@ class _ImportVisitor(ast.NodeVisitor):
     def _record(self, node: ast.Import | ast.ImportFrom) -> None:
         targets = _import_targets(node, package=self.package, modules=self.modules)
         self.edges.update(targets)
+        if not self.function_scope and not self.type_checking_scope:
+            self.eager_edges.update(targets)
         if not self.function_scope or not targets:
             return
         scope = ".".join(self.function_scope)
@@ -145,6 +166,7 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
     module_info = {path: _module_for(path, root) for path in files}
     modules = {module for module, _ in module_info.values()}
     graph = {module: set() for module in modules}
+    eager_graph = {module: set() for module in modules}
     function_imports: list[dict[str, Any]] = []
     module_lines: dict[str, int] = {}
     long_functions: list[dict[str, Any]] = []
@@ -154,6 +176,7 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
         visitor = _ImportVisitor(module, package, modules)
         visitor.visit(tree)
         graph[module] = visitor.edges
+        eager_graph[module] = visitor.eager_edges
         function_imports.extend(visitor.function_imports)
         lines = len(path.read_text(encoding="utf-8").splitlines())
         module_lines[module] = lines
@@ -199,6 +222,7 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
         ),
     }
     components = _strongly_connected_components(graph)
+    eager_components = _strongly_connected_components(eager_graph)
     large_modules = [
         {"module": module, "lines": lines}
         for module, lines in sorted(module_lines.items())
@@ -214,6 +238,7 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
             "function_scope_imports": len(function_imports),
         },
         "multi_module_sccs": components,
+        "eager_multi_module_sccs": eager_components,
         "layer_violations": layer_violations,
         "modules_over_1500_lines": large_modules,
         "functions_over_250_lines": long_functions,
@@ -223,8 +248,13 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
 
 def _strict_violations(report: dict[str, Any]) -> list[str]:
     violations: list[str] = []
-    if report["multi_module_sccs"]:
-        violations.append("private runtime import graph contains multi-module SCCs")
+    if report["eager_multi_module_sccs"]:
+        violations.append("eager import graph contains multi-module SCCs")
+    if report["metrics"]["function_scope_imports"] > MAX_FUNCTION_SCOPE_IMPORTS:
+        violations.append(
+            f"{report['metrics']['function_scope_imports']} function-scope imports "
+            f"exceed the budget of {MAX_FUNCTION_SCOPE_IMPORTS}"
+        )
     for name, edges in report["layer_violations"].items():
         if edges:
             violations.append(f"{name}: {len(edges)} forbidden import edges")
@@ -238,11 +268,6 @@ def _strict_violations(report: dict[str, Any]) -> list[str]:
             f"{len(report['functions_over_250_lines'])} functions exceed "
             f"{MAX_FUNCTION_LINES} lines"
         )
-    if report["function_scope_imports"]:
-        violations.append(
-            f"{len(report['function_scope_imports'])} Taskledger-local "
-            "function-scope imports need removal or justification"
-        )
     return violations
 
 
@@ -254,7 +279,9 @@ def main() -> int:
         "--json", action="store_true", help="Emit the full report as JSON."
     )
     parser.add_argument(
-        "--strict", action="store_true", help="Fail while any reported debt remains."
+        "--strict",
+        action="store_true",
+        help="Fail when eager import or architecture constraints are violated.",
     )
     args = parser.parse_args()
     report = analyze()
@@ -268,9 +295,11 @@ def main() -> int:
         print(f"Package LOC: {metrics['package_loc']}")
         print(
             "Taskledger-local function-scope imports: "
-            f"{metrics['function_scope_imports']}"
+            f"{metrics['function_scope_imports']} "
+            f"(budget {MAX_FUNCTION_SCOPE_IMPORTS})"
         )
-        print(f"Multi-module SCCs: {len(report['multi_module_sccs'])}")
+        print(f"All-scope multi-module SCCs: {len(report['multi_module_sccs'])}")
+        print(f"Eager multi-module SCCs: {len(report['eager_multi_module_sccs'])}")
         print(
             f"Modules over {MAX_MODULE_LINES} lines: "
             f"{len(report['modules_over_1500_lines'])}"

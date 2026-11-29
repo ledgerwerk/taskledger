@@ -107,9 +107,7 @@ class TestVersionCheck:
             ("0.7.0", False),
         ],
     )
-    def test_supported_version_boundaries(
-        self, version: str, compatible: bool
-    ) -> None:
+    def test_supported_version_boundaries(self, version: str, compatible: bool) -> None:
         with (
             patch("ledgercore.__version__", version),
             patch(

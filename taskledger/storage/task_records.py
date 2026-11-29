@@ -15,6 +15,8 @@ from taskledger.storage.record_reader import (
 from taskledger.storage.task_paths import task_dir
 
 T = TypeVar("T")
+
+
 def _link_id_from_path(path: str) -> str:
     """Generate a deterministic link id from the path."""
     from taskledger.storage.common import content_hash as lc_content_hash
@@ -32,6 +34,8 @@ def _requirement_id_from_task(task_id: str) -> str:
     if match:
         return f"req-{match.group(1)}"
     return f"req-{task_id}"
+
+
 def _load_record(path: Path, parser: Callable[[dict[str, object]], T]) -> T:
     return _load_markdown_record(
         path, parser, front_matter_reader=read_markdown_front_matter
@@ -43,6 +47,7 @@ def _write_markdown_record(path: Path, metadata: dict[str, object], body: str) -
     metadata.pop("body", None)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_markdown_front_matter(path, metadata, body.rstrip() + "\n")
+
 
 def _ensure_task_bundle(
     paths: TaskledgerStoragePaths, task_id: str, *, bundle_dir: Path | None = None

@@ -3,17 +3,12 @@ from __future__ import annotations
 import shlex
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from taskledger.domain.models import ActorRef, HarnessRef, TaskRecord, TaskRunRecord
-
-if TYPE_CHECKING:
-    from taskledger.domain.lock import TaskLock
 from taskledger.domain.policies import implementation_mutation_decision
 from taskledger.domain.states import (
     EXIT_CODE_BAD_INPUT,
     EXIT_CODE_INVALID_TRANSITION,
-    EXIT_CODE_LOCK_CONFLICT,
     IMPLEMENTABLE_TASK_STAGES,
 )
 from taskledger.errors import LaunchError
@@ -50,48 +45,6 @@ from taskledger.storage.task_store import (
     save_task,
 )
 from taskledger.timeutils import utc_now_iso
-
-
-def _active_lock_blocks_resume_error(
-    task_id: str,
-    lock: TaskLock,
-    *,
-    current_actor: ActorRef | None,
-    current_harness: HarnessRef | None,
-) -> LaunchError:
-    """Build a diagnostics-aware LaunchError for resume vs non-expired active lock."""
-    from taskledger.domain.lock import TaskLock
-    from taskledger.services.lock_diagnostics import diagnose_lock
-
-    assert isinstance(lock, TaskLock)
-    diagnostics = diagnose_lock(
-        lock,
-        task_id=task_id,
-        current_actor=current_actor,
-        current_harness=current_harness,
-    )
-    holder = lock.holder
-    pid_part = f" pid={holder.pid}" if holder.pid else ""
-    message = (
-        "Implementation resume cannot reacquire a non-expired active lock. "
-        f"Task {task_id} has a non-expired {lock.stage} lock for "
-        f"{lock.run_id} held by {holder.actor_type}:{holder.actor_name}"
-        f"{pid_part}. {diagnostics.summary} "
-        "--repair-expired-lock only applies after the lock expires."
-    )
-    remediation = list(diagnostics.remediation) or [
-        f"taskledger lock show --task {task_id}",
-    ]
-    error = LaunchError(message)
-    error.taskledger_exit_code = EXIT_CODE_LOCK_CONFLICT
-    error.taskledger_error_code = "LOCK_CONFLICT"
-    error.taskledger_data = {
-        "task_id": task_id,
-        "lock": lock.to_dict(),
-        "diagnostics": diagnostics.to_dict(),
-    }
-    error.taskledger_remediation = remediation
-    return error
 
 
 def start_implementation(

@@ -60,6 +60,7 @@ __all__ = [
     "require_supported_ledgercore",
 ]
 
+
 @dataclass(frozen=True, slots=True)
 class LedgercoreVersionInfo:
     """Version and provenance information for the imported Ledgercore."""

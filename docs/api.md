@@ -277,7 +277,6 @@ details in JSON context payloads.
 - `sync_status`
 - `sync_commit`
 
-
 ### `taskledger.api.sync`
 
 - `sync_git_init`

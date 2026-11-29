@@ -6,9 +6,7 @@ Read-only: does not mutate storage or append events.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from taskledger.errors import LaunchError
 from taskledger.services.task_report_rendering import (
@@ -34,11 +32,15 @@ from taskledger.services.task_report_rendering import (
     _append_validation,
     _heading_for,
 )
-
-ReportFormat = Literal["markdown", "json"]
-ReportPreset = Literal[
-    "summary", "planning", "implementation", "validation", "full", "archive"
-]
+from taskledger.services.task_report_types import (
+    ReportFormat as ReportFormat,  # noqa: PLC0414
+)
+from taskledger.services.task_report_types import (
+    ReportPreset as ReportPreset,  # noqa: PLC0414
+)
+from taskledger.services.task_report_types import (
+    TaskReportOptions,
+)
 
 VALID_SECTIONS = (
     "summary",
@@ -179,18 +181,6 @@ def resolve_report_sections(
 
     excluded = {normalize_report_section(s) for s in exclude_sections}
     return tuple(s for s in result if s not in excluded)
-
-
-@dataclass(frozen=True)
-class TaskReportOptions:
-    preset: ReportPreset = "full"
-    sections: tuple[str, ...] = ()
-    include_sections: tuple[str, ...] = ()
-    exclude_sections: tuple[str, ...] = ()
-    events_limit: int = 50
-    command_log_limit: int = 100
-    include_command_output: bool = False
-    include_empty: bool = True
 
 
 def build_task_report_payload(

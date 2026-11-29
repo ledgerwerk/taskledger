@@ -514,6 +514,8 @@ def _prepare_implemented_task(tmp_path: Path) -> str:
             "--note",
             "Approved for test",
             "--allow-lint-errors",
+            "--reason",
+            "Test waiver for acceptance fixture",
         ],
     )
     assert approve_result.exit_code == 0, approve_result.output

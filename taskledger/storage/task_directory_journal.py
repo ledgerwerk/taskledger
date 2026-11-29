@@ -13,6 +13,8 @@ from taskledger.storage.task_identity import (
 )
 
 _JOURNAL_NAME = "task-directory-migration-v5-to-v6.json"
+
+
 def _parse_legacy_id(value: str, path: Path) -> tuple[str, int]:
     try:
         parts = TASK_ID_FORMAT.parse_parts(value)
@@ -26,6 +28,8 @@ def _parse_legacy_id(value: str, path: Path) -> tuple[str, int]:
     if parts.number < 1:
         raise LaunchError(f"Legacy task ID {value!r} must be positive.")
     return canonical, parts.number
+
+
 def _is_uuid_directory_name(value: str) -> bool:
     if len(value) != 36 or value.count("-") != 4:
         return False
@@ -34,6 +38,8 @@ def _is_uuid_directory_name(value: str) -> bool:
         return str(parse_uuid7(value)) == value
     except ValueError:
         return False
+
+
 def _journal_list(journal: dict[str, object], key: str) -> list[dict[str, object]]:
     value = journal.get(key)
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):

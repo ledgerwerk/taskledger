@@ -25,17 +25,17 @@ def test_resolve_task_by_id_reads_one_file(tmp_path: Path) -> None:
         tid = create_approved_task(ws, title=f"Task {i}", slug=f"task-{i}")
         ids.append(tid)
 
-    from taskledger.storage import task_store
+    from taskledger.storage import task_records
     from taskledger.storage.task_store import resolve_task
 
     counter: Counter = Counter()
-    original = task_store.read_markdown_front_matter
+    original = task_records.read_markdown_front_matter
 
     def counted(path: Path) -> tuple:
         counter[path.name] += 1
         return original(path)
 
-    with patch.object(task_store, "read_markdown_front_matter", counted):
+    with patch.object(task_records, "read_markdown_front_matter", counted):
         task = resolve_task(ws, ids[2])
 
     assert task.id == ids[2]
@@ -52,17 +52,17 @@ def test_resolve_task_by_slug_reads_all(tmp_path: Path) -> None:
         tid = create_approved_task(ws, title=f"Task {i}", slug=f"unique-slug-{i}")
         ids.append(tid)
 
-    from taskledger.storage import task_store
+    from taskledger.storage import task_records
     from taskledger.storage.task_store import resolve_task
 
     counter: Counter = Counter()
-    original = task_store.read_markdown_front_matter
+    original = task_records.read_markdown_front_matter
 
     def counted(path: Path) -> tuple:
         counter[path.name] += 1
         return original(path)
 
-    with patch.object(task_store, "read_markdown_front_matter", counted):
+    with patch.object(task_records, "read_markdown_front_matter", counted):
         task = resolve_task(ws, "unique-slug-3")
 
     assert task.id == ids[3]

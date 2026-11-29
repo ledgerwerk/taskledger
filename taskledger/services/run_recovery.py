@@ -6,6 +6,7 @@ from pathlib import Path
 from taskledger.domain.lock import TaskLock
 from taskledger.domain.models import ActorRef, HarnessRef, TaskRecord, TaskRunRecord
 from taskledger.domain.states import EXIT_CODE_LOCK_CONFLICT
+from taskledger.errors import LaunchError
 from taskledger.services.run_store import (
     _acquire_lock,
     _current_lock,
@@ -17,6 +18,46 @@ from taskledger.services.task_queries import (
     ensure_dependencies_done as _ensure_dependencies_done,
 )
 from taskledger.storage.locks import lock_is_expired
+
+
+def _active_lock_blocks_resume_error(
+    task_id: str,
+    lock: TaskLock,
+    *,
+    current_actor: ActorRef | None,
+    current_harness: HarnessRef | None,
+) -> LaunchError:
+    """Build a diagnostics-aware error for a non-expired active lock."""
+    from taskledger.services.lock_diagnostics import diagnose_lock
+
+    diagnostics = diagnose_lock(
+        lock,
+        task_id=task_id,
+        current_actor=current_actor,
+        current_harness=current_harness,
+    )
+    holder = lock.holder
+    pid_part = f" pid={holder.pid}" if holder.pid else ""
+    message = (
+        "Implementation resume cannot reacquire a non-expired active lock. "
+        f"Task {task_id} has a non-expired {lock.stage} lock for "
+        f"{lock.run_id} held by {holder.actor_type}:{holder.actor_name}"
+        f"{pid_part}. {diagnostics.summary} "
+        "--repair-expired-lock only applies after the lock expires."
+    )
+    remediation = list(diagnostics.remediation) or [
+        f"taskledger lock show --task {task_id}"
+    ]
+    error = LaunchError(message)
+    error.taskledger_exit_code = EXIT_CODE_LOCK_CONFLICT
+    error.taskledger_error_code = "LOCK_CONFLICT"
+    error.taskledger_data = {
+        "task_id": task_id,
+        "lock": lock.to_dict(),
+        "diagnostics": diagnostics.to_dict(),
+    }
+    error.taskledger_remediation = remediation
+    return error
 
 
 @dataclass(frozen=True)
@@ -68,10 +109,6 @@ def reacquire_run_lock(
             ):
                 return ResumeLockResult(lock=existing, already_active=True)
             if expected_stage == "implementing":
-                from taskledger.services.implementation_flow import (
-                    _active_lock_blocks_resume_error,
-                )
-
                 raise _active_lock_blocks_resume_error(
                     task.id,
                     existing,

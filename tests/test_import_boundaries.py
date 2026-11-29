@@ -95,7 +95,7 @@ LEDGERCORE_IMPORT_ALLOWLIST: set[str] = {
     "taskledger/storage/project_config.py",
     "taskledger/storage/project_identity.py",
     "taskledger/storage/yaml_store.py",
-    "taskledger/storage/layout_migration.py",
+    "taskledger/storage/layout_migration_apply.py",
 }
 
 
@@ -128,7 +128,7 @@ class TestLedgercoreImportBoundary:
 
 
 LEGACY_NUMERIC_TASK_GLOB_ALLOWLIST = {
-    "taskledger/storage/layout_migration.py",
+    "taskledger/storage/layout_migration_common.py",
     "taskledger/storage/migrations.py",
 }
 

@@ -5,32 +5,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "taskledger"
-MAX_MODULE_LINES = 2000
+MAX_MODULE_LINES = 1500
 MAX_FUNCTION_LINES = 250
 
-MODULE_LINE_WHITELIST: dict[str, str] = {
-    "taskledger/storage/layout_migration.py": (
-        "Unified topology and internal-layout migration status/apply orchestration."
-    ),
-}
+MODULE_LINE_WHITELIST: dict[str, str] = {}
 
-FUNCTION_LINE_WHITELIST: dict[str, str] = {
-    "taskledger/services/doctor_checks/task_checks.py::_scan_task_integrity_phases": (
-        "Sub-phases of scan_task_integrity with per-task lock, "
-        "run, and validation checks."
-    ),
-    "taskledger/cli_sync.py::register_sync_commands": (
-        "Git-sync registration still co-locates Git sync and hook command wiring."
-    ),
-    "taskledger/storage/layout_migration.py::_apply_migration_phases": (
-        "Migration apply logic covers file moves, UUID resolution,"
-        " and config rewriting."
-    ),
-    "taskledger/storage/layout_migration.py::_inspect_migration_phases": (
-        "Migration inspect logic covers candidate discovery,"
-        " config analysis, and issue assembly."
-    ),
-}
+FUNCTION_LINE_WHITELIST: dict[str, str] = {}
 
 CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     "taskledger/cli_monitor.py:taskledger.services.dashboard": (
@@ -140,7 +120,10 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/services/repair.py::_apply_one_allocation_repair:except-1": (
         "Allocation apply rolls back moved source data when a transaction step fails."
     ),
-    "taskledger/services/repair.py::_apply_task_relation_repair:except-1": (
+    (
+        "taskledger/services/task_relation_repair.py::"
+        "_apply_task_relation_repair:except-1"
+    ): (
         "Relation repair restores original task metadata "
         "after write verification fails."
     ),
@@ -472,7 +455,7 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "_append_identity_conflict_events:except-1"
     ): ("Audit append failures remain pending for idempotent recovery."),
     (
-        "taskledger/services/allocation_recovery.py::"
+        "taskledger/services/allocation_identity_conflicts.py::"
         "apply_identity_conflict_repair_batch:except-1"
     ): ("Batch failures trigger coordinated rollback and preserve journal state."),
     (

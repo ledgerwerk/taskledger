@@ -296,9 +296,9 @@ def test_plan_export_round_trips_after_revision(tmp_path: Path) -> None:
         run for run in list_runs(tmp_path, task.id) if run.run_id == revision_run_id
     )
     assert revision_run.status == "finished"
-    assert read_lock(
-        task_lock_path(resolve_taskledger_paths(tmp_path), task.id)
-    ) is None
+    assert (
+        read_lock(task_lock_path(resolve_taskledger_paths(tmp_path), task.id)) is None
+    )
     assert task.status_stage == "plan_review"
     assert task.accepted_plan_version is None
 

@@ -831,7 +831,7 @@ def _inspect_project_phases(workspace_root: Path) -> dict[str, object]:
             "incomplete physical task directories."
         )
         try:
-            from taskledger.services.allocation_recovery import (
+            from taskledger.services.allocation_identity_conflicts import (
                 plan_identity_conflict_recovery,
             )
 

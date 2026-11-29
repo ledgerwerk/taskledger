@@ -14,11 +14,9 @@ from taskledger.services.storage_migration import (
     apply_migration,
     inspect_migration,
 )
-from taskledger.storage.layout_migration import (
-    _backup,
-    _copy_items,
-    apply_layout_migration,
-)
+from taskledger.storage.layout_migration import apply_layout_migration
+from taskledger.storage.layout_migration_apply import _backup
+from taskledger.storage.layout_migration_common import _copy_items
 
 UUID = "081c7c05-2d10-42b7-9b37-3d814c2f400a"
 

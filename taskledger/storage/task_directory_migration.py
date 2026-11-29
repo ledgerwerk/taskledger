@@ -826,8 +826,6 @@ def _project_uuid_for_paths(paths: TaskledgerStoragePaths) -> str:
     return paths.project_uuid
 
 
-
-
 def _read_task_metadata(path: Path) -> tuple[dict[str, object], str]:
     from taskledger.storage.frontmatter import read_markdown_front_matter
 
@@ -865,7 +863,3 @@ def _uuid_tombstone_text(item: dict[str, object], document: dict[str, Any]) -> s
     if isinstance(quarantined_path, str):
         lines.append(f"quarantined_path = {json.dumps(quarantined_path)}")
     return "\n".join(lines) + "\n"
-
-
-
-

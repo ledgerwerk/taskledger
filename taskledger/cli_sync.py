@@ -193,7 +193,7 @@ def _select_sync_git_path(payload: dict[str, object], kind: str) -> str:
     return selected
 
 
-def register_sync_commands(app: typer.Typer) -> None:  # noqa: C901
+def register_sync_commands(app: typer.Typer) -> None:
     sync_git_app = typer.Typer(
         add_completion=False,
         help="Sync taskledger state through a Git repository.",
@@ -204,6 +204,9 @@ def register_sync_commands(app: typer.Typer) -> None:  # noqa: C901
     )
     app.add_typer(sync_git_app, name="git")
     sync_git_app.add_typer(sync_git_hooks_app, name="hooks")
+
+    _register_git_commands(sync_git_app)
+    _register_git_hook_commands(sync_git_hooks_app)
 
     @app.command("preflight")
     def preflight_command(ctx: typer.Context) -> None:
@@ -259,6 +262,8 @@ def register_sync_commands(app: typer.Typer) -> None:  # noqa: C901
             human=_render_sync_commit(payload),
         )
 
+
+def _register_git_commands(sync_git_app: typer.Typer) -> None:
     @sync_git_app.command("init")
     def git_init_command(
         ctx: typer.Context,
@@ -504,6 +509,8 @@ def register_sync_commands(app: typer.Typer) -> None:  # noqa: C901
             human=_render_git_sync_network(payload, label="Git sync push"),
         )
 
+
+def _register_git_hook_commands(sync_git_hooks_app: typer.Typer) -> None:
     @sync_git_hooks_app.command("install")
     def hooks_install_command(
         ctx: typer.Context,

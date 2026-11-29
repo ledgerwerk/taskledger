@@ -113,6 +113,8 @@ def _prepare_implemented_task(
             "--note",
             "Approved for test",
             "--allow-lint-errors",
+            "--reason",
+            "Test waiver for acceptance fixture",
         ],
         cwd=tmp_path,
     )
