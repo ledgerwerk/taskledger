@@ -66,6 +66,19 @@ def test_storage_where_reports_external_storage_details(tmp_path: Path) -> None:
     assert Path(data["mounts"]["data"]["path"]).is_relative_to(tmp_path / "state")
 
 
+# specmason: unmapped=Windows backslashes in external mount roots must be normalized.
+def test_init_normalizes_windows_external_root_separators(tmp_path: Path) -> None:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+
+    init_result = init_project_api(workspace, external_root=r"..\state")
+    data_root = Path(str(init_result["mounts"]["data"]["path"]))
+
+    assert data_root.is_relative_to(tmp_path / "state")
+    manifest = (workspace / ".ledger" / "ledger.toml").read_text(encoding="utf-8")
+    assert 'root = "../state"' in manifest
+
+
 # specmason: unmapped=Regression guard for the removed storage move command.
 def test_storage_move_command_is_removed() -> None:
     result = runner.invoke(app, ["storage", "move", "--help"])

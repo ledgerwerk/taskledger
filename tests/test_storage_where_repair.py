@@ -282,8 +282,11 @@ class TestStorageWhereRendering:
         payload = build_storage_location_report(tmp_path).to_dict()
 
         assert payload["mode"] == "canonical"
-        assert payload["project"]["root"] == str(tmp_path)
-        assert payload["manifest"]["path"] == str(tmp_path / ".ledger" / "ledger.toml")
+        assert payload["project"]["root"] == tmp_path.as_posix()
+        assert (
+            payload["manifest"]["path"]
+            == (tmp_path / ".ledger" / "ledger.toml").as_posix()
+        )
         assert "data" in payload["mounts"]
 
     def test_storage_where_includes_canonical_manifest(self, tmp_path: Path) -> None:

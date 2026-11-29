@@ -237,8 +237,8 @@ def build_storage_location_report(
         mounts[name] = {
             "storage": str(mount.storage),
             "scope": str(mount.scope),
-            "root": str(mount.root) if mount.root is not None else None,
-            "path": str(mount.path),
+            "root": mount.root.as_posix() if mount.root is not None else None,
+            "path": mount.path.as_posix(),
             "binding": binding,
             "source": str(mount.source),
             "initialized": mount.path.exists(),

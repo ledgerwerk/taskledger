@@ -181,6 +181,10 @@ def locate_taskledger_project(start: Path) -> Any:
     )
 
 
+def _normalize_external_root(external_root: str | None) -> str | None:
+    return external_root.replace("\\", "/") if external_root is not None else None
+
+
 def build_taskledger_manifest_with_registration(
     manifest: LedgerProjectManifest | None,
     *,
@@ -195,6 +199,7 @@ def build_taskledger_manifest_with_registration(
         raise ValueError("project UUID conflicts with the existing Ledger manifest")
     if data_storage not in {"project", "external", "user-data"}:
         raise ValueError(f"unsupported Taskledger data storage {data_storage!r}")
+    external_root = _normalize_external_root(external_root)
     mounts: dict[str, MountDefinition] = {
         DATA_MOUNT: MountDefinition(
             DATA_MOUNT,
@@ -242,6 +247,7 @@ def ensure_taskledger_ledger_registration(
 ) -> Any:
     """Add or update only Taskledger's schema-3 registration."""
     root = project_root.expanduser().resolve()
+    external_root = _normalize_external_root(external_root)
     ledger_dir = root / ".ledger"
     manifest_path = ledger_dir / "ledger.toml"
     if manifest_path.exists():
