@@ -979,8 +979,8 @@ def test_relation_backfill_normalizes_all_requirement_identity_fields(
     requirement_updates = {
         Path(update["path"]).name: update
         for update in updates
-        if str(update["path"]).endswith("/requirements/req-0001.md")
-        or str(update["path"]).endswith("/requirements/req-0002.md")
+        if Path(update["path"]).parent.name == "requirements"
+        and Path(update["path"]).name in {"req-0001.md", "req-0002.md"}
     }
     assert requirement_updates["req-0001.md"]["fields"] == [
         "parent_task_id",
