@@ -1,0 +1,28 @@
+schema: releaseledger.entry-batch.v1
+operation: create
+schema_version: 1
+object_type: release_entry_batch
+release_version: v0.8.2
+git_base_ref: f4c75342ad59da83bd2fef4e137c6c981f379b61
+git_base_sha: f4c75342ad59da83bd2fef4e137c6c981f379b61
+git_head_ref: 9fb239cbd427d4aba847e38cd312cb205518328a
+git_head_sha: 9fb239cbd427d4aba847e38cd312cb205518328a
+include_merges: nontrivial
+entries:
+- kind: fixed
+  summary: Fixed mixed-layout recovery to validate and safely repair task relationships
+  status: accepted
+  source_refs:
+  - git:9fb239cbd427d4aba847e38cd312cb205518328a
+  paths:
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/task_directory_journal.py
+  - taskledger/storage/task_directory_migration.py
+  - tests/test_task_directory_migration.py
+  sources:
+  - git:9fb239cbd427d4aba847e38cd312cb205518328a
+  prs: []
+  issues: []
+  contributors:
+  - '@holgern'

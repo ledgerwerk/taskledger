@@ -1,0 +1,33 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 1
+release_version: v0.8.2
+git_base_ref: v0.8.1
+git_base_sha: f4c75342ad59da83bd2fef4e137c6c981f379b61
+git_head_ref: HEAD
+git_head_sha: 9fb239cbd427d4aba847e38cd312cb205518328a
+git_range: f4c75342ad59da83bd2fef4e137c6c981f379b61..9fb239cbd427d4aba847e38cd312cb205518328a
+commit_count: 1
+rows:
+- sha: 9fb239cbd427d4aba847e38cd312cb205518328a
+  source_ref: git:9fb239cbd427d4aba847e38cd312cb205518328a
+  short_sha: 9fb239c
+  changed_paths:
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/task_directory_journal.py
+  - taskledger/storage/task_directory_migration.py
+  - tests/test_task_directory_migration.py
+  stats:
+    files_changed: 5
+    insertions: 981
+    deletions: 79
+  inspected: false
+  inspected_paths: []
+  observed_behavior: ''
+  public_impact: unknown
+  decision: needs_review
+  stale: false
+  evidence_subject: 'feat: improve handling of mixed layout'

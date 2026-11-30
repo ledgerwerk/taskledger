@@ -1,0 +1,29 @@
+{
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "additions": 981,
+      "deletions": 79,
+      "patch_file": "9fb239c.patch",
+      "patch_sha256": "5f0b15684149770d2f5d1a78ac022722554405e846e30426f1af0004879b558e",
+      "paths": [
+        "taskledger/storage/mixed_layout_journal.py",
+        "taskledger/storage/mixed_layout_recovery.py",
+        "taskledger/storage/task_directory_journal.py",
+        "taskledger/storage/task_directory_migration.py",
+        "tests/test_task_directory_migration.py"
+      ],
+      "sha": "9fb239cbd427d4aba847e38cd312cb205518328a",
+      "short_sha": "9fb239c",
+      "source_ref": "git:9fb239cbd427d4aba847e38cd312cb205518328a"
+    }
+  ],
+  "git_base_ref": "f4c75342ad59da83bd2fef4e137c6c981f379b61",
+  "git_base_sha": "f4c75342ad59da83bd2fef4e137c6c981f379b61",
+  "git_head_ref": "9fb239cbd427d4aba847e38cd312cb205518328a",
+  "git_head_sha": "9fb239cbd427d4aba847e38cd312cb205518328a",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "v0.8.2",
+  "schema_version": 1
+}
