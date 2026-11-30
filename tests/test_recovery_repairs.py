@@ -6,6 +6,11 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
+    import tomli as tomllib
+
 import pytest
 
 from taskledger.api.plans import start_planning
@@ -1827,7 +1832,6 @@ def test_reconcile_misattributed_tombstone_preserves_recovery_payload(
     assert len(tombstones) == 1
     tombstone_path = tombstones[0]
     assert not tombstone_path.stem.startswith("task-")
-    import tomllib
 
     tombstone_document = tomllib.loads(tombstone_path.read_text(encoding="utf-8"))
     assert tombstone_document["schema_version"] == 2

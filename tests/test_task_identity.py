@@ -4,6 +4,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
+    import tomli as tomllib
+
 import pytest
 from ledgercore import parse_uuid7
 
@@ -248,7 +253,6 @@ def test_legacy_task_directory_allocation_error_has_migration_details(
 def test_legacy_tombstone_canonicalization_preserves_identity_and_provenance(
     tmp_path: Path,
 ) -> None:
-    import tomllib
 
     from taskledger.storage.task_identity import canonicalize_legacy_tombstones
 
@@ -301,7 +305,6 @@ def test_legacy_tombstone_canonicalization_preserves_identity_and_provenance(
 def test_legacy_tombstone_canonicalization_collision_refuses_without_mutation(
     tmp_path: Path,
 ) -> None:
-    import tomllib
 
     from taskledger.storage.task_identity import (
         canonicalize_legacy_tombstones,

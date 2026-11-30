@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
+    import tomli as tomllib
+
 import pytest
 
 from taskledger.domain.actor import ActorRef
@@ -568,7 +573,6 @@ def test_doctor_reports_unrecoverable_task_directory_layout(tmp_path: Path) -> N
 def test_completed_migration_receipt_allows_tombstone_drift_reconciliation(
     tmp_path: Path,
 ) -> None:
-    import tomllib
 
     from taskledger.storage.migrations import (
         inspect_storage_layout,
@@ -1222,7 +1226,6 @@ def test_migrate_plan_and_recover_review_mixed_layout_without_bypassing_plan(
 def test_migrate_plan_and_recover_canonicalizes_valid_legacy_tombstones(
     tmp_path: Path,
 ) -> None:
-    import tomllib
 
     root, paths = _canonical_cli_project(tmp_path / "project")
     legacy_tombstone = paths.ledger_dir / "tombstones" / "task-0007.toml"
@@ -1415,7 +1418,6 @@ def test_task_create_reconciles_proven_mixed_layout_before_allocation(
 def test_task_create_reconciles_valid_legacy_tombstone_drift(
     tmp_path: Path,
 ) -> None:
-    import tomllib
 
     root, paths = _canonical_cli_project(tmp_path / "create-tombstone-recovery")
     legacy_tombstone = paths.ledger_dir / "tombstones" / "task-0007.toml"

@@ -1,0 +1,32 @@
+rows:
+- sha: 26c497855b71b0b5181f3d4ba5f786aa2835834c
+  inspected: true
+  inspected_paths:
+  - README.md
+  - docs/command_contract.md
+  - skills/taskledger/SKILL.md
+  - taskledger/cli_migrate.py
+  - taskledger/services/allocation_identity_conflicts.py
+  - taskledger/services/allocation_recovery.py
+  - taskledger/services/doctor_checks/project_inspection.py
+  - taskledger/services/doctor_checks/schema_inspection.py
+  - taskledger/services/storage_commands.py
+  - taskledger/storage/migrations.py
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/task_directory_journal.py
+  - taskledger/storage/task_directory_migration.py
+  - taskledger/storage/task_identity.py
+  - taskledger/storage/task_ids.py
+  - taskledger/storage/task_layout.py
+  - tests/test_recovery_repairs.py
+  - tests/test_task_directory_migration.py
+  - tests/test_task_identity.py
+  - tests/test_task_layout.py
+  observed_behavior: "Adds a read-only, fingerprinted recovery plan for mixed numeric/UUID task layouts and validated schema-1 tombstone drift. Journaled mixed-layout recovery preserves task identities and supports explicit resume or rollback."
+  public_impact: public
+  decision: accepted
+  target_entry_key: null
+  target_entry_id: null
+  notes: ''
+  stale: false

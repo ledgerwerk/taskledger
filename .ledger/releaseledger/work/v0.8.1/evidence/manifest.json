@@ -1,0 +1,51 @@
+{
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "additions": 4283,
+      "deletions": 185,
+      "patch_file": "26c4978.patch",
+      "patch_sha256": "cc7015df865228f14efea6930932bd969f6f08b051e9a436a3af82c0786e452f",
+      "paths": [
+        "README.md",
+        "docs/command_contract.md",
+        "docs/service_boundary_whitelist.md",
+        "scripts/check_architecture.py",
+        "skills/taskledger/SKILL.md",
+        "taskledger/cli_migrate.py",
+        "taskledger/services/allocation_identity_conflicts.py",
+        "taskledger/services/allocation_recovery.py",
+        "taskledger/services/doctor_checks/project_inspection.py",
+        "taskledger/services/doctor_checks/schema_inspection.py",
+        "taskledger/services/repair.py",
+        "taskledger/services/storage_commands.py",
+        "taskledger/storage/layout_migration_apply.py",
+        "taskledger/storage/layout_migration_common.py",
+        "taskledger/storage/migrations.py",
+        "taskledger/storage/mixed_layout_journal.py",
+        "taskledger/storage/mixed_layout_recovery.py",
+        "taskledger/storage/task_directory_journal.py",
+        "taskledger/storage/task_directory_migration.py",
+        "taskledger/storage/task_identity.py",
+        "taskledger/storage/task_ids.py",
+        "taskledger/storage/task_layout.py",
+        "tests/test_recovery_repairs.py",
+        "tests/test_service_boundaries.py",
+        "tests/test_task_directory_migration.py",
+        "tests/test_task_identity.py",
+        "tests/test_task_layout.py"
+      ],
+      "sha": "26c497855b71b0b5181f3d4ba5f786aa2835834c",
+      "short_sha": "26c4978",
+      "source_ref": "git:26c497855b71b0b5181f3d4ba5f786aa2835834c"
+    }
+  ],
+  "git_base_ref": "8f4ce47e8ca40b0ef85f20bfb5b18cea9c6bb084",
+  "git_base_sha": "8f4ce47e8ca40b0ef85f20bfb5b18cea9c6bb084",
+  "git_head_ref": "26c497855b71b0b5181f3d4ba5f786aa2835834c",
+  "git_head_sha": "26c497855b71b0b5181f3d4ba5f786aa2835834c",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "v0.8.1",
+  "schema_version": 1
+}
