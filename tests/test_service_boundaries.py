@@ -100,6 +100,9 @@ CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     "taskledger/cli_migrate.py:taskledger.services.storage_migration": (
         "Migration CLI delegates to the storage migration service."
     ),
+    "taskledger/cli_migrate.py:taskledger.services.storage_commands": (
+        "Migration CLI uses storage command services for reviewed layout recovery."
+    ),
     "taskledger/cli_runtime.py:taskledger.services.runtime_info": (
         "Runtime CLI delegates provenance collection to the runtime service."
     ),
@@ -179,9 +182,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-2": (
         "Doctor schema inspection records unreadable storage metadata as an error."
     ),
-    "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-4": (
-        "Schema doctor records physical task-directory inspection failures."
-    ),
     (
         "taskledger/storage/task_directory_migration.py::"
         "_migrate_v5_task_directories_for_paths:except-1"
@@ -260,6 +260,42 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     ),
     "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-3": (
         "Schema doctor records failures while scanning canonical task records."
+    ),
+    (
+        "taskledger/services/doctor_checks/project_inspection.py::"
+        "_schema_health:except-1"
+    ): (
+        "Top-level doctor records schema aggregation failures "
+        "without aborting its report."
+    ),
+    (
+        "taskledger/services/doctor_checks/schema_inspection.py::"
+        "_project_schema_diagnostics:except-1"
+    ): ("Standalone schema doctor records project-scan failures as diagnostics."),
+    (
+        "taskledger/storage/mixed_layout_journal.py::"
+        "apply_mixed_layout_recovery:except-1"
+    ): ("Mixed recovery rolls back the transaction when journaled apply fails."),
+    (
+        "taskledger/storage/mixed_layout_journal.py::"
+        "apply_mixed_layout_recovery:except-2"
+    ): (
+        "Mixed recovery persists rollback-incomplete state if automatic rollback fails."
+    ),
+    (
+        "taskledger/storage/mixed_layout_journal.py::"
+        "resume_mixed_layout_recovery:except-1"
+    ): ("Mixed recovery rolls back the transaction when journal resume fails."),
+    (
+        "taskledger/storage/mixed_layout_journal.py::"
+        "resume_mixed_layout_recovery:except-2"
+    ): ("Mixed recovery persists rollback-incomplete state if resume rollback fails."),
+    (
+        "taskledger/storage/mixed_layout_journal.py::"
+        "rollback_mixed_layout_recovery:except-1"
+    ): ("Mixed recovery records rollback-incomplete state for explicit retry."),
+    ("taskledger/storage/task_identity.py::canonicalize_legacy_tombstones:except-1"): (
+        "Tombstone canonicalization restores both paths when conversion fails."
     ),
     (
         "taskledger/services/doctor_checks/task_checks.py::"

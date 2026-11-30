@@ -429,6 +429,26 @@ def _apply_existing_canonical_migration(
                     )
                 ],
             }
+        internal_layout = fresh.internal_layout
+        if internal_layout is not None:
+            recovery_plans = [
+                {
+                    "ledger_ref": ledger.ledger_ref,
+                    **ledger.recovery_plan,
+                }
+                for ledger in internal_layout.ledgers
+                if ledger.recovery_plan is not None
+            ]
+            if recovery_plans or fresh.internal_layout_status == "recovery_required":
+                raise LaunchError(
+                    "Task-directory recovery requires the reviewed `migrate recover` "
+                    "workflow; inspect `taskledger migrate plan` first.",
+                    code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                    details={
+                        "internal_layout": internal_layout.to_dict(),
+                        "recovery_plans": recovery_plans,
+                    },
+                )
         from taskledger.storage.migrations import (
             reconcile_storage_layout,
             require_current_storage_layout,

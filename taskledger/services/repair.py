@@ -311,8 +311,16 @@ def _allocation_repair_plan_entry(
     classification = _classify_allocation_repair(paths, allocation)
     planned_tombstone = None
     if classification["repair_mode"] == "quarantine_and_tombstone":
-        planned_tombstone = (
-            paths.ledger_dir / "tombstones" / f"{tombstone_name}.toml"
+        selected = classification.get("selected_identity")
+        selected_uuid = (
+            selected.get("task_uuid")
+            if isinstance(selected, dict)
+            else allocation.task_uuid
+        )
+        from taskledger.storage.task_ids import task_tombstone_path
+
+        planned_tombstone = task_tombstone_path(
+            paths, selected_uuid, legacy_task_id=allocation.legacy_task_id
         ).as_posix()
     return {
         "physical_source": allocation.path.relative_to(paths.ledger_dir).as_posix(),
@@ -496,13 +504,10 @@ def _apply_one_allocation_repair(
     reason: str,
 ) -> tuple[dict[str, object] | None, str | None]:
     from taskledger.services.task_events import append_task_event
-    from taskledger.storage.task_identity import (
-        invalidate_task_identity_inventory,
-        write_task_identity_tombstone,
-    )
+    from taskledger.storage.task_identity import invalidate_task_identity_inventory
     from taskledger.storage.task_ids import (
         allocation_source_fingerprint,
-        write_task_id_tombstone,
+        write_task_tombstone,
     )
 
     source_path = allocation.path
@@ -540,25 +545,23 @@ def _apply_one_allocation_repair(
         moved = True
         relative_quarantine = quarantine_path.relative_to(paths.ledger_dir).as_posix()
         if repair_mode == "quarantine_and_tombstone":
-            if allocation.legacy_task_id is not None:
-                written_tombstone = write_task_id_tombstone(
-                    paths,
-                    allocation.legacy_task_id,
-                    reason=reason,
-                    quarantined_path=quarantine_path,
+            selected = plan.get("selected_identity")
+            task_uuid = (
+                selected.get("task_uuid") if isinstance(selected, dict) else None
+            )
+            if task_uuid is None:
+                task_uuid = allocation.task_uuid
+            if task_uuid is None and allocation.legacy_task_id is None:
+                raise LaunchError(
+                    f"Allocation has no authoritative physical identity: {source_path}"
                 )
-            else:
-                if allocation.task_uuid is None:
-                    raise LaunchError(
-                        "Allocation has no authoritative physical identity: "
-                        f"{source_path}"
-                    )
-                written_tombstone = write_task_identity_tombstone(
-                    paths,
-                    allocation.task_uuid,
-                    reason=reason,
-                    quarantined_path=relative_quarantine,
-                )
+            written_tombstone = write_task_tombstone(
+                paths,
+                task_uuid,
+                legacy_task_id=allocation.legacy_task_id,
+                reason=reason,
+                quarantined_path=quarantine_path,
+            )
             tombstone_created = True
         invalidate_task_identity_inventory()
         _verify_allocation_repair_postcondition(paths, allocation, plan)
@@ -925,6 +928,28 @@ def _read_allocation_tombstone(path: Path) -> dict[str, object]:
     return document
 
 
+def _replacement_tombstone_identity(
+    paths: TaskledgerStoragePaths,
+    source_id: str,
+    tombstone_path: Path,
+    document: dict[str, object],
+) -> tuple[str, str]:
+    from taskledger.storage.task_identity import deterministic_legacy_task_uuid
+
+    created_at = document.get("created_at")
+    if not isinstance(created_at, str) or not created_at.strip():
+        raise LaunchError(f"Invalid legacy task tombstone created_at: {tombstone_path}")
+    if paths.project_uuid is None:
+        raise LaunchError("Task tombstone recovery requires the project UUID.")
+    task_uuid = deterministic_legacy_task_uuid(
+        project_uuid=paths.project_uuid,
+        ledger_ref=paths.ledger_ref,
+        legacy_task_id=source_id,
+        created_at=created_at,
+    )
+    return str(task_uuid), created_at
+
+
 def _allocation_tombstone_reconciliation_plan(
     workspace_root: Path,
     *,
@@ -937,6 +962,7 @@ def _allocation_tombstone_reconciliation_plan(
     from taskledger.ids import TASK_ID_FORMAT
     from taskledger.storage.events import load_events
     from taskledger.storage.task_identity import inspect_legacy_identity_claims
+    from taskledger.storage.task_ids import task_tombstone_path
     from taskledger.storage.task_store import resolve_taskledger_paths
 
     for value in (source_id, tombstone_id):
@@ -985,6 +1011,9 @@ def _allocation_tombstone_reconciliation_plan(
     ):
         raise LaunchError(f"Invalid legacy task tombstone: {old_tombstone}")
 
+    replacement_task_uuid, created_at = _replacement_tombstone_identity(
+        paths, source_id, old_tombstone, document
+    )
     quarantine_rel = str(document["quarantined_path"])
     quarantine_path = (paths.ledger_dir / quarantine_rel).resolve()
     recovery_root = (
@@ -1037,7 +1066,9 @@ def _allocation_tombstone_reconciliation_plan(
         / "misattributed-allocation-tombstones"
         / f"{tombstone_id}.toml"
     )
-    new_tombstone = paths.ledger_dir / "tombstones" / f"{source_id}.toml"
+    new_tombstone = task_tombstone_path(
+        paths, replacement_task_uuid, legacy_task_id=source_id
+    )
     if preserved_tombstone.exists():
         raise LaunchError(
             f"Preserved tombstone destination already exists: {preserved_tombstone}"
@@ -1053,6 +1084,8 @@ def _allocation_tombstone_reconciliation_plan(
         "quarantined_relative_path": quarantine_rel,
         "preserved_tombstone": str(preserved_tombstone),
         "new_tombstone": str(new_tombstone),
+        "replacement_task_uuid": str(replacement_task_uuid),
+        "replacement_created_at": created_at,
         "evidence_status": evidence_status,
         "event_ids": sorted(event.event_id for event in matching_events),
         "source_claimants": source_claimants,
@@ -1086,8 +1119,13 @@ def audit_allocation_repairs(workspace_root: Path) -> dict[str, object]:
         tombstone_path = data.get("tombstone_path")
         source_path = data.get("source_path")
         legacy_task_id = data.get("legacy_task_id")
-        tombstone_id = (
+        stored_tombstone_id = (
             Path(tombstone_path).stem if isinstance(tombstone_path, str) else None
+        )
+        tombstone_id = (
+            legacy_task_id
+            if isinstance(legacy_task_id, str) and stored_tombstone_id is not None
+            else stored_tombstone_id
         )
         physical_id = (
             legacy_task_id
@@ -1103,7 +1141,7 @@ def audit_allocation_repairs(workspace_root: Path) -> dict[str, object]:
             and isinstance(data.get("surviving_task_uuid"), str)
         ):
             status = "existing_owner_preserved"
-        elif tombstone_id in reconciled:
+        elif tombstone_id in reconciled or stored_tombstone_id in reconciled:
             status = "reconciled"
         elif physical_id is None or tombstone_id is None:
             status = "unverifiable"
@@ -1179,7 +1217,7 @@ def reconcile_allocation_tombstone(
         inspect_task_identity_conflicts,
         invalidate_task_identity_inventory,
     )
-    from taskledger.storage.task_ids import write_task_id_tombstone
+    from taskledger.storage.task_ids import write_task_tombstone
     from taskledger.storage.task_store import resolve_taskledger_paths
 
     if apply and not reason.strip():
@@ -1233,14 +1271,16 @@ def reconcile_allocation_tombstone(
     try:
         old_tombstone.rename(preserved_tombstone)
         preserved = True
-        written = write_task_id_tombstone(
-            resolve_taskledger_paths(workspace_root),
-            source_id,
+        paths = resolve_taskledger_paths(workspace_root)
+        written = write_task_tombstone(
+            paths,
+            str(plan["replacement_task_uuid"]),
+            legacy_task_id=source_id,
             reason=reason,
             quarantined_path=Path(str(plan["quarantined_path"])),
+            created_at=str(plan["replacement_created_at"]),
         )
         created = True
-        paths = resolve_taskledger_paths(workspace_root)
         invalidate_task_identity_inventory()
         source_matches = inspect_legacy_identity_claims(paths, source_id)
         previous_matches = inspect_legacy_identity_claims(paths, tombstone_id)
@@ -1252,14 +1292,27 @@ def reconcile_allocation_tombstone(
             for identity in previous_matches
             if identity.path != old_tombstone
         ]
+        if written.stem.startswith("task-"):
+            identity_valid = (
+                tombstone_document.get("schema_version") == 1
+                and tombstone_document.get("object_type") == "task_id_tombstone"
+                and tombstone_document.get("id") == source_id
+            )
+        else:
+            identity_valid = (
+                tombstone_document.get("schema_version") == 2
+                and tombstone_document.get("object_type") == "task_identity_tombstone"
+                and tombstone_document.get("task_uuid") == plan["replacement_task_uuid"]
+                and tombstone_document.get("legacy_task_id") == source_id
+                and tombstone_document.get("created_at")
+                == plan["replacement_created_at"]
+            )
         if (
             len(source_matches) != 1
             or source_matches[0].source_kind != "tombstone"
             or source_matches[0].state != "tombstone"
             or source_matches[0].path != written
-            or tombstone_document.get("schema_version") != 1
-            or tombstone_document.get("object_type") != "task_id_tombstone"
-            or tombstone_document.get("id") != source_id
+            or not identity_valid
             or tombstone_document.get("reason") != reason.strip()
             or tombstone_document.get("quarantined_path")
             != plan["quarantined_relative_path"]

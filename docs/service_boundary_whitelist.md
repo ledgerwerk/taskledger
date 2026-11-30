@@ -89,6 +89,8 @@ Current sanctioned imports:
   the trace service.
 - `taskledger/cli_migrate.py:taskledger.services.storage_migration` — Migration
   CLI delegates to the storage migration service.
+- `taskledger/cli_migrate.py:taskledger.services.storage_commands` — Migration CLI
+  uses storage command services for reviewed task-directory recovery.
 - `taskledger/cli_runtime.py:taskledger.services.runtime_info` — Runtime CLI
   delegates provenance collection to the runtime service.
 - `taskledger/cli_lock.py:taskledger.services.actors` — Lock commands resolve

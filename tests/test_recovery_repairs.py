@@ -972,7 +972,11 @@ def test_allocation_repair_uses_physical_source_not_display_alias(
     assert target["legacy_source_id"] == "task-0019"
     assert target["display_task_id"] == "task-0037"
     assert target["planned_quarantine"].endswith("/task-0019")
-    assert target["planned_tombstone"].endswith("/task-0019.toml")
+    selected = target["selected_identity"]
+    expected_tombstone = (
+        paths.ledger_dir / "tombstones" / f"{selected['task_uuid']}.toml"
+    )
+    assert Path(str(target["planned_tombstone"])) == expected_tombstone
 
     applied = repair_allocations(
         workspace,
@@ -986,7 +990,8 @@ def test_allocation_repair_uses_physical_source_not_display_alias(
     assert repaired[0]["legacy_task_id"] == "task-0019"
     quarantine = Path(repaired[0]["quarantined_path"])
     assert (quarantine / "partial.bin").read_bytes() == b"original task-0019 payload"
-    assert (paths.ledger_dir / "tombstones" / "task-0019.toml").is_file()
+    assert expected_tombstone.is_file()
+    assert not (paths.ledger_dir / "tombstones" / "task-0019.toml").exists()
     assert not (paths.ledger_dir / "tombstones" / "task-0037.toml").exists()
     assert not physical_dir.exists()
 
@@ -1817,7 +1822,17 @@ def test_reconcile_misattributed_tombstone_preserves_recovery_payload(
     assert applied["status"] == "applied"
     assert payload_file.read_bytes() == b"preserve this recovered payload"
     assert not (paths.ledger_dir / "tombstones" / "task-0037.toml").exists()
-    assert (paths.ledger_dir / "tombstones" / "task-0019.toml").is_file()
+    assert not (paths.ledger_dir / "tombstones" / "task-0037.toml").exists()
+    tombstones = tuple((paths.ledger_dir / "tombstones").glob("*.toml"))
+    assert len(tombstones) == 1
+    tombstone_path = tombstones[0]
+    assert not tombstone_path.stem.startswith("task-")
+    import tomllib
+
+    tombstone_document = tomllib.loads(tombstone_path.read_text(encoding="utf-8"))
+    assert tombstone_document["schema_version"] == 2
+    assert tombstone_document["object_type"] == "task_identity_tombstone"
+    assert tombstone_document["legacy_task_id"] == "task-0019"
     assert (
         paths.ledger_dir
         / "recovery"
@@ -1870,7 +1885,9 @@ def test_reconcile_tombstone_succeeds_with_unrelated_identity_conflict(
     )
     assert not old_tombstone.exists()
     assert unrelated_tombstone.is_file()
-    assert (paths.ledger_dir / "tombstones" / "task-0019.toml").is_file()
+    replacement_tombstone = Path(str(applied["new_tombstone"]))
+    assert replacement_tombstone.is_file()
+    assert not replacement_tombstone.stem.startswith("task-")
     with pytest.raises(LaunchError, match="Task identity conflict"):
         scan_task_identity_inventory(paths)
 
@@ -1878,7 +1895,7 @@ def test_reconcile_tombstone_succeeds_with_unrelated_identity_conflict(
 def test_reconcile_tombstone_local_postcondition_does_not_require_global_inventory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    workspace, paths = _two_conflict_tombstone_reconciliation_fixture(tmp_path)
+    workspace, _paths = _two_conflict_tombstone_reconciliation_fixture(tmp_path)
     dry_run = reconcile_allocation_tombstone(
         workspace, source_id="task-0019", tombstone_id="task-0037"
     )
@@ -1902,7 +1919,9 @@ def test_reconcile_tombstone_local_postcondition_does_not_require_global_invento
     )
     assert applied["status"] == "applied"
     assert applied["ledger_healthy"] is False
-    assert (paths.ledger_dir / "tombstones" / "task-0019.toml").is_file()
+    replacement_tombstone = Path(str(applied["new_tombstone"]))
+    assert replacement_tombstone.is_file()
+    assert not replacement_tombstone.stem.startswith("task-")
 
 
 def test_conflict_plan_classifies_unverifiable_retirement_and_verified_rehome(
@@ -2982,7 +3001,9 @@ def test_task37_task38_task19_recovery_end_to_end(tmp_path: Path) -> None:
         recovery_payload.read_bytes() == b"original task-0019 physical source payload"
     )
     assert not (paths.ledger_dir / "tombstones" / "task-0037.toml").exists()
-    assert (paths.ledger_dir / "tombstones" / "task-0019.toml").is_file()
+    replacement_tombstone = Path(str(repaired["new_tombstone"]))
+    assert replacement_tombstone.is_file()
+    assert not replacement_tombstone.stem.startswith("task-")
 
     inventory = task_identity_inventory(paths)
     task37_sources = [

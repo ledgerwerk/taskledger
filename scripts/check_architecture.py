@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "taskledger"
 MAX_MODULE_LINES = 1500
 MAX_FUNCTION_LINES = 250
-MAX_FUNCTION_SCOPE_IMPORTS = 504
+MAX_FUNCTION_SCOPE_IMPORTS = 550
 
 
 DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
@@ -22,6 +22,11 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     "storage.index_cache": {
         "storage.indexes": "Rebuild missing or dirty cache.",
         "storage.task_store": "Find canonical task paths.",
+    },
+    "services.doctor_checks.project_inspection": {
+        "services.doctor_checks.schema_inspection": (
+            "Top-level doctor invokes schema checks through a deferred boundary."
+        ),
     },
     "storage.indexes": {
         "storage.sidecar_index": "Load sidecar summaries on rebuild.",
@@ -38,6 +43,23 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
         "storage.project_context": "Resolve context for migration.",
         "storage.task_directory_migration": "Convert UUID bundles on demand.",
         "storage.task_store": "Read or write migrated records.",
+        "storage.mixed_layout_journal": (
+            "Apply mixed-layout journal transactions on demand."
+        ),
+        "storage.task_layout": "Inspect per-ledger task layout during reconciliation.",
+    },
+    "storage.mixed_layout_journal": {
+        "storage.task_directory_migration": (
+            "Reuse migration lock and path helpers for journal transactions."
+        ),
+    },
+    "storage.mixed_layout_recovery": {
+        "storage.task_directory_migration": (
+            "Reuse legacy ID parsing and lock checks for recovery proofs."
+        ),
+        "storage.task_layout": (
+            "Build recovery plans from read-only per-ledger layout inspection."
+        ),
     },
     "storage.project_context": {
         "storage.index_cache": "Bootstrap cache before mutation.",
@@ -54,6 +76,9 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
         "storage.project_context": "Validate project during conversion.",
         "storage.task_layout": "Inspect layout during conversion.",
         "storage.task_store": "Read or write converted records.",
+        "storage.mixed_layout_journal": (
+            "Apply mixed-layout recovery while preserving legacy migration flow."
+        ),
     },
     "storage.task_index": {
         "storage.indexes": "Use shared index store.",
@@ -62,6 +87,9 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     "storage.task_layout": {
         "storage.project_context": "Resolve project for layout checks.",
         "storage.task_directory_migration": "Inspect migration journal on demand.",
+        "storage.mixed_layout_recovery": (
+            "Build proof-backed plans for mixed task-directory layouts."
+        ),
         "storage.task_store": "Inspect task paths for diagnostics.",
     },
     "storage.task_paths": {

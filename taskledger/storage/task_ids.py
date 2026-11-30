@@ -9,6 +9,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from taskledger.errors import LaunchError
 from taskledger.ids import TASK_ID_FORMAT, parse_uuid7
@@ -275,6 +276,7 @@ def write_task_id_tombstone(
     quarantined_path: Path,
     transaction_id: str | None = None,
 ) -> Path:
+    """Write a schema-1 compatibility tombstone for layout-5 storage only."""
     _parse_canonical_task_id(task_id, path=paths.tasks_dir / task_id)
     if not reason.strip():
         raise LaunchError("Task allocation repair requires a non-empty reason.")
@@ -330,6 +332,95 @@ def write_task_id_tombstone(
                 f"Task tombstone already exists: {tombstone_path}"
             ) from exc
         return tombstone_path
+
+
+def task_tombstone_path(
+    paths: TaskledgerStoragePaths,
+    task_uuid: UUID | str | None,
+    *,
+    legacy_task_id: str | None = None,
+) -> Path:
+    """Return the canonical tombstone path for the current storage layout."""
+    from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
+    from taskledger.storage.meta import read_storage_meta
+
+    if legacy_task_id is not None:
+        _parse_canonical_task_id(legacy_task_id, path=paths.ledger_dir / legacy_task_id)
+    metadata = read_storage_meta(paths.workspace_root)
+    layout_version = (
+        metadata.storage_layout_version
+        if metadata is not None
+        else TASKLEDGER_STORAGE_LAYOUT_VERSION
+    )
+    tombstones_dir = paths.ledger_dir / "tombstones"
+    if (
+        layout_version < TASKLEDGER_STORAGE_LAYOUT_VERSION
+        and legacy_task_id is not None
+    ):
+        return tombstones_dir / f"{legacy_task_id}.toml"
+    if task_uuid is None:
+        raise LaunchError(
+            "Canonical task tombstone requires an authoritative task UUID."
+        )
+    try:
+        parsed_uuid = parse_uuid7(task_uuid)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise LaunchError(f"Invalid task UUID for tombstone: {task_uuid!r}.") from exc
+    if str(parsed_uuid) != str(task_uuid):
+        raise LaunchError(f"Non-canonical task UUID for tombstone: {task_uuid!r}.")
+    return tombstones_dir / f"{parsed_uuid}.toml"
+
+
+def write_task_tombstone(
+    paths: TaskledgerStoragePaths,
+    task_uuid: UUID | str | None,
+    *,
+    reason: str,
+    quarantined_path: Path | str,
+    legacy_task_id: str | None = None,
+    transaction_id: str | None = None,
+    created_at: str | None = None,
+) -> Path:
+    """Write the storage-layout-appropriate tombstone for a task identity."""
+    destination = task_tombstone_path(paths, task_uuid, legacy_task_id=legacy_task_id)
+    quarantine = Path(quarantined_path)
+    if not quarantine.is_absolute():
+        quarantine = paths.ledger_dir / quarantine
+    if destination.stem.startswith("task-"):
+        if legacy_task_id is None:
+            raise LaunchError("Legacy task tombstone requires a legacy task ID.")
+        written = write_task_id_tombstone(
+            paths,
+            legacy_task_id,
+            reason=reason,
+            quarantined_path=quarantine,
+            transaction_id=transaction_id,
+        )
+    else:
+        from taskledger.storage.task_identity import write_task_identity_tombstone
+
+        try:
+            quarantine_relative = quarantine.relative_to(paths.ledger_dir).as_posix()
+        except ValueError as exc:
+            raise LaunchError(
+                f"Task tombstone quarantine path is outside the ledger: {quarantine}."
+            ) from exc
+        if task_uuid is None:
+            raise LaunchError(
+                "Canonical task tombstone requires an authoritative task UUID."
+            )
+        written = write_task_identity_tombstone(
+            paths,
+            task_uuid,
+            reason=reason,
+            quarantined_path=quarantine_relative,
+            transaction_id=transaction_id,
+            legacy_task_id=legacy_task_id,
+            created_at=created_at,
+        )
+    if written != destination:
+        raise LaunchError("Written task tombstone differs from its canonical path.")
+    return written
 
 
 def scan_task_id_inventory(paths: TaskledgerStoragePaths) -> TaskIdInventory:

@@ -270,8 +270,21 @@ def _verify_identity_conflict_action(
             "Verified source ID is not solely owned by its replacement tombstone."
         )
     replacement = _read_conflict_tombstone(new_tombstone)
+    if new_tombstone.stem.startswith("task-"):
+        identity_valid = (
+            replacement.get("schema_version") == 1
+            and replacement.get("object_type") == "task_id_tombstone"
+            and replacement.get("id") == source_id
+        )
+    else:
+        identity_valid = (
+            replacement.get("schema_version") == 2
+            and replacement.get("object_type") == "task_identity_tombstone"
+            and replacement.get("task_uuid") == action.get("replacement_task_uuid")
+            and replacement.get("legacy_task_id") == source_id
+        )
     if (
-        replacement.get("id") != source_id
+        not identity_valid
         or replacement.get("transaction_id") != action.get("transaction_id")
         or replacement.get("quarantined_path")
         != action.get("quarantined_relative_path")
@@ -383,14 +396,20 @@ def apply_identity_conflict_repair_batch(
                 action["status"] = "old_tombstone_preserved"
                 _write_journal(journal_path, journal)
                 if action["repair_mode"] == "rehome_tombstone_verified":
-                    from taskledger.storage.task_ids import write_task_id_tombstone
+                    from taskledger.storage.task_ids import write_task_tombstone
 
-                    replacement_path = write_task_id_tombstone(
+                    replacement_path = write_task_tombstone(
                         paths,
-                        str(action["source_id"]),
+                        str(action["replacement_task_uuid"]),
+                        legacy_task_id=str(action["source_id"]),
                         reason=reason,
                         quarantined_path=Path(str(action["quarantined_path"])),
                         transaction_id=transaction_id,
+                        created_at=(
+                            str(action["replacement_created_at"])
+                            if action.get("replacement_created_at") is not None
+                            else None
+                        ),
                     )
                     if replacement_path != Path(str(action["new_tombstone"])):
                         raise LaunchError(

@@ -61,6 +61,12 @@ default. It refuses authoritative split-brain or foreign-bound targets. Do not c
 bindings manually or copy task directories. `--create-sibling-store` initializes only
 the sibling marker and does not repair target metadata.
 
+For layout-6 mixed numeric/UUID recovery or validated schema-1 tombstone drift, use
+`taskledger migrate recover --ledger-ref REF` to inspect a read-only plan. Apply only
+a reviewed plan with its `plan_id` and a reason. A changed plan ID means sources
+changed; inspect and review the regenerated plan. Use explicit `resume` or `rollback`
+for an active mixed-recovery journal. Do not use `migrate apply` to bypass review.
+
 ## Fresh context entry protocol
 
 1. Run `taskledger usage`.

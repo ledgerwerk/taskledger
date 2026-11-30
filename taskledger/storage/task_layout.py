@@ -22,10 +22,13 @@ class LedgerTaskDirectoryLayout:
     tasks_dir: Path
     kind: TaskDirectoryLayoutKind
     legacy_dirs: tuple[str, ...] = ()
+    legacy_tombstones: tuple[str, ...] = ()
     uuid_dirs: tuple[str, ...] = ()
     invalid_entries: tuple[str, ...] = ()
     journal_path: Path | None = None
     journal_status: str | None = None
+    recovery_plan: dict[str, object] | None = None
+    diagnostics: tuple[dict[str, object], ...] = ()
 
     @property
     def needs_v5_to_v6(self) -> bool:
@@ -33,14 +36,27 @@ class LedgerTaskDirectoryLayout:
 
     @property
     def is_current(self) -> bool:
-        return self.kind in {"empty", "uuid"} and not self.invalid_entries
+        return (
+            self.kind in {"empty", "uuid"}
+            and not self.invalid_entries
+            and not self.legacy_tombstones
+        )
 
     @property
     def repairable(self) -> bool:
         if self.kind == "invalid":
             return False
         if self.kind == "mixed":
-            return self.journal_status == "prepared"
+            if self.journal_status in {
+                "prepared",
+                "rollback_incomplete",
+                "rollback_in_progress",
+            }:
+                return True
+            return (
+                self.recovery_plan is not None
+                and self.recovery_plan.get("apply_safe") is True
+            )
         return True
 
     def to_dict(self) -> dict[str, object]:
@@ -49,10 +65,13 @@ class LedgerTaskDirectoryLayout:
             "tasks_dir": str(self.tasks_dir),
             "kind": self.kind,
             "legacy_dirs": list(self.legacy_dirs),
+            "legacy_tombstones": list(self.legacy_tombstones),
             "uuid_dirs": list(self.uuid_dirs),
             "invalid_entries": list(self.invalid_entries),
             "journal_path": str(self.journal_path) if self.journal_path else None,
             "journal_status": self.journal_status,
+            "recovery_plan": self.recovery_plan,
+            "diagnostics": list(self.diagnostics),
             "current": self.is_current,
             "repairable": self.repairable,
         }
@@ -155,7 +174,7 @@ def _inspect_task_directories(
 
 def _inspect_migration_journal(
     paths: TaskledgerStoragePaths,
-) -> tuple[str | None, Path | None, list[str]]:
+) -> tuple[str | None, Path | None, list[str], dict[str, object] | None]:
     from taskledger.storage.task_directory_migration import (
         _JOURNAL_NAME,
         _read_journal,
@@ -165,21 +184,100 @@ def _inspect_migration_journal(
     journal_path = paths.ledger_dir / _JOURNAL_NAME
     invalid_entries: list[str] = []
     if journal_path.is_symlink():
-        return None, None, [f"migration journal is a symlink: {journal_path}"]
+        return (
+            None,
+            None,
+            [f"migration journal is a symlink: {journal_path}"],
+            None,
+        )
     try:
         journal = _read_journal(journal_path)
     except LaunchError as exc:
-        return None, None, [str(exc)]
+        return None, None, [str(exc)], None
     if journal is None:
-        return None, None, invalid_entries
-
+        return None, None, invalid_entries, None
     journal_status = str(journal["status"])
     if journal_status == "complete":
         try:
             _validate_completed_migration(paths, journal)
         except LaunchError as exc:
             invalid_entries.append(str(exc))
-    return journal_status, journal_path, invalid_entries
+    return journal_status, journal_path, invalid_entries, journal
+
+
+def _inspect_legacy_tombstones(
+    paths: TaskledgerStoragePaths,
+) -> tuple[
+    tuple[str, ...],
+    list[str],
+    list[dict[str, object]],
+    dict[str, object] | None,
+]:
+    tombstones_dir = paths.ledger_dir / "tombstones"
+    if tombstones_dir.is_symlink():
+        return (
+            (),
+            [f"symlink: {tombstones_dir}"],
+            [
+                {
+                    "severity": "error",
+                    "code": "TASK_DIRECTORY_LEGACY_TOMBSTONE_INVALID",
+                    "message": f"Tombstones directory is a symlink: {tombstones_dir}.",
+                    "details": {"path": str(tombstones_dir)},
+                }
+            ],
+            None,
+        )
+    if not tombstones_dir.exists():
+        return (), [], [], None
+    if not tombstones_dir.is_dir():
+        message = f"not a directory: {tombstones_dir}"
+        return (
+            (),
+            [message],
+            [
+                {
+                    "severity": "error",
+                    "code": "TASK_DIRECTORY_LEGACY_TOMBSTONE_INVALID",
+                    "message": message,
+                    "details": {"path": str(tombstones_dir)},
+                }
+            ],
+            None,
+        )
+    legacy_names = tuple(
+        entry.stem
+        for entry in sorted(tombstones_dir.iterdir(), key=lambda path: path.name)
+        if entry.name.startswith("task-")
+    )
+    if not legacy_names:
+        return (), [], [], None
+    from taskledger.storage.task_identity import (
+        plan_legacy_tombstone_canonicalization,
+    )
+
+    try:
+        plan = plan_legacy_tombstone_canonicalization(paths)
+    except (LaunchError, OSError) as exc:
+        code = (
+            "TASK_DIRECTORY_RECOVERY_COLLISION"
+            if isinstance(exc, LaunchError)
+            and exc.code == "TASKLEDGER_TASK_IDENTITY_CONFLICT"
+            else "TASK_DIRECTORY_LEGACY_TOMBSTONE_INVALID"
+        )
+        details: dict[str, object] = {
+            "paths": [str(tombstones_dir / f"{name}.toml") for name in legacy_names]
+        }
+        if isinstance(exc, LaunchError):
+            details.update(exc.details)
+        diagnostic: dict[str, object] = {
+            "severity": "error",
+            "code": code,
+            "message": str(exc),
+            "details": details,
+        }
+        return legacy_names, [str(exc)], [diagnostic], None
+    return legacy_names, [], [], plan
 
 
 def _directory_layout_kind(
@@ -201,8 +299,26 @@ def inspect_ledger_task_directory_layout(
 ) -> LedgerTaskDirectoryLayout:
     """Inspect one ledger's task directories and migration journal without mutation."""
     legacy_dirs, uuid_dirs, invalid_entries = _inspect_task_directories(paths.tasks_dir)
-    journal_status, journal_path, journal_errors = _inspect_migration_journal(paths)
+    (
+        legacy_tombstones,
+        tombstone_errors,
+        diagnostics,
+        tombstone_plan,
+    ) = _inspect_legacy_tombstones(paths)
+    journal_status, journal_path, journal_errors, journal = _inspect_migration_journal(
+        paths
+    )
+    invalid_entries.extend(tombstone_errors)
     invalid_entries.extend(journal_errors)
+    diagnostics.extend(
+        {
+            "severity": "error",
+            "code": "TASK_DIRECTORY_MIGRATION_JOURNAL_INVALID",
+            "message": message,
+            "details": {"path": str(journal_path) if journal_path else None},
+        }
+        for message in journal_errors
+    )
     if (
         declared_version is not None
         and declared_version < TASKLEDGER_STORAGE_LAYOUT_VERSION
@@ -214,16 +330,110 @@ def inspect_ledger_task_directory_layout(
             "UUID task directories under an older storage layout require a "
             "complete migration journal."
         )
+    kind = _directory_layout_kind(legacy_dirs, uuid_dirs, invalid_entries)
+    recovery_plan = None
+    if (
+        journal is not None
+        and journal.get("mode") == "mixed_reconciliation"
+        and journal_status
+        in {"prepared", "rollback_incomplete", "rollback_in_progress"}
+    ):
+        actions: list[dict[str, object]] = []
+        action_groups = (
+            (
+                "rename_task_directory",
+                "task_renames",
+                ("old", "new", "legacy_task_id", "task_uuid"),
+            ),
+            (
+                "canonicalize_tombstone",
+                "tombstone_conversions",
+                ("old", "new", "legacy_task_id", "task_uuid"),
+            ),
+            (
+                "create_gap_reservation",
+                "reservation_creates",
+                ("new", "legacy_task_id", "task_uuid"),
+            ),
+            (
+                "backfill_relation_uuid",
+                "relation_backfills",
+                ("path", "rollback_path", "fields", "values"),
+            ),
+        )
+        for action_name, key, fields in action_groups:
+            entries = journal.get(key)
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if isinstance(entry, dict):
+                    actions.append(
+                        {
+                            "action": action_name,
+                            **{
+                                field: entry[field]
+                                for field in fields
+                                if field in entry
+                            },
+                        }
+                    )
+        rollback_errors = journal.get("rollback_errors")
+        blockers = (
+            [
+                {
+                    "code": "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                    "message": message,
+                }
+                for message in rollback_errors
+                if isinstance(message, str)
+            ]
+            if isinstance(rollback_errors, list)
+            else []
+        )
+        recovery_plan = {
+            "ledger_ref": paths.ledger_ref,
+            "recovery_kind": "mixed_journal_synthesis",
+            "proof_status": "journaled",
+            "apply_safe": journal_status == "prepared",
+            "plan_id": journal.get("plan_id"),
+            "journal_path": str(journal_path) if journal_path else None,
+            "journal_status": journal_status,
+            "available_actions": (
+                ["resume", "rollback"] if journal_status == "prepared" else ["rollback"]
+            ),
+            "actions": actions,
+            "blockers": blockers,
+        }
+    elif (
+        kind == "mixed"
+        and journal_status is None
+        and declared_version == TASKLEDGER_STORAGE_LAYOUT_VERSION
+    ):
+        from taskledger.storage.mixed_layout_recovery import (
+            plan_mixed_layout_recovery,
+        )
+
+        recovery_plan = plan_mixed_layout_recovery(paths).to_dict()
+    elif (
+        tombstone_plan is not None
+        and not invalid_entries
+        and declared_version == TASKLEDGER_STORAGE_LAYOUT_VERSION
+        and journal_status in {None, "complete"}
+    ):
+        recovery_plan = tombstone_plan
 
     return LedgerTaskDirectoryLayout(
         ledger_ref=paths.ledger_ref,
         tasks_dir=paths.tasks_dir,
-        kind=_directory_layout_kind(legacy_dirs, uuid_dirs, invalid_entries),
+        kind=kind,
         legacy_dirs=tuple(legacy_dirs),
+        legacy_tombstones=legacy_tombstones,
         uuid_dirs=tuple(uuid_dirs),
         invalid_entries=tuple(invalid_entries),
         journal_path=journal_path,
         journal_status=journal_status,
+        recovery_plan=recovery_plan,
+        diagnostics=tuple(diagnostics),
     )
 
 

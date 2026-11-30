@@ -763,6 +763,59 @@ def _count_identity_dependent_records(
     return total_plans, total_questions, total_runs, total_changes
 
 
+def _schema_health(
+    workspace_root: Path,
+    errors: list[str],
+    repair_hints: list[str],
+    diagnostics: list[dict[str, object]],
+) -> dict[str, object]:
+    from taskledger.services.doctor_checks.schema_inspection import inspect_schema
+
+    try:
+        report = inspect_schema(workspace_root, include_project_diagnostics=False)
+    except Exception as exc:  # noqa: BLE001
+        message = f"Unable to inspect schema health: {exc}"
+        errors.append(message)
+        diagnostics.append(
+            {
+                "severity": "error",
+                "code": getattr(exc, "code", "SCHEMA_CHECK_FAILED"),
+                "phase": "schema",
+                "message": message,
+            }
+        )
+        return {"healthy": False, "errors": [message], "internal_layout": None}
+
+    schema_errors = report.get("errors", [])
+    if isinstance(schema_errors, list):
+        for error in schema_errors:
+            if isinstance(error, str) and error not in errors:
+                errors.append(error)
+    schema_diagnostics = report.get("diagnostics", [])
+    if isinstance(schema_diagnostics, list):
+        for item in schema_diagnostics:
+            if not isinstance(item, dict):
+                continue
+            diagnostic = dict(item)
+            diagnostic.setdefault("phase", "schema")
+            key = (diagnostic.get("code"), diagnostic.get("message"))
+            if not any(
+                (existing.get("code"), existing.get("message")) == key
+                for existing in diagnostics
+            ):
+                diagnostics.append(diagnostic)
+            remediation = diagnostic.get("remediation")
+            if isinstance(remediation, list):
+                for hint in remediation:
+                    if isinstance(hint, str) and hint not in repair_hints:
+                        repair_hints.append(hint)
+    return {
+        "healthy": report.get("healthy") is True,
+        "errors": schema_errors if isinstance(schema_errors, list) else [],
+        "internal_layout": report.get("internal_layout"),
+    }
+
+
 def _inspect_project_phases(workspace_root: Path) -> dict[str, object]:
     with _timing.stage("scan_context"):
         ctx = _build_scan_context(workspace_root)
@@ -936,6 +989,7 @@ def _inspect_project_phases(workspace_root: Path) -> dict[str, object]:
                 }
             )
 
+    schema_health = _schema_health(workspace_root, errors, repair_hints, diagnostics)
     try:
         with _timing.stage("workspace_snapshot"):
             _inspect_implementation_snapshots(
@@ -1009,6 +1063,7 @@ def _inspect_project_phases(workspace_root: Path) -> dict[str, object]:
             }
             for allocation in ctx.incomplete_task_allocations
         ],
+        "schema_health": schema_health,
         "diagnostics": diagnostics,
     }
 
@@ -1233,6 +1288,7 @@ def _inspect_project_with_boundary(workspace_root: Path) -> dict[str, object]:
             "broken_links": [],
             "expired_locks": [],
             "run_lock_mismatches": [],
+            "schema_health": None,
             "diagnostics": diagnostics,
         }
     except LaunchError as exc:
@@ -1254,6 +1310,7 @@ def _inspect_project_with_boundary(workspace_root: Path) -> dict[str, object]:
             "broken_links": [],
             "expired_locks": [],
             "run_lock_mismatches": [],
+            "schema_health": None,
             "diagnostics": [
                 {"severity": "error", "code": exc.code, "message": str(exc)}
             ],
@@ -1284,5 +1341,6 @@ def _inspect_project_with_boundary(workspace_root: Path) -> dict[str, object]:
             "broken_links": [],
             "expired_locks": [],
             "run_lock_mismatches": [],
+            "schema_health": None,
             "diagnostics": [diagnostic],
         }

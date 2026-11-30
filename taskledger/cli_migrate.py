@@ -19,6 +19,10 @@ from taskledger.cli_common import (
     launch_error_exit_code,
 )
 from taskledger.errors import LaunchError
+from taskledger.services.storage_commands import (
+    task_directory_recovery,
+    task_directory_recovery_plan,
+)
 from taskledger.services.storage_migration import (
     MigrationOptions,
     apply_migration,
@@ -107,14 +111,25 @@ def _inspection_human(payload: dict[str, object], *, compact: bool = False) -> s
     else:
         lines.extend(["", "Issues", "  none"])
     if not compact:
-        lines.extend(["", "Apply"])
         commands = payload.get("commands")
-        apply_command = commands.get("apply") if isinstance(commands, dict) else None
-        lines.append(
-            f"  {apply_command}"
-            if isinstance(apply_command, str)
-            else "  unavailable until blockers are resolved"
+        recovery_commands = (
+            commands.get("recovery") if isinstance(commands, dict) else None
         )
+        if isinstance(recovery_commands, list) and recovery_commands:
+            lines.extend(["", "Recovery"])
+            for command in recovery_commands:
+                if isinstance(command, dict) and isinstance(command.get("shell"), str):
+                    lines.append(f"  {command['shell']}")
+        else:
+            lines.extend(["", "Apply"])
+            apply_command = (
+                commands.get("apply") if isinstance(commands, dict) else None
+            )
+            lines.append(
+                f"  {apply_command}"
+                if isinstance(apply_command, str)
+                else "  unavailable until blockers are resolved"
+            )
     return "\n".join(lines)
 
 
@@ -435,22 +450,59 @@ def migrate_apply_command(
     emit_payload(ctx, payload, human=human_text)
 
 
+def _task_directory_recovery_human(payload: dict[str, object]) -> str:
+    lines = [
+        "TASK DIRECTORY RECOVERY",
+        "",
+        "Status",
+        f"  {payload.get('status', 'unknown')}",
+    ]
+    for key, label in (("ledger_ref", "Ledger"), ("plan_id", "Plan ID")):
+        value = payload.get(key)
+        if value is not None:
+            lines.append(f"  {label}: {value}")
+    actions = payload.get("actions")
+    if isinstance(actions, list):
+        lines.extend(["", "Actions"])
+        for item in actions:
+            if not isinstance(item, dict):
+                continue
+            source = item.get("source_path", item.get("old", item.get("path")))
+            destination = item.get(
+                "destination_path", item.get("new", item.get("rollback_path"))
+            )
+            lines.append(f"  {item.get('action', 'action')}: {source} -> {destination}")
+    blockers = payload.get("blockers")
+    if isinstance(blockers, list) and blockers:
+        lines.extend(["", "Blockers"])
+        for item in blockers:
+            if isinstance(item, dict):
+                lines.append(f"  [{item.get('code')}] {item.get('message')}")
+    result = payload.get("result")
+    if isinstance(result, dict):
+        lines.extend(["", "Result", f"  status: {result.get('status', 'unknown')}"])
+        for key in ("transaction_id", "journal_path"):
+            if result.get(key) is not None:
+                lines.append(f"  {key}: {result[key]}")
+    return "\n".join(lines)
+
+
 @migrate_app.command("recover")
 def migrate_recover_command(
     ctx: typer.Context,
     journal: Annotated[
-        Path,
+        Path | None,
         typer.Option(
             "--journal",
-            help="Path to the migration journal file.",
+            help="Path to a Ledgercore migration journal file.",
             exists=True,
         ),
-    ],
+    ] = None,
     policy: Annotated[
         str,
         typer.Option(
             "--policy",
-            help="Recovery policy: auto, resume, or rollback.",
+            help="Recovery policy for a Ledgercore journal: auto, resume, or rollback.",
         ),
     ] = "auto",
     dry_run: Annotated[
@@ -460,15 +512,63 @@ def migrate_recover_command(
             help="Inspect only; do not mutate.",
         ),
     ] = False,
+    ledger_ref: Annotated[str | None, typer.Option("--ledger-ref")] = None,
+    action: Annotated[
+        Literal["apply", "resume", "rollback"] | None,
+        typer.Option(
+            "--action", help="Task-directory action: apply, resume, or rollback."
+        ),
+    ] = None,
+    plan_id: Annotated[str | None, typer.Option("--plan-id")] = None,
+    reason: Annotated[str | None, typer.Option("--reason")] = None,
 ) -> None:
-    """Recover a failed or interrupted migration.
+    """Inspect or recover migration state.
 
-    Analyzes the journal and applies the specified recovery policy.
-    Use --dry-run to inspect without mutation.
+    Without --journal, inspect the active ledger's reviewed task-directory recovery
+    plan or apply, resume, or roll back the specified plan. With --journal, inspect
+    and recover a Ledgercore migration journal.
     """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
+        if journal is None:
+            if policy != "auto":
+                raise LaunchError("--policy requires --journal.")
+            if action is not None and dry_run:
+                raise LaunchError("--dry-run cannot be combined with --action.")
+            if action is None:
+                if plan_id is not None or reason is not None:
+                    raise LaunchError("--plan-id and --reason require --action.")
+                payload = task_directory_recovery_plan(state.cwd, ledger_ref=ledger_ref)
+                emit_payload(
+                    ctx,
+                    payload,
+                    result_type="task_directory_recovery_plan",
+                    human=_task_directory_recovery_human(payload),
+                )
+                return
+            if plan_id is None or reason is None:
+                raise LaunchError(
+                    "Task-directory recovery requires --plan-id and --reason."
+                )
+            payload = task_directory_recovery(
+                state.cwd,
+                action=action,
+                plan_id=plan_id,
+                reason=reason,
+                ledger_ref=ledger_ref,
+            )
+            emit_payload(
+                ctx,
+                payload,
+                result_type="task_directory_recovery",
+                human=_task_directory_recovery_human(payload),
+            )
+            return
+        if any(value is not None for value in (action, plan_id, reason, ledger_ref)):
+            raise LaunchError(
+                "Task-directory options cannot be combined with --journal."
+            )
         from taskledger.compat.ledgercore import (
             RecoveryAssessment,
             recover_storage_migration,

@@ -158,6 +158,43 @@ class TaskledgerMigrationInspection:
         """Build the apply command with all non-default options."""
         import shlex
 
+        recovery_commands: list[dict[str, object]] = []
+        if self.internal_layout is not None:
+            for ledger in self.internal_layout.ledgers:
+                plan = ledger.recovery_plan
+                if not isinstance(plan, dict) or not isinstance(
+                    plan.get("plan_id"), str
+                ):
+                    continue
+                actions = plan.get("available_actions")
+                if not isinstance(actions, list):
+                    actions = ["apply"] if plan.get("apply_safe") is True else []
+                for action in actions:
+                    if action not in {"apply", "resume", "rollback"}:
+                        continue
+                    recovery_argv = [
+                        "taskledger",
+                        "migrate",
+                        "recover",
+                        "--ledger-ref",
+                        ledger.ledger_ref,
+                        "--action",
+                        action,
+                        "--plan-id",
+                        str(plan["plan_id"]),
+                        "--reason",
+                        "Reviewed task-directory recovery",
+                    ]
+                    recovery_commands.append(
+                        {
+                            "ledger_ref": ledger.ledger_ref,
+                            "action": action,
+                            "argv": recovery_argv,
+                            "shell": shlex.join(recovery_argv),
+                        }
+                    )
+        if recovery_commands:
+            return {"recovery": recovery_commands}
         argv: list[str] = ["taskledger"]
         if self.project_root:
             argv.extend(["--root", str(self.project_root)])
@@ -761,23 +798,107 @@ def _inspect_active_target_layout(
 
     if inspection.current:
         return inspection, "current", None
+    recovery_plans = [
+        (ledger, ledger.recovery_plan)
+        for ledger in inspection.ledgers
+        if ledger.recovery_plan is not None
+    ]
     if inspection.repairable:
-        affected = ", ".join(inspection.legacy_ledgers)
-        issue = _issue(
-            "warning",
-            "TASK_DIRECTORY_LAYOUT_DRIFT",
-            f"Storage metadata declares layout {inspection.declared_version}, but "
-            f"legacy task directories remain in ledger(s): {affected}.",
-            "Run `taskledger migrate apply`.",
-            details={"internal_layout": inspection.to_dict()},
-        )
+        if recovery_plans:
+            ledger, plan = recovery_plans[0]
+            recovery_kind = plan.get("recovery_kind")
+            if recovery_kind == "mixed_journal_synthesis":
+                status = plan.get("journal_status")
+                code = (
+                    "TASK_DIRECTORY_MIXED_LAYOUT_RECOVERY_PENDING"
+                    if status is not None
+                    else "TASK_DIRECTORY_MIXED_LAYOUT_JOURNAL_MISSING"
+                )
+                message = (
+                    "A proven mixed task-directory recovery is available for ledger "
+                    f"{ledger.ledger_ref}."
+                )
+            elif recovery_kind == "legacy_tombstone_canonicalization":
+                code = "TASK_DIRECTORY_LEGACY_TOMBSTONE_DRIFT"
+                message = (
+                    "Validated legacy task tombstones can be canonicalized in ledger "
+                    f"{ledger.ledger_ref}."
+                )
+            else:
+                code = "TASK_DIRECTORY_LAYOUT_DRIFT"
+                message = "Taskledger physical storage layout requires reconciliation."
+            remediation = ["Run `taskledger migrate plan` and review its actions."]
+            plan_id = plan.get("plan_id")
+            if isinstance(plan_id, str):
+                actions = plan.get("available_actions")
+                if not isinstance(actions, list):
+                    actions = ["apply"]
+                for action in actions:
+                    if action in {"apply", "resume", "rollback"}:
+                        remediation.append(
+                            "taskledger migrate recover --ledger-ref "
+                            f"{ledger.ledger_ref} "
+                            f"--action {action} --plan-id {plan_id} "
+                            '--reason "Reviewed task-directory recovery"'
+                        )
+            issue = _issue(
+                "warning",
+                code,
+                message,
+                *remediation,
+                details={"internal_layout": inspection.to_dict()},
+            )
+        else:
+            affected = ", ".join(inspection.legacy_ledgers)
+            issue = _issue(
+                "warning",
+                "TASK_DIRECTORY_LAYOUT_DRIFT",
+                f"Storage metadata declares layout {inspection.declared_version}, but "
+                f"legacy task directories remain in ledger(s): {affected}.",
+                "Run `taskledger migrate apply`.",
+                details={"internal_layout": inspection.to_dict()},
+            )
         return inspection, "reconciliation_required", issue
 
+    blocker = None
+    for _ledger, plan in recovery_plans:
+        plan_blockers = plan.get("blockers")
+        if not isinstance(plan_blockers, list):
+            continue
+        blocker = next((item for item in plan_blockers if isinstance(item, dict)), None)
+        if blocker is not None:
+            break
+    diagnostic = next(
+        (
+            item
+            for ledger in inspection.ledgers
+            for item in ledger.diagnostics
+            if item.get("severity") == "error"
+        ),
+        None,
+    )
+    if blocker is not None:
+        blocker_code = blocker.get("code")
+        code = (
+            "TASK_DIRECTORY_RECOVERY_COLLISION"
+            if blocker_code == "TASKLEDGER_TASK_IDENTITY_CONFLICT"
+            else str(blocker_code or "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED")
+        )
+        message = str(blocker.get("message", "Task-directory recovery is blocked."))
+    elif diagnostic is not None:
+        code = str(diagnostic.get("code", "TASK_DIRECTORY_LAYOUT_INVALID"))
+        message = str(diagnostic.get("message", "Task-directory layout is invalid."))
+    else:
+        code = "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+        message = (
+            "Taskledger physical storage layout contains unsafe or "
+            "unrecoverable entries."
+        )
     issue = _issue(
         "blocker",
-        "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
-        "Taskledger physical storage layout contains unsafe or unrecoverable entries.",
-        "Run `taskledger doctor schema` and review the reported ledger details.",
+        code,
+        message,
+        "Resolve the reported blocker, then rerun `taskledger migrate plan`.",
         details={"internal_layout": inspection.to_dict()},
     )
     return inspection, "recovery_required", issue

@@ -7,7 +7,10 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from taskledger.storage.task_store import TaskledgerStoragePaths
 
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
@@ -135,6 +138,137 @@ def required_layout_migrations(current: int, target: int) -> list[LayoutMigratio
 def inspect_storage_layout(workspace_root: Path) -> TaskDirectoryLayoutInspection:
     """Return read-only physical layout inspection for every canonical ledger."""
     return inspect_task_directory_layout(workspace_root)
+
+
+def _task_directory_recovery_context(
+    workspace_root: Path, ledger_ref: str | None
+) -> tuple[TaskledgerStoragePaths, int | None]:
+    from taskledger.storage.meta import read_storage_meta
+    from taskledger.storage.project_context import load_project_context
+    from taskledger.storage.task_store import taskledger_paths_for_ledger_ref
+
+    context = load_project_context(workspace_root, require_initialized=False)
+    selected_ref = ledger_ref or context.paths.ledger_ref
+    paths = taskledger_paths_for_ledger_ref(context, selected_ref)
+    metadata = read_storage_meta(context.project_root)
+    declared_version = metadata.storage_layout_version if metadata is not None else None
+    return paths, declared_version
+
+
+def plan_task_directory_recovery(
+    workspace_root: Path, *, ledger_ref: str | None = None
+) -> dict[str, object]:
+    """Return the read-only recovery plan for one canonical ledger."""
+    from taskledger.storage.task_layout import inspect_ledger_task_directory_layout
+
+    paths, declared_version = _task_directory_recovery_context(
+        workspace_root, ledger_ref
+    )
+    inspection = inspect_ledger_task_directory_layout(
+        paths, declared_version=declared_version
+    )
+    plan = inspection.recovery_plan
+    if plan is None:
+        return {
+            "kind": "task_directory_recovery_plan",
+            "status": "up_to_date" if inspection.is_current else "blocked",
+            "ledger_ref": paths.ledger_ref,
+            "apply_safe": False,
+            "plan_id": None,
+            "actions": [],
+            "blockers": list(inspection.diagnostics)
+            or [
+                {
+                    "code": "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                    "message": message,
+                }
+                for message in inspection.invalid_entries
+            ],
+            "internal_layout": inspection.to_dict(),
+        }
+    return {
+        "kind": "task_directory_recovery_plan",
+        "status": "ready" if plan.get("apply_safe") is True else "blocked",
+        **plan,
+        "internal_layout": inspection.to_dict(),
+    }
+
+
+def recover_task_directory_layout(
+    workspace_root: Path,
+    *,
+    action: str,
+    plan_id: str,
+    reason: str,
+    ledger_ref: str | None = None,
+) -> dict[str, object]:
+    """Apply, resume, or roll back one reviewed task-directory recovery plan."""
+    if action not in {"apply", "resume", "rollback"}:
+        raise LaunchError(f"Unsupported task-directory recovery action: {action}.")
+    if not reason.strip():
+        raise LaunchError("Task-directory recovery requires a non-empty reason.")
+
+    paths, _declared_version = _task_directory_recovery_context(
+        workspace_root, ledger_ref
+    )
+    plan = plan_task_directory_recovery(workspace_root, ledger_ref=paths.ledger_ref)
+    current_plan_id = plan.get("plan_id")
+    if current_plan_id != plan_id:
+        raise LaunchError(
+            "Task-directory recovery plan changed after review.",
+            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+            details={"reviewed_plan_id": plan_id, "current_plan_id": current_plan_id},
+        )
+    available_actions = plan.get("available_actions")
+    if isinstance(available_actions, list):
+        if action not in available_actions:
+            raise LaunchError(
+                f"Recovery action {action} is not available for this journal.",
+                code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                details={"available_actions": available_actions},
+            )
+    elif action != "apply":
+        raise LaunchError(
+            f"Recovery action {action} requires an active mixed-recovery journal."
+        )
+    if action == "apply" and plan.get("apply_safe") is not True:
+        raise LaunchError(
+            "Task-directory recovery proof is blocked.",
+            code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+            details={"blockers": plan.get("blockers", [])},
+        )
+
+    recovery_kind = plan.get("recovery_kind")
+    if recovery_kind == "mixed_journal_synthesis":
+        from taskledger.storage.mixed_layout_journal import (
+            apply_mixed_layout_recovery,
+            resume_mixed_layout_recovery,
+            rollback_mixed_layout_recovery,
+        )
+
+        recover = {
+            "apply": apply_mixed_layout_recovery,
+            "resume": resume_mixed_layout_recovery,
+            "rollback": rollback_mixed_layout_recovery,
+        }[action]
+        result = recover(paths, plan_id=plan_id, reason=reason)
+    elif recovery_kind == "legacy_tombstone_canonicalization" and action == "apply":
+        from taskledger.storage.task_identity import canonicalize_legacy_tombstones
+
+        conversions = canonicalize_legacy_tombstones(paths, apply=True, plan_id=plan_id)
+        result = {"status": "applied", "conversions": list(conversions)}
+    else:
+        raise LaunchError(
+            f"Recovery action {action} is not supported for {recovery_kind}."
+        )
+    return {
+        "kind": "task_directory_recovery",
+        "ledger_ref": paths.ledger_ref,
+        "action": action,
+        "plan_id": plan_id,
+        "reason": reason.strip(),
+        "result": result,
+    }
 
 
 def require_current_storage_layout(

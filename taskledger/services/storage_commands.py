@@ -271,6 +271,33 @@ def storage_migration_recover(journal_path: Path) -> dict[str, object]:
     }
 
 
+def task_directory_recovery_plan(
+    workspace_root: Path, *, ledger_ref: str | None = None
+) -> dict[str, object]:
+    from taskledger.storage.migrations import plan_task_directory_recovery
+
+    return plan_task_directory_recovery(workspace_root, ledger_ref=ledger_ref)
+
+
+def task_directory_recovery(
+    workspace_root: Path,
+    *,
+    action: str,
+    plan_id: str,
+    reason: str,
+    ledger_ref: str | None = None,
+) -> dict[str, object]:
+    from taskledger.storage.migrations import recover_task_directory_layout
+
+    return recover_task_directory_layout(
+        workspace_root,
+        action=action,
+        plan_id=plan_id,
+        reason=reason,
+        ledger_ref=ledger_ref,
+    )
+
+
 def sync_preflight(workspace_root: Path) -> dict[str, object]:
     return build_sync_preflight_report(workspace_root).to_dict()
 
@@ -296,4 +323,6 @@ __all__ = [
     "sync_commit",
     "sync_preflight",
     "sync_status",
+    "task_directory_recovery",
+    "task_directory_recovery_plan",
 ]

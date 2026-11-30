@@ -82,7 +82,7 @@ def test_inspection_discovers_empty_uuid_and_legacy_ledgers(tmp_path: Path) -> N
     assert main_layout.legacy_dirs == ("task-0001",)
 
 
-def test_inspection_reports_mixed_layout_as_unrepairable_without_journal(
+def test_inspection_proves_safe_unjournaled_mixed_layout_is_repairable(
     tmp_path: Path,
 ) -> None:
     context = _canonical_project(tmp_path / "project")
@@ -93,9 +93,17 @@ def test_inspection_reports_mixed_layout_as_unrepairable_without_journal(
     inspection = inspect_task_directory_layout(context.project_root)
 
     assert inspection.current is False
-    assert inspection.repairable is False
+    assert inspection.repairable is True
     assert inspection.mixed_ledgers == ("main",)
-    assert inspection.ledgers[0].kind == "mixed"
+    layout = inspection.ledgers[0]
+    assert layout.kind == "mixed"
+    assert layout.recovery_plan is not None
+    assert layout.recovery_plan["proof_status"] == "proven"
+    assert layout.recovery_plan["apply_safe"] is True
+    assert len(layout.recovery_plan["task_renames"]) == 1
+    assert (paths.tasks_dir / "task-0001").is_dir()
+    assert (paths.tasks_dir / UUID_TASK_DIR).is_dir()
+    assert not (paths.ledger_dir / "task-directory-migration-v5-to-v6.json").exists()
 
 
 @pytest.mark.parametrize("entry_name", ["unexpected", "task-not-a-number"])
@@ -146,3 +154,45 @@ def test_inspection_reports_nested_symlink(tmp_path: Path) -> None:
     assert any(
         "nested symlink" in entry for entry in inspection.ledgers[0].invalid_entries
     )
+
+
+def test_inspection_reports_valid_legacy_tombstone_as_repairable_drift(
+    tmp_path: Path,
+) -> None:
+    context = _canonical_project(tmp_path / "project")
+    paths = taskledger_paths_for_ledger_ref(context, "main")
+    tombstone = paths.ledger_dir / "tombstones" / "task-0077.toml"
+    tombstone.parent.mkdir(parents=True, exist_ok=True)
+    tombstone.write_text(
+        'schema_version = 1\nobject_type = "task_id_tombstone"\n'
+        'id = "task-0077"\nreason = "Repair reservation."\n'
+        'created_at = "2025-01-03T10:00:00+00:00"\n'
+        'quarantined_path = "_recovery/incomplete-task-allocations/task-0077"\n',
+        encoding="utf-8",
+    )
+
+    inspection = inspect_task_directory_layout(context.project_root)
+
+    assert inspection.current is False
+    assert inspection.repairable is True
+    assert inspection.invalid_ledgers == ()
+    ledger = inspection.ledgers[0]
+    assert ledger.legacy_tombstones == ("task-0077",)
+    assert ledger.kind == "empty"
+    assert ledger.repairable is True
+
+
+def test_inspection_blocks_malformed_legacy_tombstone(tmp_path: Path) -> None:
+    context = _canonical_project(tmp_path / "project")
+    paths = taskledger_paths_for_ledger_ref(context, "main")
+    tombstone = paths.ledger_dir / "tombstones" / "task-0077.toml"
+    tombstone.parent.mkdir(parents=True, exist_ok=True)
+    tombstone.write_text("schema_version = 1\ninvalid = [\n", encoding="utf-8")
+
+    inspection = inspect_task_directory_layout(context.project_root)
+
+    assert inspection.current is False
+    assert inspection.repairable is False
+    assert inspection.invalid_ledgers == ("main",)
+    assert inspection.ledgers[0].legacy_tombstones == ("task-0077",)
+    assert inspection.ledgers[0].kind == "invalid"

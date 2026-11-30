@@ -30,6 +30,7 @@ from taskledger.storage.task_directory_journal import (
 )
 from taskledger.storage.task_identity import (
     LEGACY_GAP_CREATED_AT,
+    LEGACY_GAP_REASON,
     TaskIdentity,
     deterministic_legacy_task_uuid,
     invalidate_task_identity_inventory,
@@ -109,16 +110,64 @@ def migrate_v5_task_directories_to_uuidv7(workspace_root: Path) -> None:
             )
 
         _assert_no_unmerged_git_paths(context.project_root)
-        for paths in ledger_paths.values():
+        for ledger_ref, paths in ledger_paths.items():
+            inspection = inspections[ledger_ref]
             _assert_no_active_locks(paths)
             journal = _read_journal(paths.ledger_dir / _JOURNAL_NAME)
+            if (
+                journal is not None
+                and journal.get("mode") == "mixed_reconciliation"
+                and journal.get("status") != "rolled_back"
+            ):
+                raise LaunchError(
+                    f"Ledger {ledger_ref} has an active mixed-recovery journal; "
+                    "use `taskledger migrate recover` to resume or roll it back.",
+                    code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                    details={
+                        "ledger_ref": ledger_ref,
+                        "plan_id": journal.get("plan_id"),
+                        "journal_status": journal.get("status"),
+                        "available_actions": (
+                            ["resume", "rollback"]
+                            if journal.get("status") == "prepared"
+                            else ["rollback"]
+                        ),
+                    },
+                )
             if journal is None or journal.get("status") == "rolled_back":
-                _build_rename_plan(paths)
+                if inspection.kind != "mixed":
+                    _build_rename_plan(paths)
             elif journal.get("status") == "complete":
                 _validate_completed_migration(paths, journal)
 
-        for paths in ledger_paths.values():
-            _migrate_v5_task_directories_for_paths(paths)
+        for ledger_ref, paths in ledger_paths.items():
+            inspection = inspections[ledger_ref]
+            if inspection.kind == "mixed" and inspection.recovery_plan is not None:
+                plan = inspection.recovery_plan
+                if not isinstance(plan, dict):
+                    raise LaunchError(
+                        f"Ledger {ledger_ref} has no proven mixed-recovery plan.",
+                        code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                        details={"ledger": inspection.to_dict()},
+                    )
+                plan_id = plan.get("plan_id")
+                if not isinstance(plan_id, str):
+                    raise LaunchError(
+                        f"Ledger {ledger_ref} has no proven mixed-recovery plan.",
+                        code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                        details={"ledger": inspection.to_dict()},
+                    )
+                from taskledger.storage.mixed_layout_journal import (
+                    apply_mixed_layout_recovery,
+                )
+
+                apply_mixed_layout_recovery(
+                    paths,
+                    plan_id=plan_id,
+                    reason="Automatic Taskledger storage layout reconciliation.",
+                )
+            else:
+                _migrate_v5_task_directories_for_paths(paths)
 
         final = [
             inspect_ledger_task_directory_layout(
@@ -148,8 +197,16 @@ def _migrate_v5_task_directories_for_paths(paths: TaskledgerStoragePaths) -> Non
             and existing_journal.get("status") == "complete"
         ):
             _validate_completed_migration(paths, existing_journal)
+            from taskledger.storage.task_identity import canonicalize_legacy_tombstones
+
+            canonicalize_legacy_tombstones(paths, apply=True)
             return
         if existing_journal is not None:
+            if existing_journal.get("mode") == "mixed_reconciliation":
+                raise LaunchError(
+                    "Mixed-layout recovery journals require explicit "
+                    "resume or rollback."
+                )
             _rollback_migration(paths, journal_path, existing_journal)
 
         _assert_no_unmerged_git_paths(paths.workspace_root)
@@ -400,7 +457,7 @@ def _plan_legacy_gap_reservations(
             "object_type": "task_identity_tombstone",
             "task_uuid": uuid_text,
             "legacy_task_id": legacy_id,
-            "reason": "unrecorded legacy allocation slot preserved during migration",
+            "reason": LEGACY_GAP_REASON,
             "created_at": LEGACY_GAP_CREATED_AT,
         }
         reservations.append(
@@ -697,15 +754,20 @@ def _backfill_task_relationship_uuids(
 
 
 def _validate_migrated_storage(
-    paths: TaskledgerStoragePaths, *, require_relation_uuids: bool = False
+    paths: TaskledgerStoragePaths,
+    *,
+    require_relation_uuids: bool = False,
+    allow_legacy_tombstones: bool = False,
 ) -> None:
     if paths.tasks_dir.exists() and any(
         path.name.startswith("task-") for path in paths.tasks_dir.iterdir()
     ):
         raise LaunchError("Migration left numeric task directories in layout 6.")
     tombstones_dir = paths.ledger_dir / "tombstones"
-    if tombstones_dir.exists() and any(
-        path.stem.startswith("task-") for path in tombstones_dir.glob("*.toml")
+    if (
+        not allow_legacy_tombstones
+        and tombstones_dir.exists()
+        and any(path.stem.startswith("task-") for path in tombstones_dir.glob("*.toml"))
     ):
         raise LaunchError("Migration left numeric task tombstones in layout 6.")
     scan_task_identity_inventory(paths)
@@ -728,6 +790,13 @@ def _validate_migrated_storage(
 def _validate_completed_migration(
     paths: TaskledgerStoragePaths, journal: dict[str, object]
 ) -> None:
+    if journal.get("mode") == "mixed_reconciliation":
+        from taskledger.storage.mixed_layout_journal import (
+            validate_completed_mixed_recovery,
+        )
+
+        validate_completed_mixed_recovery(paths, journal)
+        return
     for item in _journal_list(journal, "task_renames"):
         source = paths.ledger_dir / str(item["old"])
         destination = paths.ledger_dir / str(item["new"])
@@ -759,7 +828,9 @@ def _validate_completed_migration(
                 f"Completed migration receipt disagrees with {destination}."
             )
     _validate_migrated_storage(
-        paths, require_relation_uuids=journal.get("relation_backfill_version") == 1
+        paths,
+        require_relation_uuids=journal.get("relation_backfill_version") == 1,
+        allow_legacy_tombstones=True,
     )
 
 

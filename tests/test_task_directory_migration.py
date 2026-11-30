@@ -238,9 +238,18 @@ def test_read_only_access_does_not_migrate_but_mutation_does(tmp_path: Path) -> 
 def test_layout5_migration_refuses_mixed_layout_and_existing_locks(
     tmp_path: Path,
 ) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
     root, paths = _legacy_project(tmp_path / "mixed")
     _add_task(paths, "task-0001", "2024-06-01T10:00:00+00:00")
     (paths.tasks_dir / "0190a5e0-0000-7000-8000-000000000001").mkdir()
+
+    mixed_plan = plan_mixed_layout_recovery(paths)
+    assert mixed_plan.apply_safe is False
+    assert (
+        mixed_plan.blockers[0]["code"]
+        == "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+    )
     with pytest.raises(LaunchError, match="Mixed numeric and UUID"):
         _migrate(root)
 
@@ -554,3 +563,891 @@ def test_doctor_reports_unrecoverable_task_directory_layout(tmp_path: Path) -> N
     )
     assert result["healthy"] is False
     assert diagnostic["details"]["invalid_ledgers"] == ["main"]
+
+
+def test_completed_migration_receipt_allows_tombstone_drift_reconciliation(
+    tmp_path: Path,
+) -> None:
+    import tomllib
+
+    from taskledger.storage.migrations import (
+        inspect_storage_layout,
+        reconcile_storage_layout,
+    )
+
+    root, paths = _legacy_project(tmp_path / "completed-receipt-tombstone-drift")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    _migrate(root)
+    recovery_dir = paths.ledger_dir / "_recovery" / "incomplete-task-allocations"
+    quarantine = recovery_dir / "task-0077"
+    quarantine.mkdir(parents=True)
+    source = paths.ledger_dir / "tombstones" / "task-0077.toml"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        'schema_version = 1\nobject_type = "task_id_tombstone"\n'
+        'id = "task-0077"\nreason = "Later allocation repair."\n'
+        'created_at = "2025-01-03T10:00:00+00:00"\n'
+        'quarantined_path = "_recovery/incomplete-task-allocations/task-0077"\n',
+        encoding="utf-8",
+    )
+
+    inspection = inspect_storage_layout(root)
+    assert inspection.repairable is True
+    assert inspection.needs_reconciliation is True
+    dry_run = reconcile_storage_layout(root, dry_run=True)
+    assert dry_run.changed is False
+    assert source.is_file()
+
+    reconcile_storage_layout(root)
+
+    assert not source.exists()
+    tombstones = tuple((paths.ledger_dir / "tombstones").glob("*.toml"))
+    assert len(tombstones) == 1
+    assert not tombstones[0].stem.startswith("task-")
+    canonical = tomllib.loads(tombstones[0].read_text(encoding="utf-8"))
+    assert canonical["schema_version"] == 2
+    assert canonical["legacy_task_id"] == "task-0077"
+    assert inspect_storage_layout(root).current is True
+
+
+def _add_native_uuid_task(
+    paths: TaskledgerStoragePaths,
+    task_uuid: str,
+    *,
+    legacy_task_id: str | None = None,
+    parent_task_id: str | None = None,
+) -> Path:
+    task = TaskRecord(
+        id=legacy_task_id or "task-0099",
+        slug="native-uuid-task",
+        title="Native UUID task",
+        body="Existing UUID task.",
+        status_stage="draft",
+        task_uuid=task_uuid,
+        parent_task_id=parent_task_id,
+        created_at="2025-01-04T10:00:00+00:00",
+    )
+    metadata = task.to_dict()
+    body = metadata.pop("body")
+    if legacy_task_id is not None:
+        metadata["legacy_task_id"] = legacy_task_id
+    assert isinstance(body, str)
+    task_dir = paths.tasks_dir / task_uuid
+    task_dir.mkdir(parents=True)
+    write_markdown_front_matter(task_dir / "task.md", metadata, body)
+    return task_dir
+
+
+def _mixed_layout_fixture(
+    tmp_path: Path,
+    legacy_ids: tuple[str, ...] = ("task-0001",),
+) -> tuple[Path, TaskledgerStoragePaths]:
+    root, paths = _legacy_project(tmp_path / "project")
+    for number, legacy_id in enumerate(legacy_ids, start=1):
+        _add_task(paths, legacy_id, f"2025-01-0{number}T10:00:00+00:00")
+    _add_native_uuid_task(paths, "0190a5e0-0000-7000-8000-000000000001")
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+    return root, paths
+
+
+def _file_snapshot(paths: TaskledgerStoragePaths) -> dict[str, bytes]:
+    return {
+        path.relative_to(paths.ledger_dir).as_posix(): path.read_bytes()
+        for path in paths.ledger_dir.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_mixed_layout_plan_is_read_only_and_uses_complete_identity_inventory(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path, ("task-0001", "task-0003"))
+    before_files = _file_snapshot(paths)
+    before_inventory = scan_task_identity_inventory(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is True
+    assert plan.proof_status == "proven"
+    assert [action["legacy_task_id"] for action in plan.task_renames] == [
+        "task-0001",
+        "task-0003",
+    ]
+    assert len(plan.preexisting_uuid_sources) == 1
+    assert [item["legacy_task_id"] for item in plan.reservation_creates] == [
+        "task-0002"
+    ], plan.inventory_before
+    assert plan.inventory_before == tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in before_inventory.entries
+    )
+    assert plan.source_fingerprint is not None
+    assert plan.inventory_fingerprint is not None
+    assert _file_snapshot(paths) == before_files
+    assert not (paths.ledger_dir / "task-directory-migration-v5-to-v6.json").exists()
+
+
+def test_mixed_layout_plan_blocks_duplicate_legacy_alias_without_mutation(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    _add_native_uuid_task(
+        paths,
+        "0190a5e0-0000-7000-8000-000000000002",
+        legacy_task_id="task-0001",
+    )
+    before_files = _file_snapshot(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_TASK_IDENTITY_CONFLICT"
+    assert _file_snapshot(paths) == before_files
+    assert not (paths.ledger_dir / "task-directory-migration-v5-to-v6.json").exists()
+
+
+def test_mixed_layout_plan_blocks_deterministic_uuid_collision_without_mutation(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    root, paths = _legacy_project(tmp_path / "project")
+    created_at = "2025-01-01T10:00:00+00:00"
+    _add_task(paths, "task-0001", created_at)
+    collision_uuid = str(
+        deterministic_legacy_task_uuid(
+            project_uuid=PROJECT_UUID,
+            ledger_ref="main",
+            legacy_task_id="task-0001",
+            created_at=created_at,
+        )
+    )
+    _add_native_uuid_task(paths, collision_uuid)
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+    before_files = _file_snapshot(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_TASK_IDENTITY_CONFLICT", (
+        plan.blockers
+    )
+    assert _file_snapshot(paths) == before_files
+
+
+def test_mixed_layout_plan_blocks_active_locks(tmp_path: Path) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    write_lock(
+        paths.tasks_dir / "task-0001" / "lock.yaml",
+        TaskLock(
+            lock_id="lock-active-mixed",
+            task_id="task-0001",
+            stage="implementing",
+            run_id="run-0001",
+            created_at="2025-01-01T10:00:00+00:00",
+            expires_at="2099-01-01T00:00:00+00:00",
+            reason="Protect the active mixed-layout task.",
+            holder=ActorRef.from_dict(
+                {
+                    "actor_type": "agent",
+                    "actor_name": "mixed-layout-test",
+                    "host": "remote-host",
+                    "pid": 123,
+                }
+            ),
+        ),
+    )
+    before_files = _file_snapshot(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert "lock" in str(plan.blockers[0]["message"]).lower()
+    assert _file_snapshot(paths) == before_files
+
+
+def test_mixed_layout_plan_blocks_unresolved_relationships(tmp_path: Path) -> None:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    task_path = paths.tasks_dir / "task-0001" / "task.md"
+    metadata, body = read_markdown_front_matter(task_path)
+    metadata["parent_task_id"] = "task-0098"
+    write_markdown_front_matter(task_path, metadata, body)
+    before_files = _file_snapshot(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_RELATION_RESOLUTION_FAILED"
+    assert _file_snapshot(paths) == before_files
+
+
+def test_mixed_layout_plan_blocks_git_conflicts(tmp_path: Path, monkeypatch) -> None:
+    from taskledger.storage import task_directory_migration
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+
+    def reject_git_conflicts(_workspace_root: Path) -> None:
+        raise LaunchError("Unresolved Git merge conflicts.")
+
+    monkeypatch.setattr(
+        task_directory_migration, "_assert_no_unmerged_git_paths", reject_git_conflicts
+    )
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert "Git" in str(plan.blockers[0]["message"])
+    assert not (paths.ledger_dir / "task-directory-migration-v5-to-v6.json").exists()
+
+
+def test_mixed_layout_plan_proves_resolvable_relationship_backfill(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    root, paths = _legacy_project(tmp_path / "project")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    _add_native_uuid_task(paths, native_uuid, legacy_task_id="task-0002")
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+    task_path = paths.tasks_dir / "task-0001" / "task.md"
+    metadata, body = read_markdown_front_matter(task_path)
+    metadata["parent_task_id"] = "task-0002"
+    write_markdown_front_matter(task_path, metadata, body)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is True
+    assert len(plan.relation_backfills) == 1
+    assert plan.relation_backfills[0]["fields"] == ["parent_task_uuid"]
+    assert plan.relation_backfills[0]["values"] == {"parent_task_uuid": native_uuid}
+
+
+def test_mixed_layout_plan_refuses_sources_changed_during_planning(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import task_directory_migration
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    task_path = paths.tasks_dir / "task-0001" / "task.md"
+    prepare_relations = task_directory_migration._prepare_task_relation_backfills
+
+    def change_source_during_planning(
+        source_paths: TaskledgerStoragePaths,
+    ) -> list[dict[str, object]]:
+        updates = prepare_relations(source_paths)
+        task_path.write_bytes(task_path.read_bytes() + b"\n")
+        return updates
+
+    monkeypatch.setattr(
+        task_directory_migration,
+        "_prepare_task_relation_backfills",
+        change_source_during_planning,
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REPAIR_PLAN_CHANGED"
+    assert not (paths.ledger_dir / "task-directory-migration-v5-to-v6.json").exists()
+
+
+def test_mixed_recovery_apply_preserves_inventory_and_native_uuid_bytes(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_ids import write_task_id_tombstone
+    from taskledger.storage.task_layout import inspect_task_directory_layout
+
+    root, paths = _mixed_layout_fixture(
+        tmp_path,
+        ("task-0001", "task-0003", "task-0004"),
+    )
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    native_prefix = f"tasks/{native_uuid}/"
+    before_files = _file_snapshot(paths)
+    native_before = {
+        path: contents
+        for path, contents in before_files.items()
+        if path.startswith(native_prefix)
+    }
+    write_task_id_tombstone(
+        paths,
+        "task-0005",
+        reason="Preserve the historical allocation slot.",
+        quarantined_path=paths.tasks_dir / "task-0005",
+    )
+    related_path = paths.tasks_dir / "task-0003" / "task.md"
+    metadata, body = read_markdown_front_matter(related_path)
+    metadata["parent_task_id"] = "task-0001"
+    write_markdown_front_matter(related_path, metadata, body)
+    before_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    assert plan.apply_safe is True
+    assert len(plan.task_renames) == 3
+    assert len(plan.tombstone_conversions) == 1
+    assert len(plan.reservation_creates) == 1
+    assert len(plan.relation_backfills) == 1
+
+    result = apply_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Apply the reviewed Readio-shaped mixed-layout recovery.",
+    )
+
+    after_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    assert result["status"] == "complete"
+    assert after_inventory == before_inventory
+    assert all(not path.name.startswith("task-") for path in paths.tasks_dir.iterdir())
+    reservation_path = paths.ledger_dir / str(plan.reservation_creates[0]["new"])
+    assert reservation_path.is_file()
+    assert {
+        path: contents
+        for path, contents in _file_snapshot(paths).items()
+        if path.startswith(native_prefix)
+    } == native_before
+    migrated_relation = next(
+        entry
+        for entry in scan_task_identity_inventory(paths).entries
+        if entry.legacy_task_id == "task-0003"
+    )
+    metadata, _ = read_markdown_front_matter(migrated_relation.path / "task.md")
+    assert metadata["parent_task_uuid"] == next(
+        str(entry.task_uuid)
+        for entry in scan_task_identity_inventory(paths).entries
+        if entry.legacy_task_id == "task-0001"
+    )
+    inspection = inspect_task_directory_layout(root)
+    assert inspection.invalid_ledgers == ()
+    assert inspection.ledgers[0].journal_status == "complete"
+
+
+def test_mixed_recovery_resumes_after_interrupted_rename(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path, ("task-0001", "task-0002"))
+    plan = plan_mixed_layout_recovery(paths)
+    before_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    rename_task = mixed_layout_journal._apply_task_rename
+
+    def interrupt_after_first_rename(source_paths, journal, item) -> None:
+        rename_task(source_paths, journal, item)
+        if item["legacy_task_id"] == "task-0001":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        mixed_layout_journal, "_apply_task_rename", interrupt_after_first_rename
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths, plan_id=plan.plan_id, reason="Exercise interrupted recovery."
+        )
+    monkeypatch.setattr(mixed_layout_journal, "_apply_task_rename", rename_task)
+
+    result = resume_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Resume the interrupted recovery."
+    )
+
+    after_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    assert result["status"] == "complete"
+    assert after_inventory == before_inventory
+
+
+def test_mixed_recovery_rollback_restores_relation_and_native_uuid_bytes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        rollback_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths = _mixed_layout_fixture(tmp_path, ("task-0001", "task-0002"))
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    native_before = _file_snapshot(paths)[f"tasks/{native_uuid}/task.md"]
+    relation_path = paths.tasks_dir / "task-0002" / "task.md"
+    metadata, body = read_markdown_front_matter(relation_path)
+    metadata["parent_task_id"] = "task-0001"
+    write_markdown_front_matter(relation_path, metadata, body)
+    relation_before = relation_path.read_bytes()
+    plan = plan_mixed_layout_recovery(paths)
+    assert len(plan.relation_backfills) == 1
+    before_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    backfill_relation = mixed_layout_journal._apply_relation_backfill
+
+    def interrupt_after_relation_backfill(source_paths, journal, item) -> None:
+        backfill_relation(source_paths, journal, item)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        mixed_layout_journal,
+        "_apply_relation_backfill",
+        interrupt_after_relation_backfill,
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths, plan_id=plan.plan_id, reason="Exercise rollback recovery."
+        )
+    monkeypatch.setattr(
+        mixed_layout_journal, "_apply_relation_backfill", backfill_relation
+    )
+
+    result = rollback_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Roll back the interrupted recovery."
+    )
+
+    after_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    journal = _read_journal(paths.ledger_dir / "task-directory-migration-v5-to-v6.json")
+    assert result["status"] == "rolled_back"
+    assert after_inventory == before_inventory
+    assert relation_path.read_bytes() == relation_before
+    assert (paths.tasks_dir / native_uuid / "task.md").read_bytes() == native_before
+    assert journal is not None and journal["status"] == "rolled_back"
+
+
+def test_mixed_recovery_automatically_rolls_back_after_apply_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths = _mixed_layout_fixture(tmp_path, ("task-0001", "task-0002"))
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    native_before = _file_snapshot(paths)[f"tasks/{native_uuid}/task.md"]
+    plan = plan_mixed_layout_recovery(paths)
+    before_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    rename_task = mixed_layout_journal._apply_task_rename
+    failed = False
+
+    def fail_after_first_rename(source_paths, journal, item) -> None:
+        nonlocal failed
+        rename_task(source_paths, journal, item)
+        if not failed:
+            failed = True
+            raise RuntimeError("injected apply failure")
+
+    monkeypatch.setattr(
+        mixed_layout_journal, "_apply_task_rename", fail_after_first_rename
+    )
+    with pytest.raises(LaunchError, match="Mixed-layout recovery failed"):
+        apply_mixed_layout_recovery(
+            paths, plan_id=plan.plan_id, reason="Exercise automatic rollback."
+        )
+
+    after_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    journal = _read_journal(paths.ledger_dir / "task-directory-migration-v5-to-v6.json")
+    assert after_inventory == before_inventory
+    assert (paths.tasks_dir / native_uuid / "task.md").read_bytes() == native_before
+    assert journal is not None and journal["status"] == "rolled_back"
+
+
+def _canonical_cli_project(root: Path) -> tuple[Path, TaskledgerStoragePaths]:
+    from typer.testing import CliRunner
+
+    from taskledger.cli import app
+
+    root.mkdir(parents=True, exist_ok=True)
+    result = CliRunner().invoke(
+        app, ["--root", str(root), "init", "--create-sibling-store"]
+    )
+    assert result.exit_code == 0, result.stdout
+    context = load_project_context(root)
+    marker = context.project_root.parent / "ledger" / ".ledger-store"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("Ledgercore sibling store\n", encoding="utf-8")
+    return root, resolve_taskledger_paths(root)
+
+
+def _invoke_migrate_json(root: Path, *args: str) -> tuple[int, dict[str, object], str]:
+    import json
+
+    from typer.testing import CliRunner
+
+    from taskledger.cli import app
+
+    result = CliRunner().invoke(app, ["--root", str(root), "--json", "migrate", *args])
+    payload = json.loads(result.stdout)
+    assert isinstance(payload, dict)
+    return result.exit_code, payload, result.stdout
+
+
+def test_migrate_plan_and_recover_review_mixed_layout_without_bypassing_plan(
+    tmp_path: Path,
+) -> None:
+    root, paths = _canonical_cli_project(tmp_path / "project")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    _add_native_uuid_task(paths, native_uuid)
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+    before_files = _file_snapshot(paths)
+    before_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    native_before = (paths.tasks_dir / native_uuid / "task.md").read_bytes()
+
+    plan_exit, plan_payload, _ = _invoke_migrate_json(root, "plan")
+    assert plan_exit == 0
+    migration = plan_payload["result"]
+    assert isinstance(migration, dict)
+    internal = migration["target"]["internal_layout"]
+    assert isinstance(internal, dict)
+    ledger = internal["ledgers"][0]
+    recovery_plan = ledger["recovery_plan"]
+    assert recovery_plan["recovery_kind"] == "mixed_journal_synthesis"
+    assert recovery_plan["apply_safe"] is True
+    assert migration["commands"]["recovery"]
+    assert "apply" not in migration["commands"]
+    assert _file_snapshot(paths) == before_files
+
+    bypass_exit, bypass_payload, _ = _invoke_migrate_json(root, "apply")
+    assert bypass_exit != 0
+    assert (
+        bypass_payload["error"]["code"]
+        == "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+    )
+    assert _file_snapshot(paths) == before_files
+
+    read_exit, read_payload, _ = _invoke_migrate_json(
+        root, "recover", "--ledger-ref", "main"
+    )
+    assert read_exit == 0
+    reviewed = read_payload["result"]
+    assert isinstance(reviewed, dict)
+    plan_id = reviewed["plan_id"]
+    assert isinstance(plan_id, str)
+    assert _file_snapshot(paths) == before_files
+
+    source = paths.tasks_dir / "task-0001" / "task.md"
+    source.write_bytes(source.read_bytes() + b"\nreview race\n")
+    changed_files = _file_snapshot(paths)
+    stale_exit, stale_payload, _ = _invoke_migrate_json(
+        root,
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--action",
+        "apply",
+        "--plan-id",
+        plan_id,
+        "--reason",
+        "Reviewed mixed layout",
+    )
+    assert stale_exit != 0
+    assert stale_payload["error"]["code"] == "TASKLEDGER_REPAIR_PLAN_CHANGED"
+    assert _file_snapshot(paths) == changed_files
+
+    fresh_exit, fresh_payload, _ = _invoke_migrate_json(
+        root, "recover", "--ledger-ref", "main"
+    )
+    assert fresh_exit == 0
+    fresh_plan = fresh_payload["result"]
+    assert isinstance(fresh_plan, dict)
+    fresh_plan_id = fresh_plan["plan_id"]
+    apply_exit, apply_payload, output = _invoke_migrate_json(
+        root,
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--action",
+        "apply",
+        "--plan-id",
+        fresh_plan_id,
+        "--reason",
+        "Reviewed mixed layout",
+    )
+    assert apply_exit == 0, output
+    assert apply_payload["result"]["result"]["status"] == "complete"
+    assert not (paths.tasks_dir / "task-0001").exists()
+    assert (paths.tasks_dir / native_uuid / "task.md").read_bytes() == native_before
+    after_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    assert after_inventory == before_inventory
+
+
+def test_migrate_plan_and_recover_canonicalizes_valid_legacy_tombstones(
+    tmp_path: Path,
+) -> None:
+    import tomllib
+
+    root, paths = _canonical_cli_project(tmp_path / "project")
+    legacy_tombstone = paths.ledger_dir / "tombstones" / "task-0007.toml"
+    legacy_tombstone.parent.mkdir(parents=True, exist_ok=True)
+    legacy_tombstone.write_text(
+        'schema_version = 1\nobject_type = "task_id_tombstone"\n'
+        'id = "task-0007"\nreason = "deleted by user"\n'
+        'created_at = "2025-01-07T10:00:00+00:00"\n',
+        encoding="utf-8",
+    )
+    before_files = _file_snapshot(paths)
+    before_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+
+    plan_exit, plan_payload, _ = _invoke_migrate_json(root, "plan")
+    assert plan_exit == 0
+    migration = plan_payload["result"]
+    assert isinstance(migration, dict)
+    internal = migration["target"]["internal_layout"]
+    assert isinstance(internal, dict)
+    recovery_plan = internal["ledgers"][0]["recovery_plan"]
+    assert recovery_plan["recovery_kind"] == "legacy_tombstone_canonicalization"
+    assert migration["issues"][0]["code"] == "TASK_DIRECTORY_LEGACY_TOMBSTONE_DRIFT"
+    assert _file_snapshot(paths) == before_files
+
+    stale_apply_exit, stale_apply_payload, _ = _invoke_migrate_json(root, "apply")
+    assert stale_apply_exit != 0
+    assert (
+        stale_apply_payload["error"]["code"]
+        == "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+    )
+    assert _file_snapshot(paths) == before_files
+
+    read_exit, read_payload, _ = _invoke_migrate_json(
+        root, "recover", "--ledger-ref", "main"
+    )
+    assert read_exit == 0
+    plan_id = read_payload["result"]["plan_id"]
+    apply_exit, apply_payload, output = _invoke_migrate_json(
+        root,
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--action",
+        "apply",
+        "--plan-id",
+        plan_id,
+        "--reason",
+        "Reviewed tombstone drift",
+    )
+    assert apply_exit == 0, output
+    result = apply_payload["result"]["result"]
+    assert result["status"] == "applied"
+    assert not legacy_tombstone.exists()
+    canonical_paths = tuple((paths.ledger_dir / "tombstones").glob("*.toml"))
+    assert len(canonical_paths) == 1
+    canonical = tomllib.loads(canonical_paths[0].read_text(encoding="utf-8"))
+    assert canonical["schema_version"] == 2
+    assert canonical["legacy_task_id"] == "task-0007"
+    after_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    assert after_inventory == before_inventory
+
+
+def test_doctor_schema_suggests_reviewed_mixed_recovery_command(
+    tmp_path: Path,
+) -> None:
+    from taskledger.services.doctor import inspect_schema
+
+    root, paths = _canonical_cli_project(tmp_path / "doctor-mixed-recovery")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    _add_native_uuid_task(paths, "0190a5e0-0000-7000-8000-000000000001")
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+
+    result = inspect_schema(root)
+    diagnostic = next(
+        item
+        for item in result["diagnostics"]
+        if item["code"] == "TASK_DIRECTORY_MIXED_LAYOUT_JOURNAL_MISSING"
+    )
+
+    assert result["healthy"] is False
+    remediation = diagnostic["remediation"]
+    assert "Run `taskledger migrate plan` and review its actions." in remediation
+    assert any(
+        "taskledger migrate recover --ledger-ref main --action apply --plan-id "
+        in command
+        for command in remediation
+    )
+
+
+def test_doctor_schema_reports_mixed_layout_identity_collision(
+    tmp_path: Path,
+) -> None:
+    from taskledger.services.doctor import inspect_schema
+
+    root, paths = _canonical_cli_project(tmp_path / "doctor-mixed-collision")
+    created_at = "2025-01-01T10:00:00+00:00"
+    _add_task(paths, "task-0001", created_at)
+    collision_uuid = str(
+        deterministic_legacy_task_uuid(
+            project_uuid=load_project_context(root).project_uuid,
+            ledger_ref="main",
+            legacy_task_id="task-0001",
+            created_at=created_at,
+        )
+    )
+    _add_native_uuid_task(paths, collision_uuid)
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+
+    result = inspect_schema(root)
+    diagnostic = next(
+        item
+        for item in result["diagnostics"]
+        if item["code"] == "TASK_DIRECTORY_RECOVERY_COLLISION"
+    )
+
+    assert result["healthy"] is False
+    assert "Resolve the reported blocker" in diagnostic["remediation"][-1]
+    internal_layout = result["internal_layout"]
+    assert internal_layout["ledgers"][0]["recovery_plan"]["apply_safe"] is False
+
+
+def test_top_level_doctor_aggregates_schema_layout_without_recursing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.services.doctor import inspect_project
+    from taskledger.services.doctor_checks import schema_inspection
+
+    root, paths = _canonical_cli_project(tmp_path / "doctor-top-level-layout")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    _add_native_uuid_task(paths, "0190a5e0-0000-7000-8000-000000000001")
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+
+    def reject_recursive_project_inspection(*_args, **_kwargs):
+        raise AssertionError("schema aggregation must not recurse into project doctor")
+
+    monkeypatch.setattr(
+        schema_inspection, "inspect_project", reject_recursive_project_inspection
+    )
+    result = inspect_project(root)
+
+    assert result["healthy"] is False
+    schema_health = result["schema_health"]
+    assert schema_health["healthy"] is False
+    assert schema_health["internal_layout"]["mixed_ledgers"] == ["main"]
+    assert any(
+        item["code"] == "TASK_DIRECTORY_MIXED_LAYOUT_JOURNAL_MISSING"
+        for item in result["diagnostics"]
+    )
+    assert any(
+        "taskledger migrate recover --ledger-ref main --action apply --plan-id " in hint
+        for hint in result["repair_hints"]
+    )
+
+
+def test_task_create_reconciles_proven_mixed_layout_before_allocation(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.task_layout import inspect_task_directory_layout
+
+    root, paths = _mixed_layout_fixture(tmp_path, ("task-0001", "task-0003"))
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    native_before = _file_snapshot(paths)[f"tasks/{native_uuid}/task.md"]
+
+    created = create_task(
+        root,
+        title="Created after recovery",
+        description="",
+        slug="after-recovery",
+    )
+
+    assert created.id not in {"task-0001", "task-0002", "task-0003"}
+    assert not (paths.tasks_dir / "task-0001").exists()
+    assert not (paths.tasks_dir / "task-0003").exists()
+    assert (paths.tasks_dir / native_uuid / "task.md").read_bytes() == native_before
+    assert inspect_task_directory_layout(root).current is True
+    inventory = scan_task_identity_inventory(paths)
+    created_identity = next(
+        item for item in inventory.entries if item.task_id == created.id
+    )
+    assert created_identity.state == "live"
+    assert created_identity.path.is_dir()
+
+
+def test_task_create_reconciles_valid_legacy_tombstone_drift(
+    tmp_path: Path,
+) -> None:
+    import tomllib
+
+    root, paths = _canonical_cli_project(tmp_path / "create-tombstone-recovery")
+    legacy_tombstone = paths.ledger_dir / "tombstones" / "task-0007.toml"
+    legacy_tombstone.parent.mkdir(parents=True, exist_ok=True)
+    legacy_tombstone.write_text(
+        'schema_version = 1\nobject_type = "task_id_tombstone"\n'
+        'id = "task-0007"\nreason = "deleted by user"\n'
+        'created_at = "2025-01-07T10:00:00+00:00"\n',
+        encoding="utf-8",
+    )
+
+    created = create_task(
+        root,
+        title="Created after tombstone recovery",
+        description="",
+        slug="after-tombstone-recovery",
+    )
+
+    assert created.id != "task-0007"
+    assert not legacy_tombstone.exists()
+    canonical_paths = tuple((paths.ledger_dir / "tombstones").glob("*.toml"))
+    canonical_documents = [
+        tomllib.loads(path.read_text(encoding="utf-8")) for path in canonical_paths
+    ]
+    assert all(item["schema_version"] == 2 for item in canonical_documents)
+    canonical = next(
+        item
+        for item in canonical_documents
+        if item.get("legacy_task_id") == "task-0007"
+    )
+    assert canonical["legacy_task_id"] == "task-0007"
+    assert any(
+        item.task_id == created.id
+        for item in scan_task_identity_inventory(paths).entries
+    )

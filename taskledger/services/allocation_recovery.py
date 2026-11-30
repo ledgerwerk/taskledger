@@ -198,8 +198,23 @@ def _verify_local_action(paths: TaskledgerStoragePaths, action: dict[str, Any]) 
         document = tomllib.loads(tombstone_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise LaunchError(f"Unable to verify allocation tombstone: {exc}") from exc
+    legacy_task_id = action.get("legacy_task_id")
+    if tombstone_path.stem.startswith("task-"):
+        identity_valid = (
+            document.get("schema_version") == 1
+            and document.get("object_type") == "task_id_tombstone"
+            and document.get("id") == legacy_task_id
+        )
+    else:
+        identity_valid = (
+            document.get("schema_version") == 2
+            and document.get("object_type") == "task_identity_tombstone"
+            and document.get("task_uuid") == action.get("task_uuid")
+            and document.get("legacy_task_id") == legacy_task_id
+        )
     if (
-        document.get("transaction_id") != action["transaction_id"]
+        not identity_valid
+        or document.get("transaction_id") != action["transaction_id"]
         or document.get("quarantined_path")
         != quarantine_path.relative_to(paths.ledger_dir).as_posix()
     ):
@@ -284,7 +299,11 @@ def _plan_legacy_conflict_action(
 ) -> dict[str, object]:
     from taskledger.ids import TASK_ID_FORMAT
     from taskledger.storage.events import load_events
-    from taskledger.storage.task_identity import inspect_legacy_identity_claims
+    from taskledger.storage.task_identity import (
+        deterministic_legacy_task_uuid,
+        inspect_legacy_identity_claims,
+    )
+    from taskledger.storage.task_ids import task_tombstone_path
 
     legacy_task_id = str(conflict.get("identity", ""))
     claims = inspect_legacy_identity_claims(paths, legacy_task_id)
@@ -395,6 +414,34 @@ def _plan_legacy_conflict_action(
         requires_override = True
         apply_safe = allow_unverifiable
 
+    replacement_task_uuid: str | None = None
+    replacement_created_at = document.get("created_at")
+    replacement_tombstone: Path | None = None
+    if source_id is not None:
+        if (
+            not isinstance(replacement_created_at, str)
+            or not replacement_created_at.strip()
+        ):
+            raise LaunchError("Conflicting legacy tombstone has no valid created_at.")
+        if paths.project_uuid is None:
+            raise LaunchError("Task tombstone recovery requires the project UUID.")
+        replacement_task_uuid = str(
+            deterministic_legacy_task_uuid(
+                project_uuid=paths.project_uuid,
+                ledger_ref=paths.ledger_ref,
+                legacy_task_id=source_id,
+                created_at=replacement_created_at,
+            )
+        )
+        replacement_tombstone = task_tombstone_path(
+            paths, replacement_task_uuid, legacy_task_id=source_id
+        )
+        if replacement_tombstone.exists() or replacement_tombstone.is_symlink():
+            raise LaunchError(
+                f"Replacement task tombstone already exists: {replacement_tombstone}.",
+                code="TASKLEDGER_TASK_IDENTITY_CONFLICT",
+            )
+
     tombstone_hash = hashlib.sha256(tombstone.path.read_bytes()).hexdigest()
     return {
         "kind": "identity_conflict_repair_action",
@@ -421,10 +468,10 @@ def _plan_legacy_conflict_action(
             None if apply_safe else "Requires explicit --allow-unverifiable override."
         ),
         "new_tombstone": (
-            str(paths.ledger_dir / "tombstones" / f"{source_id}.toml")
-            if source_id is not None
-            else None
+            str(replacement_tombstone) if replacement_tombstone is not None else None
         ),
+        "replacement_task_uuid": replacement_task_uuid,
+        "replacement_created_at": replacement_created_at,
     }
 
 
@@ -1077,30 +1124,20 @@ def apply_allocation_repair_batch(
                 action["status"] = "moved"
                 _write_journal(journal_path, journal)
                 if action["repair_mode"] == "quarantine_and_tombstone":
-                    if action["tombstone_kind"] == "legacy":
-                        from taskledger.storage.task_ids import write_task_id_tombstone
+                    from taskledger.storage.task_ids import write_task_tombstone
 
-                        tombstone = write_task_id_tombstone(
-                            paths,
-                            str(action["tombstone_identity"]),
-                            reason=reason,
-                            quarantined_path=quarantine,
-                            transaction_id=transaction_id,
-                        )
-                    else:
-                        from taskledger.storage.task_identity import (
-                            write_task_identity_tombstone,
-                        )
-
-                        tombstone = write_task_identity_tombstone(
-                            paths,
-                            str(action["tombstone_identity"]),
-                            reason=reason,
-                            quarantined_path=quarantine.relative_to(
-                                paths.ledger_dir
-                            ).as_posix(),
-                            transaction_id=transaction_id,
-                        )
+                    tombstone = write_task_tombstone(
+                        paths,
+                        str(action["task_uuid"]),
+                        legacy_task_id=(
+                            str(action["legacy_task_id"])
+                            if isinstance(action.get("legacy_task_id"), str)
+                            else None
+                        ),
+                        reason=reason,
+                        quarantined_path=quarantine,
+                        transaction_id=transaction_id,
+                    )
                     if tombstone != Path(str(action["tombstone_path"])):
                         raise LaunchError(
                             "Written tombstone differs from reviewed destination."

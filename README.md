@@ -562,6 +562,11 @@ The cache path is checkout-specific and ends in `/indexes`. Legacy projects are
 migrated explicitly with `taskledger migrate status`, `taskledger migrate plan`,
 and `taskledger migrate apply`.
 
+For proof-backed mixed numeric/UUID layouts and validated schema-1 tombstone drift
+under layout 6, `taskledger migrate recover --ledger-ref main` prints a read-only
+plan. Review its plan ID, then apply with `--action apply --plan-id PLAN_ID` and a
+reason. Changed sources invalidate the plan; rerun recovery planning before applying.
+
 Migration discovery is independent of the current manifest registrations. When a canonical
 `.ledger/ledger.toml` already contains another ledger, Taskledger adopts its project UUID
 and records the legacy UUID as the source identity. Use the same options for inspection

@@ -8,30 +8,124 @@ from typing import cast
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
 from taskledger.services.doctor_checks.project_inspection import inspect_project
-from taskledger.storage.migrations import MigrationNeeded, inspect_records_for_migration
+from taskledger.storage.migrations import inspect_records_for_migration
 from taskledger.storage.project_context import load_project_context
+from taskledger.storage.task_layout import TaskDirectoryLayoutInspection
 
 
-def inspect_schema(workspace_root: Path) -> dict[str, object]:
+def _task_directory_recovery_commands(
+    layout: TaskDirectoryLayoutInspection,
+) -> list[str]:
+    commands = []
+    for ledger in layout.ledgers:
+        plan = ledger.recovery_plan
+        if plan is None:
+            continue
+        plan_id = plan.get("plan_id")
+        if not isinstance(plan_id, str):
+            continue
+        actions = plan.get("available_actions")
+        if not isinstance(actions, list):
+            actions = ["apply"] if plan.get("apply_safe") is True else []
+        for action in actions:
+            if action not in {"apply", "resume", "rollback"}:
+                continue
+            commands.append(
+                f"taskledger migrate recover --ledger-ref {ledger.ledger_ref} "
+                f"--action {action} --plan-id {plan_id} --reason "
+                '"Reviewed task-directory recovery"'
+            )
+    return commands
 
-    try:
-        load_project_context(workspace_root, require_initialized=False)
-    except LaunchError as exc:
-        message = str(exc)
-        return {
-            "kind": "taskledger_schema_inspection",
-            "internal_layout": None,
-            "healthy": False,
-            "errors": [message],
-            "diagnostics": [
-                {
-                    "severity": "error",
-                    "code": exc.code,
-                    "message": message,
-                    "details": dict(exc.details),
-                }
-            ],
-        }
+
+def _task_directory_layout_diagnostic(
+    layout: TaskDirectoryLayoutInspection,
+) -> tuple[str, str, list[str]]:
+    recovery_plans = [
+        (ledger, ledger.recovery_plan)
+        for ledger in layout.ledgers
+        if ledger.recovery_plan is not None
+    ]
+    remediation = ["Run `taskledger migrate plan` and review its actions."]
+    if layout.repairable and recovery_plans:
+        ledger, plan = recovery_plans[0]
+        recovery_kind = plan.get("recovery_kind")
+        if recovery_kind == "mixed_journal_synthesis":
+            code = (
+                "TASK_DIRECTORY_MIXED_LAYOUT_RECOVERY_PENDING"
+                if plan.get("journal_status") is not None
+                else "TASK_DIRECTORY_MIXED_LAYOUT_JOURNAL_MISSING"
+            )
+            message = (
+                "A proven mixed task-directory recovery is available for "
+                f"ledger {ledger.ledger_ref}."
+            )
+        elif recovery_kind == "legacy_tombstone_canonicalization":
+            code = "TASK_DIRECTORY_LEGACY_TOMBSTONE_DRIFT"
+            message = (
+                "Validated legacy task tombstones can be canonicalized in "
+                f"ledger {ledger.ledger_ref}."
+            )
+        else:
+            code = "TASK_DIRECTORY_LAYOUT_DRIFT"
+            message = "Physical task-directory layout requires reconciliation."
+        remediation.extend(_task_directory_recovery_commands(layout))
+    elif layout.repairable:
+        affected = ", ".join(layout.legacy_ledgers) or "storage metadata"
+        code = "TASK_DIRECTORY_LAYOUT_DRIFT"
+        message = (
+            "Physical task-directory layout requires reconciliation "
+            f"(declared {layout.declared_version}, expected {layout.target_version}; "
+            f"affected: {affected})."
+        )
+        remediation.append("Run `taskledger migrate apply`.")
+    else:
+        blocker = None
+        for _ledger, plan in recovery_plans:
+            plan_blockers = plan.get("blockers")
+            if not isinstance(plan_blockers, list):
+                continue
+            blocker = next(
+                (item for item in plan_blockers if isinstance(item, dict)), None
+            )
+            if blocker is not None:
+                break
+        diagnostic = next(
+            (
+                item
+                for ledger in layout.ledgers
+                for item in ledger.diagnostics
+                if item.get("severity") == "error"
+            ),
+            None,
+        )
+        if blocker is not None:
+            blocker_code = blocker.get("code")
+            code = (
+                "TASK_DIRECTORY_RECOVERY_COLLISION"
+                if blocker_code == "TASKLEDGER_TASK_IDENTITY_CONFLICT"
+                else str(
+                    blocker_code or "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+                )
+            )
+            message = str(blocker.get("message", "Task-directory recovery is blocked."))
+        elif diagnostic is not None:
+            code = str(diagnostic.get("code", "TASK_DIRECTORY_LAYOUT_INVALID"))
+            message = str(
+                diagnostic.get("message", "Physical task-directory layout is invalid.")
+            )
+        else:
+            code = "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+            message = "Physical task-directory layout contains unsafe entries."
+        remediation.append(
+            "Resolve the reported blocker, then rerun `taskledger migrate plan`."
+        )
+    return code, message, remediation
+
+
+def _project_schema_diagnostics(
+    workspace_root: Path,
+) -> tuple[list[dict[str, object]], list[str]]:
     project_diagnostics: list[dict[str, object]] = []
     try:
         payload = inspect_project(workspace_root)
@@ -62,7 +156,35 @@ def inspect_schema(workspace_root: Path) -> dict[str, object]:
                 "message": str(exc),
             }
         ]
-    needed: list[MigrationNeeded] = []
+    return project_diagnostics, schema_errors
+
+
+def inspect_schema(
+    workspace_root: Path, *, include_project_diagnostics: bool = True
+) -> dict[str, object]:
+
+    try:
+        load_project_context(workspace_root, require_initialized=False)
+    except LaunchError as exc:
+        message = str(exc)
+        return {
+            "kind": "taskledger_schema_inspection",
+            "internal_layout": None,
+            "healthy": False,
+            "errors": [message],
+            "diagnostics": [
+                {
+                    "severity": "error",
+                    "code": exc.code,
+                    "message": message,
+                    "details": dict(exc.details),
+                }
+            ],
+        }
+    if include_project_diagnostics:
+        project_diagnostics, schema_errors = _project_schema_diagnostics(workspace_root)
+    else:
+        project_diagnostics, schema_errors = [], []
     try:
         needed, issues = inspect_records_for_migration(workspace_root)
         schema_errors.extend(issue.message for issue in issues)
@@ -107,19 +229,9 @@ def inspect_schema(workspace_root: Path) -> dict[str, object]:
             layout_inspection = inspect_task_directory_layout(workspace_root)
             internal_layout = layout_inspection.to_dict()
             if not layout_inspection.current:
-                if layout_inspection.repairable:
-                    affected = ", ".join(layout_inspection.legacy_ledgers)
-                    if not affected:
-                        affected = "storage metadata"
-                    code = "TASK_DIRECTORY_LAYOUT_DRIFT"
-                    message = (
-                        "Physical task-directory layout requires reconciliation "
-                        f"(declared {layout_inspection.declared_version}, expected "
-                        f"{layout_inspection.target_version}; affected: {affected})."
-                    )
-                else:
-                    code = "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
-                    message = "Physical task-directory layout contains unsafe entries."
+                code, message, remediation = _task_directory_layout_diagnostic(
+                    layout_inspection
+                )
                 schema_errors.append(message)
                 project_diagnostics.append(
                     {
@@ -127,6 +239,7 @@ def inspect_schema(workspace_root: Path) -> dict[str, object]:
                         "code": code,
                         "message": message,
                         "details": internal_layout,
+                        "remediation": remediation,
                     }
                 )
     except Exception as exc:  # noqa: BLE001

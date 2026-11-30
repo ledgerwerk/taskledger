@@ -307,6 +307,7 @@ Taskledger also exposes local storage discovery and sync helpers:
 taskledger storage where
 taskledger migrate journal status JOURNAL
 taskledger migrate journal recover JOURNAL
+taskledger migrate recover --ledger-ref main
 taskledger sync preflight
 taskledger sync status
 taskledger sync commit --message "Sync project-a taskledger state"
@@ -803,7 +804,16 @@ Other legacy storage-root or topology migrations remain explicit:
 taskledger storage validate
 taskledger migrate plan
 taskledger migrate apply
+taskledger migrate recover --ledger-ref main
+taskledger migrate recover --ledger-ref main --action apply --plan-id PLAN_ID --reason "Reviewed task-directory recovery"
 ```
+
+For validated schema-1 tombstone drift and proof-backed mixed numeric/UUID task
+layouts under layout 6, `migrate recover` without `--action` is read-only and prints
+the ledger plan. Review it, then apply with its `plan_id` and a reason. If sources
+change after review, the plan is refused and must be regenerated. Active mixed-recovery
+journals expose explicit `resume` and `rollback` actions. `migrate apply` does not
+bypass this reviewed recovery flow.
 
 After migration to layout 6, verify health with:
 
