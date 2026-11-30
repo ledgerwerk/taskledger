@@ -22,6 +22,7 @@ from taskledger.storage.frontmatter import (
 from taskledger.storage.paths import TaskledgerStoragePaths
 from taskledger.storage.task_directory_journal import (
     _JOURNAL_NAME,
+    _RELATION_BACKFILL_FIELD_ORDER,
     _is_uuid_directory_name,
     _journal_list,
     _parse_legacy_id,
@@ -623,6 +624,17 @@ def _resolve_live_relation(
     return identity
 
 
+def _changed_relation_fields(
+    original: dict[str, object], updated: dict[str, object]
+) -> list[str]:
+    missing = object()
+    return [
+        field
+        for field in _RELATION_BACKFILL_FIELD_ORDER
+        if original.get(field, missing) != updated.get(field, missing)
+    ]
+
+
 def _prepare_task_relation_backfills(
     paths: TaskledgerStoragePaths,
 ) -> list[dict[str, object]]:
@@ -652,7 +664,7 @@ def _prepare_task_relation_backfills(
                         "metadata": updated,
                         "body": body,
                         "original_bytes": task_path.read_bytes(),
-                        "fields": ["parent_task_uuid"],
+                        "fields": _changed_relation_fields(metadata, updated),
                     }
                 )
 
@@ -693,7 +705,9 @@ def _prepare_task_relation_backfills(
                         "metadata": updated_requirement,
                         "body": requirement_body,
                         "original_bytes": requirement_path.read_bytes(),
-                        "fields": ["parent_task_uuid", "required_task_uuid"],
+                        "fields": _changed_relation_fields(
+                            requirement_metadata, updated_requirement
+                        ),
                     }
                 )
     return updates

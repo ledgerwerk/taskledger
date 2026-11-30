@@ -654,6 +654,39 @@ def _mixed_layout_fixture(
     return root, paths
 
 
+def _set_native_parent_relation(
+    paths: TaskledgerStoragePaths, parent_task_id: str = "task-0001"
+) -> Path:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    task_path = paths.tasks_dir / native_uuid / "task.md"
+    metadata, body = read_markdown_front_matter(task_path)
+    metadata["parent_task_id"] = parent_task_id
+    write_markdown_front_matter(task_path, metadata, body)
+    return task_path
+
+
+def _interrupt_before_relation_status_persist(monkeypatch):
+    from taskledger.storage import task_directory_journal
+
+    write_journal = task_directory_journal._write_journal
+
+    def interrupt_after_relation_write(path, journal) -> None:
+        relations = journal.get("relation_backfills")
+        if isinstance(relations, list) and any(
+            isinstance(item, dict) and item.get("status") == "complete"
+            for item in relations
+        ):
+            raise KeyboardInterrupt
+        write_journal(path, journal)
+
+    monkeypatch.setattr(
+        task_directory_journal, "_write_journal", interrupt_after_relation_write
+    )
+    return task_directory_journal, write_journal
+
+
 def _file_snapshot(paths: TaskledgerStoragePaths) -> dict[str, bytes]:
     return {
         path.relative_to(paths.ledger_dir).as_posix(): path.read_bytes()
@@ -835,6 +868,332 @@ def test_mixed_layout_plan_proves_resolvable_relationship_backfill(
     assert len(plan.relation_backfills) == 1
     assert plan.relation_backfills[0]["fields"] == ["parent_task_uuid"]
     assert plan.relation_backfills[0]["values"] == {"parent_task_uuid": native_uuid}
+
+
+def test_relation_backfill_field_contract_accepts_all_canonical_fields(
+    tmp_path: Path,
+) -> None:
+    import base64
+
+    from taskledger.storage.task_directory_journal import (
+        _RELATION_BACKFILL_FIELD_ORDER,
+        _validate_journal_entries,
+        _validate_mixed_relations,
+    )
+    from taskledger.storage.task_directory_migration import _changed_relation_fields
+
+    fields = list(_RELATION_BACKFILL_FIELD_ORDER)
+    uuid_value = "0190a5e0-0000-7000-8000-000000000001"
+    original = {
+        "parent_task_id": "task-0002",
+        "parent_task_uuid": "0190a5e0-0000-7000-8000-000000000002",
+        "task_id": "task-0002",
+        "required_task_id": "task-0002",
+        "required_task_uuid": "0190a5e0-0000-7000-8000-000000000002",
+    }
+    updated = {
+        "parent_task_id": "task-0001",
+        "parent_task_uuid": uuid_value,
+        "task_id": "task-0001",
+        "required_task_id": "task-0001",
+        "required_task_uuid": uuid_value,
+    }
+    assert _changed_relation_fields(original, updated) == fields
+
+    encoded = base64.b64encode(b"original\n").decode("ascii")
+    relation = {
+        "path": f"tasks/{uuid_value}/requirements/req-0001.md",
+        "rollback_path": "tasks/task-0001/requirements/req-0001.md",
+        "original_contents_base64": encoded,
+        "source_sha256": "0" * 64,
+        "expected_sha256": "1" * 64,
+        "status": "pending",
+        "fields": fields,
+        "values": {field: updated[field] for field in fields},
+    }
+    _validate_journal_entries(
+        {
+            "task_renames": [],
+            "tombstone_renames": [],
+            "reservation_creates": [],
+            "relation_backfills": [
+                {
+                    "path": "tasks/task-0001/requirements/req-0001.md",
+                    "original_contents_base64": encoded,
+                    "fields": fields,
+                }
+            ],
+        }
+    )
+    _validate_mixed_relations(
+        {"relation_backfills": [relation]},
+        {f"tasks/{uuid_value}": "tasks/task-0001"},
+        set(),
+    )
+
+    invalid_relation = {
+        **relation,
+        "values": {**relation["values"], "task_id": "not-a-task-id"},
+    }
+    with pytest.raises(LaunchError, match="invalid relation backfill"):
+        _validate_mixed_relations(
+            {"relation_backfills": [invalid_relation]},
+            {f"tasks/{uuid_value}": "tasks/task-0001"},
+            set(),
+        )
+
+
+def test_relation_backfill_normalizes_all_requirement_identity_fields(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.task_directory_migration import (
+        _prepare_task_relation_backfills,
+    )
+
+    _root, paths = _legacy_project(tmp_path / "project")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    _add_task(paths, "task-0002", "2025-01-02T10:00:00+00:00")
+    identities = {
+        entry.task_id: str(entry.task_uuid)
+        for entry in scan_task_identity_inventory(paths).entries
+    }
+    requirements_dir = paths.tasks_dir / "task-0002" / "requirements"
+    requirements_dir.mkdir()
+
+    stale_ids = DependencyRequirement(
+        task_id="task-0099",
+        required_task_id="task-0099",
+        parent_task_id="task-0099",
+        required_task_uuid=identities["task-0001"],
+        parent_task_uuid=identities["task-0002"],
+    ).to_dict()
+    write_markdown_front_matter(requirements_dir / "req-0001.md", stale_ids, "")
+    missing_uuids = DependencyRequirement(
+        task_id="task-0001",
+        required_task_id="task-0001",
+        parent_task_id="task-0002",
+    ).to_dict()
+    write_markdown_front_matter(requirements_dir / "req-0002.md", missing_uuids, "")
+
+    updates = _prepare_task_relation_backfills(paths)
+    requirement_updates = {
+        Path(update["path"]).name: update
+        for update in updates
+        if str(update["path"]).endswith("/requirements/req-0001.md")
+        or str(update["path"]).endswith("/requirements/req-0002.md")
+    }
+    assert requirement_updates["req-0001.md"]["fields"] == [
+        "parent_task_id",
+        "task_id",
+        "required_task_id",
+    ]
+    assert requirement_updates["req-0002.md"]["fields"] == [
+        "parent_task_uuid",
+        "required_task_uuid",
+    ]
+    assert requirement_updates["req-0001.md"]["metadata"]["task_id"] == "task-0001"
+    assert (
+        requirement_updates["req-0001.md"]["metadata"]["required_task_id"]
+        == "task-0001"
+    )
+    assert (
+        requirement_updates["req-0001.md"]["metadata"]["parent_task_id"] == "task-0002"
+    )
+    assert (
+        requirement_updates["req-0002.md"]["metadata"]["parent_task_uuid"]
+        == identities["task-0002"]
+    )
+    assert (
+        requirement_updates["req-0002.md"]["metadata"]["required_task_uuid"]
+        == identities["task-0001"]
+    )
+
+
+def test_id_only_parent_relation_patch_is_exact_and_changes_plan_id(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    from dataclasses import replace
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+    from taskledger.storage.task_directory_migration import (
+        _prepare_task_relation_backfills,
+    )
+
+    root, paths = _legacy_project(tmp_path / "project")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    _add_task(paths, "task-0002", "2025-01-02T10:00:00+00:00")
+    target_uuid = str(
+        deterministic_legacy_task_uuid(
+            project_uuid=PROJECT_UUID,
+            ledger_ref="main",
+            legacy_task_id="task-0001",
+            created_at="2025-01-01T10:00:00+00:00",
+        )
+    )
+    task_path = paths.tasks_dir / "task-0002" / "task.md"
+    metadata, body = read_markdown_front_matter(task_path)
+    metadata["parent_task_id"] = "task-0099"
+    metadata["parent_task_uuid"] = target_uuid
+    write_markdown_front_matter(task_path, metadata, body)
+
+    updates = _prepare_task_relation_backfills(paths)
+    parent_update = next(update for update in updates if update["path"] == task_path)
+    assert parent_update["fields"] == ["parent_task_id"]
+    assert {
+        field: parent_update["metadata"][field] for field in parent_update["fields"]
+    } == {"parent_task_id": "task-0001"}
+
+    _add_native_uuid_task(paths, "0190a5e0-0000-7000-8000-000000000001")
+
+    write_storage_meta(root, StorageMeta(storage_layout_version=6))
+    plan = plan_mixed_layout_recovery(paths)
+    assert len(plan.relation_backfills) == 1
+    action = plan.relation_backfills[0]
+    assert action["fields"] == ["parent_task_id"]
+    assert action["values"] == {"parent_task_id": "task-0001"}
+    changed_action = {**action, "values": {"parent_task_id": "task-0002"}}
+    changed_plan = replace(plan, relation_backfills=(changed_action,))
+    assert plan.plan_id != changed_plan.plan_id
+
+    result = apply_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Apply the exact ID-only relation patch."
+    )
+    journal = _read_journal(paths.ledger_dir / "task-directory-migration-v5-to-v6.json")
+    migrated = next(
+        entry
+        for entry in scan_task_identity_inventory(paths).entries
+        if entry.task_id == "task-0002"
+    )
+    assert result["status"] == "complete"
+    assert journal is not None
+    assert (
+        hashlib.sha256((migrated.path / "task.md").read_bytes()).hexdigest()
+        == journal["relation_backfills"][0]["expected_sha256"]
+    )
+
+
+def test_mixed_journal_prepares_legacy_and_native_relation_owners(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_journal import _prepare_journal
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _validate_mixed_journal
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    legacy_path = paths.tasks_dir / "task-0001" / "task.md"
+    metadata, body = read_markdown_front_matter(legacy_path)
+    metadata["parent_task_id"] = "task-0098"
+    metadata["parent_task_uuid"] = native_uuid
+    write_markdown_front_matter(legacy_path, metadata, body)
+
+    native_path = paths.tasks_dir / native_uuid / "task.md"
+    metadata, body = read_markdown_front_matter(native_path)
+    metadata["parent_task_id"] = "task-0001"
+    write_markdown_front_matter(native_path, metadata, body)
+
+    plan = plan_mixed_layout_recovery(paths)
+    assert plan.apply_safe is True
+    assert len(plan.relation_backfills) == 2
+    journal = _prepare_journal(paths, plan, "Prepare both relation owners.")
+    _validate_mixed_journal(journal)
+
+    native_action = next(
+        item
+        for item in journal["relation_backfills"]
+        if str(item["path"]).startswith(f"tasks/{native_uuid}/")
+    )
+    legacy_uuid = str(plan.task_renames[0]["new"]).split("/")[1]
+    legacy_action = next(
+        item
+        for item in journal["relation_backfills"]
+        if str(item["path"]).startswith(f"tasks/{legacy_uuid}/")
+    )
+    assert native_action["path"] == native_action["rollback_path"]
+    assert legacy_action["rollback_path"].startswith("tasks/task-0001/")
+    assert journal["relation_guard_version"] == 1
+    assert "protected_fingerprint" in journal["task_renames"][0]
+    assert "protected_fingerprint" in journal["preexisting_uuid_sources"][0]
+
+    unguarded = {
+        **journal,
+        "task_renames": [
+            {
+                key: value
+                for key, value in item.items()
+                if key != "protected_fingerprint"
+            }
+            for item in journal["task_renames"]
+        ],
+        "preexisting_uuid_sources": [
+            {
+                key: value
+                for key, value in item.items()
+                if key != "protected_fingerprint"
+            }
+            for item in journal["preexisting_uuid_sources"]
+        ],
+    }
+    unguarded.pop("relation_guard_version")
+    with pytest.raises(
+        LaunchError, match="Native mixed-recovery relations require guarded"
+    ):
+        _validate_mixed_journal(unguarded)
+
+
+def test_mixed_journal_rejects_partial_reviewed_relation_patch(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_journal import _prepare_journal
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    native_path = paths.tasks_dir / native_uuid / "task.md"
+    metadata, body = read_markdown_front_matter(native_path)
+    metadata["parent_task_id"] = "task-0001"
+    write_markdown_front_matter(native_path, metadata, body)
+    plan = plan_mixed_layout_recovery(paths)
+    action = plan.relation_backfills[0]
+    partial_action = {**action, "fields": [], "values": {}}
+    partial_plan = replace(plan, relation_backfills=(partial_action,))
+
+    with pytest.raises(LaunchError) as caught:
+        _prepare_journal(paths, partial_plan, "Reject a partial reviewed patch.")
+    assert caught.value.code == "TASKLEDGER_REPAIR_PLAN_CHANGED"
+
+
+def test_mixed_journal_rejects_unowned_relation_path(tmp_path: Path) -> None:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_journal import _prepare_journal
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _validate_mixed_journal
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    native_path = paths.tasks_dir / native_uuid / "task.md"
+    metadata, body = read_markdown_front_matter(native_path)
+    metadata["parent_task_id"] = "task-0001"
+    write_markdown_front_matter(native_path, metadata, body)
+    plan = plan_mixed_layout_recovery(paths)
+    journal = _prepare_journal(paths, plan, "Prepare native relation owner.")
+    relation = dict(journal["relation_backfills"][0])
+    unowned = "tasks/0190a5e0-0000-7000-8000-000000000009/task.md"
+    relation["path"] = unowned
+    relation["rollback_path"] = unowned
+    tampered = {**journal, "relation_backfills": [relation]}
+
+    with pytest.raises(LaunchError) as caught:
+        _validate_mixed_journal(tampered)
+    assert caught.value.code == "TASKLEDGER_REPAIR_PLAN_CHANGED"
 
 
 def test_mixed_layout_plan_refuses_sources_changed_during_planning(
@@ -1051,6 +1410,227 @@ def test_mixed_recovery_rollback_restores_relation_and_native_uuid_bytes(
     assert relation_path.read_bytes() == relation_before
     assert (paths.tasks_dir / native_uuid / "task.md").read_bytes() == native_before
     assert journal is not None and journal["status"] == "rolled_back"
+
+
+def test_mixed_recovery_applies_native_relation_in_place(tmp_path: Path) -> None:
+    import hashlib
+
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        validate_completed_mixed_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+    from taskledger.storage.task_directory_migration import _validate_migrated_storage
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    native_path = _set_native_parent_relation(paths)
+    before_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    assert plan.apply_safe is True
+    native_plan_action = next(
+        action
+        for action in plan.relation_backfills
+        if str(action["path"]).startswith("tasks/0190a5e0-0000-7000-8000-000000000001/")
+    )
+
+    result = apply_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Apply the planned native relation update."
+    )
+    journal = _read_journal(paths.ledger_dir / "task-directory-migration-v5-to-v6.json")
+    after_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    assert result["status"] == "complete"
+    assert after_inventory == before_inventory
+    assert journal is not None
+    assert hashlib.sha256(native_path.read_bytes()).hexdigest() == next(
+        item["expected_sha256"]
+        for item in journal["relation_backfills"]
+        if item["path"] == native_plan_action["path"]
+    )
+    assert not any(path.name.startswith("task-") for path in paths.tasks_dir.iterdir())
+    _validate_migrated_storage(paths, require_relation_uuids=True)
+    validate_completed_mixed_recovery(paths, journal)
+
+
+def test_mixed_recovery_resumes_after_native_relation_write(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import hashlib
+
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    native_path = _set_native_parent_relation(paths)
+    plan = plan_mixed_layout_recovery(paths)
+    task_directory_journal, write_journal = _interrupt_before_relation_status_persist(
+        monkeypatch
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt after the native relation write.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    prepared = _read_journal(
+        paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    )
+    assert prepared is not None and prepared["status"] == "prepared"
+    assert any(item["status"] == "pending" for item in prepared["relation_backfills"])
+    native_expected_hash = next(
+        item["expected_sha256"]
+        for item in prepared["relation_backfills"]
+        if str(item["path"]).startswith("tasks/0190a5e0-0000-7000-8000-000000000001/")
+    )
+    assert hashlib.sha256(native_path.read_bytes()).hexdigest() == native_expected_hash
+
+    result = resume_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Resume the interrupted native relation update.",
+    )
+    complete = _read_journal(
+        paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    )
+    assert result["status"] == "complete"
+    assert complete is not None and all(
+        item["status"] == "complete" for item in complete["relation_backfills"]
+    )
+
+
+def test_mixed_recovery_rolls_back_native_relation_to_exact_original_bytes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        rollback_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    native_path = _set_native_parent_relation(paths)
+    original_bytes = native_path.read_bytes()
+    plan = plan_mixed_layout_recovery(paths)
+    task_directory_journal, write_journal = _interrupt_before_relation_status_persist(
+        monkeypatch
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt before relation status persistence.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    result = rollback_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Roll back the native relation update."
+    )
+    assert result["status"] == "rolled_back"
+    assert native_path.read_bytes() == original_bytes
+
+
+def test_mixed_recovery_blocks_resume_after_unrelated_native_source_change(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    native_path = _set_native_parent_relation(paths)
+    notes_path = native_path.parent / "notes.md"
+    notes_path.write_text("baseline\n", encoding="utf-8")
+    plan = plan_mixed_layout_recovery(paths)
+    task_directory_journal, write_journal = _interrupt_before_relation_status_persist(
+        monkeypatch
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt after the planned native write.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+    notes_path.write_text("unrelated mutation\n", encoding="utf-8")
+
+    with pytest.raises(LaunchError) as caught:
+        resume_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Reject the unrelated native source change.",
+        )
+    assert caught.value.code in {
+        "TASKLEDGER_REPAIR_PLAN_CHANGED",
+        "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+    }
+    assert str(native_path.parent) in str(caught.value)
+
+
+def test_legacy_only_mixed_journal_without_guard_remains_resumable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths = _mixed_layout_fixture(tmp_path)
+    legacy_path = paths.tasks_dir / "task-0001" / "task.md"
+    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
+    metadata, body = read_markdown_front_matter(legacy_path)
+    metadata["parent_task_id"] = "task-0098"
+    metadata["parent_task_uuid"] = native_uuid
+    write_markdown_front_matter(legacy_path, metadata, body)
+    plan = plan_mixed_layout_recovery(paths)
+    assert all(
+        str(action["path"]).startswith("tasks/task-0001/")
+        for action in plan.relation_backfills
+    )
+    task_directory_journal, write_journal = _interrupt_before_relation_status_persist(
+        monkeypatch
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt the legacy relation backfill.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    old_journal = _read_journal(journal_path)
+    assert old_journal is not None
+    old_journal.pop("relation_guard_version")
+    for owner in old_journal["task_renames"]:
+        owner.pop("protected_fingerprint", None)
+    for owner in old_journal["preexisting_uuid_sources"]:
+        owner.pop("protected_fingerprint", None)
+    write_journal(journal_path, old_journal)
+    assert _read_journal(journal_path) is not None
+
+    result = resume_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Resume the legacy-only journal without guards.",
+    )
+    assert result["status"] == "complete"
 
 
 def test_mixed_recovery_automatically_rolls_back_after_apply_error(
@@ -1389,11 +1969,11 @@ def test_top_level_doctor_aggregates_schema_layout_without_recursing(
 def test_task_create_reconciles_proven_mixed_layout_before_allocation(
     tmp_path: Path,
 ) -> None:
+    from taskledger.storage.frontmatter import read_markdown_front_matter
     from taskledger.storage.task_layout import inspect_task_directory_layout
 
     root, paths = _mixed_layout_fixture(tmp_path, ("task-0001", "task-0003"))
-    native_uuid = "0190a5e0-0000-7000-8000-000000000001"
-    native_before = _file_snapshot(paths)[f"tasks/{native_uuid}/task.md"]
+    native_path = _set_native_parent_relation(paths)
 
     created = create_task(
         root,
@@ -1405,9 +1985,13 @@ def test_task_create_reconciles_proven_mixed_layout_before_allocation(
     assert created.id not in {"task-0001", "task-0002", "task-0003"}
     assert not (paths.tasks_dir / "task-0001").exists()
     assert not (paths.tasks_dir / "task-0003").exists()
-    assert (paths.tasks_dir / native_uuid / "task.md").read_bytes() == native_before
+    assert not any(path.name.startswith("task-") for path in paths.tasks_dir.iterdir())
     assert inspect_task_directory_layout(root).current is True
     inventory = scan_task_identity_inventory(paths)
+    native_metadata, _ = read_markdown_front_matter(native_path)
+    parent = next(item for item in inventory.entries if item.task_id == "task-0001")
+    assert native_metadata["parent_task_id"] == "task-0001"
+    assert native_metadata["parent_task_uuid"] == str(parent.task_uuid)
     created_identity = next(
         item for item in inventory.entries if item.task_id == created.id
     )

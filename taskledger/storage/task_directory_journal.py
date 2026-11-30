@@ -15,6 +15,16 @@ from taskledger.storage.task_identity import (
 _JOURNAL_NAME = "task-directory-migration-v5-to-v6.json"
 
 
+_RELATION_BACKFILL_FIELD_ORDER = (
+    "parent_task_id",
+    "parent_task_uuid",
+    "task_id",
+    "required_task_id",
+    "required_task_uuid",
+)
+_RELATION_BACKFILL_FIELDS = frozenset(_RELATION_BACKFILL_FIELD_ORDER)
+
+
 def _parse_legacy_id(value: str, path: Path) -> tuple[str, int]:
     try:
         parts = TASK_ID_FORMAT.parse_parts(value)
@@ -38,6 +48,23 @@ def _is_uuid_directory_name(value: str) -> bool:
         return str(parse_uuid7(value)) == value
     except ValueError:
         return False
+
+
+def _valid_relation_field_value(field: str, value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    if field in {"parent_task_id", "task_id", "required_task_id"}:
+        try:
+            parts = TASK_ID_FORMAT.parse_parts(value)
+        except ValueError:
+            return False
+        return parts.number >= 1 and TASK_ID_FORMAT.format(parts.number) == value
+    if field in {"parent_task_uuid", "required_task_uuid"}:
+        try:
+            return str(parse_uuid7(value)) == value
+        except ValueError:
+            return False
+    return False
 
 
 def _journal_list(journal: dict[str, object], key: str) -> list[dict[str, object]]:
@@ -167,8 +194,7 @@ def _validate_journal_entries(journal: dict[str, object]) -> None:
             or not isinstance(encoded, str)
             or not isinstance(fields, list)
             or not all(
-                isinstance(field, str)
-                and field in {"parent_task_uuid", "required_task_uuid"}
+                isinstance(field, str) and field in _RELATION_BACKFILL_FIELDS
                 for field in fields
             )
         ):
@@ -211,6 +237,7 @@ def _valid_base64(value: object) -> bool:
 
 
 def _validate_mixed_metadata(journal: dict[str, object]) -> None:
+    guard_version = journal.get("relation_guard_version")
     if (
         journal.get("mode") != "mixed_reconciliation"
         or journal.get("status")
@@ -228,6 +255,10 @@ def _validate_mixed_metadata(journal: dict[str, object]) -> None:
         or not _is_sha256(journal.get("inventory_fingerprint"))
         or not isinstance(journal.get("prepared_at"), str)
         or not _is_uuid_directory_name(str(journal.get("transaction_id", "")))
+        or (
+            guard_version is not None
+            and (isinstance(guard_version, bool) or guard_version != 1)
+        )
     ):
         raise LaunchError("Mixed-recovery journal has invalid metadata.")
 
@@ -267,11 +298,12 @@ def _validate_mixed_fingerprints(journal: dict[str, object]) -> None:
 
 def _validate_mixed_task_sources(
     journal: dict[str, object],
-) -> tuple[set[str], set[str], dict[str, str]]:
+) -> tuple[set[str], set[str], dict[str, str], set[str]]:
     legacy_ids: set[str] = set()
     task_uuids: set[str] = set()
     task_paths: set[str] = set()
     rename_roots: dict[str, str] = {}
+    preexisting_uuid_roots: set[str] = set()
     for item in _journal_list(journal, "task_renames"):
         legacy_id = item.get("legacy_task_id")
         task_uuid = item.get("task_uuid")
@@ -288,6 +320,10 @@ def _validate_mixed_task_sources(
             or (
                 item.get("applied_fingerprint") is not None
                 and not _is_sha256(item.get("applied_fingerprint"))
+            )
+            or (
+                item.get("protected_fingerprint") is not None
+                and not _is_sha256(item.get("protected_fingerprint"))
             )
         ):
             raise LaunchError("Mixed-recovery journal contains an invalid task rename.")
@@ -315,6 +351,10 @@ def _validate_mixed_task_sources(
             or not _is_uuid_directory_name(task_uuid)
             or not _is_sha256(item.get("source_fingerprint"))
             or (legacy_id is not None and not isinstance(legacy_id, str))
+            or (
+                item.get("protected_fingerprint") is not None
+                and not _is_sha256(item.get("protected_fingerprint"))
+            )
         ):
             raise LaunchError("Mixed-recovery journal contains an invalid UUID source.")
         if task_uuid in task_uuids or path_text in task_paths:
@@ -330,7 +370,8 @@ def _validate_mixed_task_sources(
             legacy_ids.add(legacy_id)
         task_uuids.add(task_uuid)
         task_paths.add(str(path_text))
-    return legacy_ids, task_uuids, rename_roots
+        preexisting_uuid_roots.add(path.as_posix())
+    return legacy_ids, task_uuids, rename_roots, preexisting_uuid_roots
 
 
 def _validate_mixed_tombstones(
@@ -409,8 +450,12 @@ def _validate_mixed_reservations(
 
 
 def _validate_mixed_relations(
-    journal: dict[str, object], rename_roots: dict[str, str]
+    journal: dict[str, object],
+    rename_roots: dict[str, str],
+    preexisting_uuid_roots: set[str],
 ) -> None:
+
+    guard_version = journal.get("relation_guard_version")
     for item in _journal_list(journal, "relation_backfills"):
         path = _safe_relative_path(item.get("path"))
         rollback_path = _safe_relative_path(item.get("rollback_path"))
@@ -427,39 +472,86 @@ def _validate_mixed_relations(
             or not _is_sha256(item.get("expected_sha256"))
             or item.get("status") not in {"pending", "complete"}
             or not isinstance(fields, list)
+            or not fields
             or not all(
-                isinstance(field, str)
-                and field in {"parent_task_uuid", "required_task_uuid"}
+                isinstance(field, str) and field in _RELATION_BACKFILL_FIELDS
                 for field in fields
             )
+            or len(fields) != len(set(fields))
+            or fields
+            != [field for field in _RELATION_BACKFILL_FIELD_ORDER if field in fields]
             or not isinstance(values, dict)
             or set(values) != set(fields)
+            or any(
+                not _valid_relation_field_value(field, value)
+                for field, value in values.items()
+            )
         ):
             raise LaunchError(
                 "Mixed-recovery journal contains an invalid relation backfill."
             )
+
         relative_path = path.as_posix()
-        rename_root = next(
-            (root for root in rename_roots if relative_path.startswith(f"{root}/")),
-            None,
-        )
-        if rename_root is None:
-            raise LaunchError("Mixed-recovery relation is outside renamed task paths.")
-        expected_rollback_path = (
-            f"{rename_roots[rename_root]}{relative_path[len(rename_root) :]}"
-        )
-        if rollback_path.as_posix() != expected_rollback_path:
-            raise LaunchError("Mixed-recovery relation rollback path is invalid.")
+        legacy_matches = [
+            root for root in rename_roots if relative_path.startswith(f"{root}/")
+        ]
+        native_matches = [
+            root
+            for root in preexisting_uuid_roots
+            if relative_path.startswith(f"{root}/")
+        ]
+        if len(legacy_matches) + len(native_matches) != 1:
+            raise LaunchError(
+                "Mixed-recovery relation is outside its recorded task sources.",
+                code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+                details={"source": relative_path},
+            )
+
+        if legacy_matches:
+            rename_root = legacy_matches[0]
+            expected_rollback_path = (
+                f"{rename_roots[rename_root]}{relative_path[len(rename_root) :]}"
+            )
+            if rollback_path.as_posix() != expected_rollback_path:
+                raise LaunchError("Mixed-recovery relation rollback path is invalid.")
+            if guard_version == 1:
+                owner = next(
+                    item
+                    for item in _journal_list(journal, "task_renames")
+                    if item.get("new") == rename_root
+                )
+                if not _is_sha256(owner.get("protected_fingerprint")):
+                    raise LaunchError(
+                        "Guarded mixed-recovery relation owner lacks a "
+                        "protected fingerprint."
+                    )
+        else:
+            native_root = native_matches[0]
+            if guard_version != 1 or rollback_path.as_posix() != relative_path:
+                raise LaunchError(
+                    "Native mixed-recovery relations require guarded in-place paths."
+                )
+            owner = next(
+                item
+                for item in _journal_list(journal, "preexisting_uuid_sources")
+                if item.get("path") == native_root
+            )
+            if not _is_sha256(owner.get("protected_fingerprint")):
+                raise LaunchError(
+                    "Guarded native relation owner lacks a protected fingerprint."
+                )
 
 
 def _validate_mixed_journal(journal: dict[str, object]) -> None:
     _validate_mixed_metadata(journal)
     _validate_mixed_inventory(journal)
     _validate_mixed_fingerprints(journal)
-    legacy_ids, task_uuids, rename_roots = _validate_mixed_task_sources(journal)
+    legacy_ids, task_uuids, rename_roots, preexisting_uuid_roots = (
+        _validate_mixed_task_sources(journal)
+    )
     _validate_mixed_tombstones(journal, legacy_ids, task_uuids)
     _validate_mixed_reservations(journal, legacy_ids, task_uuids)
-    _validate_mixed_relations(journal, rename_roots)
+    _validate_mixed_relations(journal, rename_roots, preexisting_uuid_roots)
 
 
 def _read_journal(path: Path) -> dict[str, object] | None:

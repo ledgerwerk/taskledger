@@ -95,30 +95,61 @@ def _source_hash_matches(path: Path, expected: object) -> bool:
     )
 
 
-def _expected_relation_hash(
-    original_bytes: bytes,
-    metadata: dict[str, object],
-    body: str,
-) -> str:
+def _expected_relation_hash(original_bytes: bytes, values: dict[str, object]) -> str:
     with tempfile.TemporaryDirectory(prefix="taskledger-mixed-recovery-") as directory:
         path = Path(directory) / "record.md"
         path.write_bytes(original_bytes)
+        metadata, body = read_markdown_front_matter(path)
+        for field, value in values.items():
+            metadata[field] = value
         write_markdown_front_matter(path, metadata, body)
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _renamed_relative_path(
-    relative_path: str, task_renames: tuple[dict[str, object], ...]
+def _relation_relative_paths(
+    relative_path: str,
+    task_renames: tuple[dict[str, object], ...],
+    preexisting_uuid_sources: tuple[dict[str, object], ...],
 ) -> tuple[str, str]:
+    legacy_matches: list[tuple[str, str]] = []
     for item in task_renames:
-        old = str(item["old"])
-        if relative_path == old or relative_path.startswith(f"{old}/"):
-            new = str(item["new"])
-            return f"{new}{relative_path[len(old) :]}", old
-    raise LaunchError(
-        f"Mixed-layout relation source is not under a renamed task directory: "
-        f"{relative_path}."
-    )
+        old = item.get("old")
+        new = item.get("new")
+        if (
+            isinstance(old, str)
+            and isinstance(new, str)
+            and relative_path.startswith(f"{old}/")
+        ):
+            legacy_matches.append((old, new))
+
+    native_matches = [
+        str(item["path"])
+        for item in preexisting_uuid_sources
+        if isinstance(item.get("path"), str)
+        and relative_path.startswith(f"{item['path']}/")
+    ]
+    if len(legacy_matches) + len(native_matches) != 1:
+        raise LaunchError(
+            f"Mixed-layout relation source has no unique task owner: {relative_path}.",
+            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+            details={"source": relative_path},
+        )
+    if legacy_matches:
+        old, new = legacy_matches[0]
+        return f"{new}{relative_path[len(old) :]}", relative_path
+    return relative_path, relative_path
+
+
+def _relation_paths_under_root(
+    relation_backfills: list[dict[str, object]], root: str, path_field: str
+) -> frozenset[str]:
+    prefix = f"{root}/"
+    paths: set[str] = set()
+    for item in relation_backfills:
+        relative = item.get(path_field)
+        if isinstance(relative, str) and relative.startswith(prefix):
+            paths.add(relative[len(prefix) :])
+    return frozenset(paths)
 
 
 def _tombstone_document(action: dict[str, object]) -> dict[str, object]:
@@ -188,50 +219,62 @@ def _prepare_journal(
 
     relation_backfills: list[dict[str, object]] = []
     for action in plan.relation_backfills:
-        original_path = str(action["path"])
+        original_path = action.get("path")
+        if not isinstance(original_path, str):
+            raise LaunchError(
+                "Mixed-layout relation plan changed after review.",
+                code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+            )
         relation_update = updates_by_path.get(original_path)
         if relation_update is None:
             raise LaunchError(
                 f"Mixed-layout relation plan changed after review: {original_path}.",
                 code="TASKLEDGER_REPAIR_PLAN_CHANGED",
             )
+        relation_path = relation_update.get("path")
         relation_original_bytes = relation_update.get("original_bytes")
         metadata = relation_update.get("metadata")
         body = relation_update.get("body")
-        fields = action.get("fields")
-        values = action.get("values")
+        action_fields = action.get("fields")
+        action_values = action.get("values")
+        recomputed_fields = relation_update.get("fields")
         if (
-            not isinstance(relation_original_bytes, bytes)
+            not isinstance(relation_path, Path)
+            or relation_path.relative_to(paths.ledger_dir).as_posix() != original_path
+            or not isinstance(relation_original_bytes, bytes)
             or not isinstance(metadata, dict)
             or not isinstance(body, str)
-            or not isinstance(fields, list)
-            or not isinstance(values, dict)
-            or any(metadata.get(field) != values.get(field) for field in fields)
+            or not isinstance(action_fields, list)
+            or not isinstance(action_values, dict)
+            or not isinstance(recomputed_fields, list)
         ):
             raise LaunchError(
                 f"Mixed-layout relation plan changed after review: {original_path}.",
                 code="TASKLEDGER_REPAIR_PLAN_CHANGED",
             )
+        expected_values = {field: metadata[field] for field in recomputed_fields}
         source_hash = hashlib.sha256(relation_original_bytes).hexdigest()
-        if source_hash != action["source_sha256"]:
+        if (
+            action_fields != recomputed_fields
+            or action_values != expected_values
+            or action.get("source_sha256") != source_hash
+        ):
             raise LaunchError(
-                f"Mixed-layout relation source changed after review: {original_path}.",
+                f"Mixed-layout relation plan changed after review: {original_path}.",
                 code="TASKLEDGER_REPAIR_PLAN_CHANGED",
             )
-        final_path, rollback_root = _renamed_relative_path(
-            original_path, plan.task_renames
+        final_path, rollback_path = _relation_relative_paths(
+            original_path, plan.task_renames, plan.preexisting_uuid_sources
         )
         relation_backfills.append(
             {
                 "path": final_path,
-                "rollback_path": (
-                    f"{rollback_root}{original_path[len(rollback_root) :]}"
-                ),
-                "fields": list(fields),
-                "values": dict(values),
+                "rollback_path": rollback_path,
+                "fields": list(action_fields),
+                "values": dict(action_values),
                 "source_sha256": source_hash,
                 "expected_sha256": _expected_relation_hash(
-                    relation_original_bytes, metadata, body
+                    relation_original_bytes, action_values
                 ),
                 "original_contents_base64": base64.b64encode(
                     relation_original_bytes
@@ -239,7 +282,6 @@ def _prepare_journal(
                 "status": "pending",
             }
         )
-
     task_renames = [
         {**action, "status": "pending", "applied_fingerprint": None}
         for action in plan.task_renames
@@ -247,6 +289,26 @@ def _prepare_journal(
     preexisting_uuid_sources = [
         dict(action) for action in plan.preexisting_uuid_sources
     ]
+    for owner in task_renames:
+        source_root = str(owner["old"])
+        relation_paths = _relation_paths_under_root(
+            relation_backfills, source_root, "rollback_path"
+        )
+        if relation_paths:
+            owner["protected_fingerprint"] = _path_fingerprint(
+                paths.ledger_dir / source_root,
+                mutable_relation_paths=relation_paths,
+            )
+    for owner in preexisting_uuid_sources:
+        source_root = str(owner["path"])
+        relation_paths = _relation_paths_under_root(
+            relation_backfills, source_root, "path"
+        )
+        if relation_paths:
+            owner["protected_fingerprint"] = _path_fingerprint(
+                paths.ledger_dir / source_root,
+                mutable_relation_paths=relation_paths,
+            )
     reservations = [
         {**action, "status": "pending"} for action in plan.reservation_creates
     ]
@@ -257,6 +319,7 @@ def _prepare_journal(
         "to_layout": 6,
         "mode": "mixed_reconciliation",
         "status": "prepared",
+        "relation_guard_version": 1,
         "transaction_id": str(uuid7()),
         "plan_id": plan.plan_id,
         "reason": reason.strip(),
@@ -292,7 +355,114 @@ def _mutated_source_paths(journal: dict[str, object]) -> set[str]:
         paths.update((str(item["old"]), str(item["new"])))
     for item in _journal_list(journal, "reservation_creates"):
         paths.add(str(item["new"]))
+    for item in _journal_list(journal, "relation_backfills"):
+        for key in ("path", "rollback_path"):
+            relative = Path(str(item[key]))
+            if len(relative.parts) >= 2:
+                paths.add(Path(*relative.parts[:2]).as_posix())
     return paths
+
+
+def _verify_relation_owner(
+    paths: TaskledgerStoragePaths,
+    journal: dict[str, object],
+    owner: dict[str, object],
+    apply_root: str,
+    rollback_root: str,
+    relations: list[dict[str, object]],
+    *,
+    native: bool,
+) -> None:
+    apply_path = paths.ledger_dir / apply_root
+    rollback_path = paths.ledger_dir / rollback_root
+    if apply_root == rollback_root:
+        current_root = apply_path
+    elif apply_path.exists() == rollback_path.exists():
+        raise LaunchError(
+            "Task source paths are ambiguous during recovery: "
+            f"{apply_path}, {rollback_path}.",
+            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+        )
+    else:
+        current_root = apply_path if apply_path.exists() else rollback_path
+    if not current_root.is_dir():
+        raise LaunchError(
+            f"Task source is missing during recovery: {current_root}.",
+            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+        )
+
+    relation_paths: set[str] = set()
+    source_hashes: dict[str, str] = {}
+    for relation in relations:
+        relative = relation.get("path")
+        rollback_relative = relation.get("rollback_path")
+        source_hash = relation.get("source_sha256")
+        expected_hash = relation.get("expected_sha256")
+        if (
+            not isinstance(relative, str)
+            or not isinstance(rollback_relative, str)
+            or not isinstance(source_hash, str)
+            or not isinstance(expected_hash, str)
+            or not relative.startswith(f"{apply_root}/")
+        ):
+            raise LaunchError("Mixed-recovery relation ownership evidence is invalid.")
+        suffix = relative[len(apply_root) + 1 :]
+        relation_paths.add(suffix)
+        source_hashes[suffix] = source_hash
+        final_path = paths.ledger_dir / relative
+        old_path = paths.ledger_dir / rollback_relative
+        if relative != rollback_relative and final_path.exists() and old_path.exists():
+            raise LaunchError(
+                f"Both mixed-recovery relation paths exist: {final_path}, {old_path}.",
+                code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+            )
+        relation_path = final_path if final_path.exists() else old_path
+        if not relation_path.is_file():
+            raise LaunchError(
+                f"Mixed-recovery relation source is missing: {relation_path}.",
+                code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+                details={"source": relative},
+            )
+        current_hash = hashlib.sha256(relation_path.read_bytes()).hexdigest()
+        if current_hash not in {source_hash, expected_hash}:
+            raise LaunchError(
+                f"Mixed-recovery relation source changed: {relation_path}.",
+                code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+                details={"source": relative},
+            )
+
+    if len(relation_paths) != len(relations):
+        raise LaunchError("Mixed-recovery journal contains duplicate relation paths.")
+    if relations and journal.get("relation_guard_version") == 1:
+        expected_fingerprint = owner.get("protected_fingerprint")
+        actual_fingerprint = _path_fingerprint(
+            current_root, mutable_relation_paths=frozenset(relation_paths)
+        )
+    elif relations:
+        if native:
+            raise LaunchError(
+                "Native relation source lacks guarded recovery evidence.",
+                code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+                details={"source": apply_root},
+            )
+        expected_fingerprint = owner.get("source_fingerprint")
+        actual_fingerprint = _path_fingerprint(
+            current_root, relation_content_hashes=source_hashes
+        )
+    else:
+        expected_fingerprint = owner.get("source_fingerprint")
+        actual_fingerprint = _path_fingerprint(current_root)
+
+    label = "Preexisting UUID task" if native else "Task"
+    if (
+        not isinstance(expected_fingerprint, str)
+        or actual_fingerprint != expected_fingerprint
+    ):
+        raise LaunchError(
+            f"{label} source changed during recovery: {current_root}.",
+            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+            details={"source": apply_root},
+        )
 
 
 def _verify_untouched_sources(
@@ -325,14 +495,36 @@ def _verify_untouched_sources(
                 code="TASKLEDGER_REPAIR_PLAN_CHANGED",
                 details={"source": relative},
             )
-    for item in _journal_list(journal, "preexisting_uuid_sources"):
-        path = paths.ledger_dir / str(item["path"])
-        if _path_fingerprint(path) != item["source_fingerprint"]:
-            raise LaunchError(
-                f"Preexisting UUID task changed during recovery: {path}.",
-                code="TASKLEDGER_REPAIR_PLAN_CHANGED",
-                details={"source": str(item["path"])},
-            )
+
+    relations = _journal_list(journal, "relation_backfills")
+    for owner in _journal_list(journal, "task_renames"):
+        apply_root = str(owner["new"])
+        owner_relations = [
+            item for item in relations if str(item["path"]).startswith(f"{apply_root}/")
+        ]
+        _verify_relation_owner(
+            paths,
+            journal,
+            owner,
+            apply_root,
+            str(owner["old"]),
+            owner_relations,
+            native=False,
+        )
+    for owner in _journal_list(journal, "preexisting_uuid_sources"):
+        root = str(owner["path"])
+        owner_relations = [
+            item for item in relations if str(item["path"]).startswith(f"{root}/")
+        ]
+        _verify_relation_owner(
+            paths,
+            journal,
+            owner,
+            root,
+            root,
+            owner_relations,
+            native=True,
+        )
 
 
 def _document_matches(path: Path, expected: dict[str, object]) -> bool:
@@ -426,17 +618,22 @@ def _relation_fingerprint_is_allowed(
     from taskledger.storage.task_directory_journal import _journal_list
 
     root = str(rename["new"])
-    for item in _journal_list(journal, "relation_backfills"):
-        relative = str(item["path"])
-        if relative == root or relative.startswith(f"{root}/"):
-            path = paths.ledger_dir / relative
-            if path.is_file():
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                if digest not in {
-                    item.get("source_sha256"),
-                    item.get("expected_sha256"),
-                }:
-                    return False
+    relations = [
+        item
+        for item in _journal_list(journal, "relation_backfills")
+        if str(item["path"]).startswith(f"{root}/")
+    ]
+    if not relations:
+        return False
+    _verify_relation_owner(
+        paths,
+        journal,
+        rename,
+        root,
+        str(rename["old"]),
+        relations,
+        native=False,
+    )
     return True
 
 
@@ -583,6 +780,8 @@ def _restore_relations(
         if digest != item["expected_sha256"]:
             raise LaunchError(f"Cannot restore changed relation source {path}.")
         atomic_write_text(path, original.decode("utf-8"))
+        if path.read_bytes() != original:
+            raise LaunchError(f"Relation rollback did not restore exact bytes: {path}.")
 
 
 def _rollback_journal(

@@ -87,7 +87,12 @@ class MixedLayoutRecoveryPlan:
         return {**self._plan_payload(), "plan_id": self.plan_id}
 
 
-def _path_fingerprint(path: Path) -> str:
+def _path_fingerprint(
+    path: Path,
+    *,
+    mutable_relation_paths: frozenset[str] = frozenset(),
+    relation_content_hashes: dict[str, str] | None = None,
+) -> str:
     if path.is_symlink():
         raise LaunchError(f"Mixed-layout recovery refuses symlink: {path}.")
     if not path.exists():
@@ -126,7 +131,15 @@ def _path_fingerprint(path: Path) -> str:
                     f"Mixed-layout recovery source changed while fingerprinting: "
                     f"{current}."
                 )
-            file_hash = hashlib.sha256(contents).hexdigest()
+            if (
+                relation_content_hashes is not None
+                and relative in relation_content_hashes
+            ):
+                file_hash = relation_content_hashes[relative]
+            elif relative in mutable_relation_paths:
+                file_hash = "planned-relation-mutation"
+            else:
+                file_hash = hashlib.sha256(contents).hexdigest()
             digest.update(
                 f"file\0{relative}\0{before.st_mode & 0o777}\0{file_hash}\n".encode()
             )
