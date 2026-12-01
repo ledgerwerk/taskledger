@@ -654,6 +654,173 @@ def _mixed_layout_fixture(
     return root, paths
 
 
+def _completed_receipt_reuse_fixture(
+    tmp_path: Path,
+    *,
+    alias: str = "task-0001",
+    stale_copy: bool = False,
+    canonical_cli: bool = False,
+) -> tuple[
+    Path,
+    TaskledgerStoragePaths,
+    bytes,
+    str,
+    str,
+    tuple[tuple[str, str, str, str | None], ...],
+    Path,
+]:
+    import json
+    from dataclasses import replace
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+
+    if canonical_cli:
+        root, paths = _canonical_cli_project(tmp_path / "project")
+        write_storage_meta(root, StorageMeta(storage_layout_version=5))
+        _add_task(paths, alias, "2025-01-01T10:00:00+00:00")
+    else:
+        root, paths = _legacy_project(tmp_path / "project")
+        _add_task(paths, alias, "2025-01-01T10:00:00+00:00")
+    _migrate(root)
+    runtime_root = tmp_path / "runtime"
+    indexes_dir = tmp_path / "indexes"
+    paths = replace(
+        paths,
+        runtime_root=runtime_root,
+        events_dir=tmp_path / "events",
+        indexes_dir=indexes_dir,
+        active_task_path=runtime_root / "checkouts" / "main" / "active-task.yaml",
+        actor_path=runtime_root / "actor.yaml",
+        harness_path=runtime_root / "harness.yaml",
+        active_locks_index_path=indexes_dir / "active_locks.json",
+        dependencies_index_path=indexes_dir / "dependencies.json",
+        introductions_index_path=indexes_dir / "introductions.json",
+    )
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    receipt_bytes = receipt_path.read_bytes()
+    receipt = json.loads(receipt_bytes)
+    completed_at = datetime.fromisoformat(
+        receipt["completed_at"].replace("Z", "+00:00")
+    )
+    owner = next(
+        entry
+        for entry in scan_task_identity_inventory(paths).entries
+        if entry.legacy_task_id == alias
+    )
+    inventory_before = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    candidate_created_at = (completed_at + timedelta(days=1)).isoformat()
+    _add_task(paths, alias, candidate_created_at)
+    candidate_task_path = paths.tasks_dir / alias / "task.md"
+    metadata, body = read_markdown_front_matter(candidate_task_path)
+    metadata["slug"] = f"reused-{alias}"
+    metadata["title"] = f"Reused task {alias}"
+    write_markdown_front_matter(candidate_task_path, metadata, body)
+    if stale_copy:
+        candidate_task_path.write_bytes((owner.path / "task.md").read_bytes())
+    return (
+        root,
+        paths,
+        receipt_bytes,
+        str(owner.task_uuid),
+        owner.task_id,
+        inventory_before,
+        candidate_task_path,
+    )
+
+
+def _write_completed_reuse_requirement(
+    candidate_task_path: Path, requirement: DependencyRequirement
+) -> Path:
+    requirement_path = candidate_task_path.parent / "requirements" / "req-0001.md"
+    requirement_path.parent.mkdir(parents=True, exist_ok=True)
+    write_markdown_front_matter(requirement_path, requirement.to_dict(), "")
+    return requirement_path
+
+
+def _write_completed_reuse_active_state(
+    paths: TaskledgerStoragePaths, *, task_id: str, task_uuid: str | None = None
+) -> bytes:
+    from taskledger.domain.active_state import ActiveTaskState
+    from taskledger.storage.yaml_store import write_yaml_object
+
+    paths.active_task_path.parent.mkdir(parents=True, exist_ok=True)
+    write_yaml_object(
+        paths.active_task_path,
+        ActiveTaskState(task_id=task_id, task_uuid=task_uuid).to_dict(),
+    )
+    return paths.active_task_path.read_bytes()
+
+
+def _append_completed_reuse_events(
+    paths: TaskledgerStoragePaths,
+    historical_uuid: str,
+    candidate_task_path: Path,
+    *,
+    include_ambiguous: bool = False,
+) -> dict[str, bytes]:
+    from datetime import datetime, timedelta
+
+    from taskledger.domain.event import TaskEvent
+    from taskledger.storage.events import append_event
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+
+    candidate_metadata, _ = read_markdown_front_matter(candidate_task_path)
+    candidate = TaskRecord.from_dict(candidate_metadata)
+    created_at = datetime.fromisoformat(candidate.created_at.replace("Z", "+00:00"))
+    actor = ActorRef(actor_type="agent", actor_name="event-fixture")
+    events = [
+        TaskEvent(
+            event_id="evt-reuse-before-candidate",
+            ts=(created_at - timedelta(seconds=1)).isoformat(),
+            event="task.updated",
+            task_id=candidate.id,
+            actor=actor,
+            data={"status": "historical-before"},
+        ),
+        TaskEvent(
+            event_id="evt-reuse-candidate-created",
+            ts=(created_at + timedelta(seconds=1)).isoformat(),
+            event="task.created",
+            task_id=candidate.id,
+            actor=actor,
+            data={"slug": candidate.slug, "title": candidate.title},
+        ),
+        TaskEvent(
+            event_id="evt-reuse-explicit-owner",
+            ts=(created_at + timedelta(seconds=2)).isoformat(),
+            event="task.cancelled",
+            task_id=candidate.id,
+            actor=actor,
+            task_uuid=historical_uuid,
+            data={"status": "historical-explicit"},
+        ),
+    ]
+    if include_ambiguous:
+        events.append(
+            TaskEvent(
+                event_id="evt-reuse-ambiguous",
+                ts=(created_at + timedelta(seconds=3)).isoformat(),
+                event="task.updated",
+                task_id=candidate.id,
+                actor=actor,
+                data={"status": "ambiguous"},
+            )
+        )
+    for event in events:
+        append_event(paths.events_dir, event)
+    return {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in sorted(paths.events_dir.glob("*.ndjson"))
+    }
+
+
 def _set_native_parent_relation(
     paths: TaskledgerStoragePaths, parent_task_id: str = "task-0001"
 ) -> Path:
@@ -687,12 +854,1319 @@ def _interrupt_before_relation_status_persist(monkeypatch):
     return task_directory_journal, write_journal
 
 
+def _interrupt_after_reallocation_move(monkeypatch):
+    from taskledger.storage import task_directory_journal
+
+    write_journal = task_directory_journal._write_journal
+
+    def interrupt_after_move(path, journal) -> None:
+        actions = journal.get("task_reallocations")
+        if isinstance(actions, list) and any(
+            isinstance(item, dict) and item.get("status") == "bundle_moved"
+            for item in actions
+        ):
+            raise KeyboardInterrupt
+        write_journal(path, journal)
+
+    monkeypatch.setattr(task_directory_journal, "_write_journal", interrupt_after_move)
+    return task_directory_journal, write_journal
+
+
 def _file_snapshot(paths: TaskledgerStoragePaths) -> dict[str, bytes]:
     return {
         path.relative_to(paths.ledger_dir).as_posix(): path.read_bytes()
         for path in paths.ledger_dir.rglob("*")
         if path.is_file()
     }
+
+
+def test_completed_receipt_reuse_plan_is_read_only_and_preserves_history(
+    tmp_path: Path,
+) -> None:
+    from uuid import UUID
+
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    (
+        _root,
+        paths,
+        receipt_bytes,
+        historical_uuid,
+        historical_task_id,
+        inventory_before,
+        candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    before_files = _file_snapshot(paths)
+
+    first = plan_mixed_layout_recovery(paths)
+    second = plan_mixed_layout_recovery(paths)
+
+    assert first.apply_safe is True
+    assert first.recovery_mode == "completed_receipt_reallocation"
+    assert first.plan_id == second.plan_id
+    assert first.inventory_before == inventory_before
+    assert len(first.task_reallocations) == 1
+    action = first.task_reallocations[0]
+    historical_owner = action["historical_owner"]
+    proposed = action["proposed"]
+    assert isinstance(historical_owner, dict)
+    assert isinstance(proposed, dict)
+    assert historical_owner["task_uuid"] == historical_uuid
+    assert historical_owner["task_id"] == historical_task_id
+    proposed_uuid = UUID(str(proposed["task_uuid"]))
+    assert proposed_uuid.version == 7
+    assert proposed_uuid > max(UUID(row[1]) for row in inventory_before)
+    assert proposed["task_id"] == first.inventory_after[-1][0]
+    assert first.prior_receipt == {
+        "path": "task-directory-migration-v5-to-v6.json",
+        "sha256": __import__("hashlib").sha256(receipt_bytes).hexdigest(),
+        "schema_version": 1,
+        "completed_at": first.prior_receipt["completed_at"],
+        "task_renames": first.prior_receipt["task_renames"],
+    }
+    assert candidate_task_path.is_file()
+    assert _file_snapshot(paths) == before_files
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    assert receipt_path.read_bytes() == receipt_bytes
+
+
+def test_reallocation_relation_with_explicit_uuid_remains_stable(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    (
+        _root,
+        paths,
+        _receipt,
+        historical_uuid,
+        historical_task_id,
+        _inventory,
+        candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    metadata, body = read_markdown_front_matter(candidate_task_path)
+    metadata["parent_task_id"] = historical_task_id
+    metadata["parent_task_uuid"] = historical_uuid
+    write_markdown_front_matter(candidate_task_path, metadata, body)
+    before = _file_snapshot(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    relation = next(
+        item
+        for item in plan.relationship_references
+        if item["field"] == "parent_task_uuid"
+        and str(item["path"]).endswith("/task.md")
+    )
+    assert plan.apply_safe is True
+    assert relation["decision"] == "stable"
+    assert relation["basis"] == "explicit_uuid"
+    assert relation["resolved_task_uuid"] == historical_uuid
+    assert _file_snapshot(paths) == before
+
+
+def test_reallocation_backfills_candidate_requirement_owner_uuid(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.sidecar_index import load_sidecar_index
+
+    (
+        _root,
+        paths,
+        _receipt,
+        historical_uuid,
+        historical_task_id,
+        _inventory,
+        candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    _write_completed_reuse_requirement(
+        candidate_task_path,
+        DependencyRequirement(
+            task_id=historical_task_id,
+            required_task_id=historical_task_id,
+            required_task_uuid=historical_uuid,
+            parent_task_id="task-0001",
+        ),
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    parent_relation = next(
+        item
+        for item in plan.relationship_references
+        if item["field"] == "parent_task_uuid"
+        and str(item["path"]).endswith("req-0001.md")
+    )
+    required_relation = next(
+        item
+        for item in plan.relationship_references
+        if item["field"] == "required_task_uuid"
+    )
+    proposed = plan.task_reallocations[0]["proposed"]
+    assert isinstance(proposed, dict)
+    new_uuid = str(proposed["task_uuid"])
+    new_task_id = str(proposed["task_id"])
+    assert plan.apply_safe is True
+    assert parent_relation["decision"] == "backfill"
+    assert parent_relation["basis"] == "bundle_owner"
+    assert parent_relation["resolved_task_uuid"] == new_uuid
+    assert required_relation["decision"] == "stable"
+    assert required_relation["resolved_task_uuid"] == historical_uuid
+
+    apply_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Backfill the candidate bundle owner from its reviewed identity.",
+    )
+
+    moved_root = paths.tasks_dir / new_uuid
+    requirement, _ = read_markdown_front_matter(
+        moved_root / "requirements" / "req-0001.md"
+    )
+    assert requirement["parent_task_id"] == new_task_id
+    assert requirement["parent_task_uuid"] == new_uuid
+    assert requirement["required_task_id"] == historical_task_id
+    assert requirement["required_task_uuid"] == historical_uuid
+    dependencies = json.loads(paths.dependencies_index_path.read_text(encoding="utf-8"))
+    dependency = next(item for item in dependencies if item["task_uuid"] == new_uuid)
+    assert dependency["requirements"] == [
+        {"task_uuid": historical_uuid, "task_id": historical_task_id}
+    ]
+    sidecar_index = load_sidecar_index(paths)
+    assert sidecar_index[new_uuid]["task_id"] == new_task_id
+    assert json.loads(paths.active_locks_index_path.read_text(encoding="utf-8")) == []
+
+
+def test_reallocation_blocks_colliding_id_only_required_target_without_mutation(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, receipt, _, _, _, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    _write_completed_reuse_requirement(
+        candidate_task_path,
+        DependencyRequirement(task_id="task-0001", required_task_id="task-0001"),
+    )
+    before = _file_snapshot(paths)
+    candidate_bytes = candidate_task_path.read_bytes()
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    relation = next(
+        item
+        for item in plan.relationship_references
+        if item["field"] == "required_task_uuid"
+    )
+    assert plan.apply_safe is False
+    assert relation["decision"] == "blocked"
+    assert any(
+        blocker["code"] == "TASKLEDGER_REUSED_TASK_ID_RELATION_AMBIGUOUS"
+        for blocker in plan.blockers
+    )
+    assert _file_snapshot(paths) == before
+    assert candidate_task_path.read_bytes() == candidate_bytes
+    assert (
+        paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    ).read_bytes() == receipt
+
+
+def test_reallocation_preserves_uuid_backed_active_pointer(tmp_path: Path) -> None:
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    (
+        _root,
+        paths,
+        _receipt,
+        historical_uuid,
+        historical_task_id,
+        _inventory,
+        _candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    active_bytes = _write_completed_reuse_active_state(
+        paths, task_id=historical_task_id, task_uuid=historical_uuid
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is True
+    assert plan.active_references[0]["decision"] == "stable"
+    assert plan.active_references[0]["basis"] == "explicit_uuid"
+    apply_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Preserve the explicitly identified historical active task.",
+    )
+    assert paths.active_task_path.read_bytes() == active_bytes
+
+
+def test_reallocation_blocks_id_only_colliding_active_pointer(tmp_path: Path) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, receipt, _, _, _, _ = _completed_receipt_reuse_fixture(tmp_path)
+    active_bytes = _write_completed_reuse_active_state(paths, task_id="task-0001")
+    before = _file_snapshot(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert any(
+        blocker["code"] == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS"
+        for blocker in plan.blockers
+    )
+    assert paths.active_task_path.read_bytes() == active_bytes
+    assert _file_snapshot(paths) == before
+    assert (
+        paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    ).read_bytes() == receipt
+
+
+def test_active_task_explicit_repair_still_works_after_reallocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from taskledger.services import active_task_recovery
+    from taskledger.services.active_task_recovery import repair_active_task
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_store import read_active_task_state_raw
+
+    root, paths, _, historical_uuid, historical_task_id, _, _ = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    _write_completed_reuse_active_state(
+        paths, task_id=historical_task_id, task_uuid=historical_uuid
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    proposed = plan.task_reallocations[0]["proposed"]
+    assert isinstance(proposed, dict)
+    new_uuid = str(proposed["task_uuid"])
+    new_task_id = str(proposed["task_id"])
+    apply_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Complete reviewed identity reallocation before active-task repair.",
+    )
+    monkeypatch.setattr(
+        active_task_recovery, "resolve_taskledger_paths", lambda _root: paths
+    )
+
+    repair_plan = repair_active_task(root, action="rebind", target_uuid=new_uuid)
+    assert repair_plan["apply_safe"] is True
+    result = repair_active_task(
+        root,
+        action="rebind",
+        target_uuid=new_uuid,
+        apply=True,
+        plan_id=str(repair_plan["plan_id"]),
+        reason="Explicitly rebind the active pointer to the recovered task.",
+    )
+
+    assert result["status"] == "applied"
+    state = read_active_task_state_raw(paths)
+    assert state is not None
+    assert state.task_id == new_task_id
+    assert state.task_uuid == new_uuid
+
+
+def test_completed_receipt_reallocation_blocks_unattributable_events(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    (
+        _root,
+        paths,
+        _receipt,
+        historical_uuid,
+        _task_id,
+        _inventory,
+        candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    _append_completed_reuse_events(
+        paths, historical_uuid, candidate_task_path, include_ambiguous=True
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS"
+    details = plan.blockers[0]["details"]
+    assert isinstance(details, dict)
+    assert details["event_ids"] == ["evt-reuse-ambiguous"]
+
+
+def test_event_identity_history_rejects_conflicts_and_missing_targets(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from taskledger.domain.models import TaskEvent
+    from taskledger.services.change_tracking import normalize_task_event_identity
+    from taskledger.storage.event_identity_history import (
+        event_attribution_history_path,
+        load_event_identity_attributions,
+    )
+
+    _, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(tmp_path)
+    history_dir = paths.ledger_dir / "_recovery" / "event-identity-history"
+    history_dir.mkdir(parents=True)
+    for transaction_id, task_uuid in (
+        (
+            "0190a5e0-0000-7000-8000-000000000001",
+            "0190a5e0-0000-7000-8000-000000000003",
+        ),
+        (
+            "0190a5e0-0000-7000-8000-000000000002",
+            "0190a5e0-0000-7000-8000-000000000004",
+        ),
+    ):
+        history = {
+            "schema_version": 1,
+            "object_type": "task_event_identity_attribution",
+            "status": "complete",
+            "transaction_id": transaction_id,
+            "plan_id": "a" * 64,
+            "completed_at": "2025-01-03T00:00:00+00:00",
+            "prior_receipt_sha256": "b" * 64,
+            "mappings": [
+                {
+                    "event_id": "evt-conflicting-history",
+                    "task_uuid": task_uuid,
+                    "task_id_at_recovery": "task-0001",
+                    "source_legacy_task_id": "task-0001",
+                    "basis": "before_candidate_creation",
+                }
+            ],
+        }
+        event_attribution_history_path(paths, transaction_id).write_text(
+            json.dumps(history), encoding="utf-8"
+        )
+
+    with pytest.raises(LaunchError) as conflict_error:
+        load_event_identity_attributions(paths)
+    assert conflict_error.value.code == "TASKLEDGER_EVENT_IDENTITY_HISTORY_INVALID"
+
+    event = TaskEvent(
+        event_id="evt-missing-history-target",
+        ts="2025-01-04T00:00:00+00:00",
+        event="task.updated",
+        task_id="task-0001",
+        actor=ActorRef(actor_type="agent", actor_name="fixture"),
+    )
+    missing_target = {
+        "evt-missing-history-target": {
+            "event_id": "evt-missing-history-target",
+            "task_uuid": "0190a5e0-0000-7000-8000-000000000005",
+            "task_id_at_recovery": "task-0001",
+            "source_legacy_task_id": "task-0001",
+            "basis": "before_candidate_creation",
+        }
+    }
+    with pytest.raises(LaunchError) as target_error:
+        normalize_task_event_identity(paths, event, attributions=missing_target)
+    assert target_error.value.code == "TASKLEDGER_EVENT_IDENTITY_HISTORY_INVALID"
+
+
+def test_completed_receipt_reallocation_apply_moves_and_reindexes_complete_bundle(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    import hashlib
+    from uuid import UUID
+
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        validate_completed_mixed_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+    from taskledger.storage.task_identity import scan_task_identity_inventory
+
+    (
+        _root,
+        paths,
+        receipt_bytes,
+        historical_uuid,
+        historical_task_id,
+        inventory_before,
+        candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    event_bytes_before = _append_completed_reuse_events(
+        paths, historical_uuid, candidate_task_path
+    )
+    candidate_root = candidate_task_path.parent
+    payload = candidate_root / "attachments" / "payload.bin"
+    payload.parent.mkdir()
+    payload_bytes = b"complete candidate bundle\x00\xff"
+    payload.write_bytes(payload_bytes)
+    sidecar = candidate_root / "metadata" / "owner.md"
+    sidecar.parent.mkdir()
+    write_markdown_front_matter(
+        sidecar,
+        {"object_type": "plan", "task_id": "task-0001"},
+        "Plan ownership follows its task.",
+    )
+    history_bytes = b"sidecar history remains attached to candidate identity\n"
+    history_path = candidate_root / "history" / "sidecar-history.ndjson"
+    history_path.parent.mkdir()
+    history_path.write_bytes(history_bytes)
+    historical_task_before = (
+        paths.tasks_dir / historical_uuid / "task.md"
+    ).read_bytes()
+
+    plan = plan_mixed_layout_recovery(paths)
+    attribution_by_id = {
+        str(item["event_id"]): item for item in plan.event_attributions
+    }
+    assert (
+        attribution_by_id["evt-reuse-before-candidate"]["basis"]
+        == "before_candidate_creation"
+    )
+    assert (
+        attribution_by_id["evt-reuse-candidate-created"]["basis"]
+        == "reviewed_candidate_boundary"
+    )
+    assert attribution_by_id["evt-reuse-explicit-owner"]["basis"] == "explicit_uuid"
+    action = plan.task_reallocations[0]
+    proposed = action["proposed"]
+    assert isinstance(proposed, dict)
+    new_uuid = str(proposed["task_uuid"])
+    new_task_id = str(proposed["task_id"])
+    assert UUID(new_uuid) > max(UUID(row[1]) for row in inventory_before)
+
+    result = apply_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Reallocate the independently proven later task.",
+    )
+
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    journal = _read_journal(journal_path)
+    assert result["status"] == "complete"
+    assert journal is not None and journal["schema_version"] == 3
+    prior = journal["prior_receipt"]
+    assert isinstance(prior, dict)
+    archive = paths.ledger_dir / str(prior["archive_path"])
+    assert archive.read_bytes() == receipt_bytes
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == prior["sha256"]
+    assert candidate_root == paths.tasks_dir / "task-0001"
+    assert not candidate_root.exists()
+    new_root = paths.tasks_dir / new_uuid
+    assert (new_root / "attachments" / "payload.bin").read_bytes() == payload_bytes
+    moved_history = new_root / "history" / "sidecar-history.ndjson"
+    assert moved_history.read_bytes() == history_bytes
+    task_metadata, _ = read_markdown_front_matter(new_root / "task.md")
+    assert task_metadata["id"] == new_task_id
+    assert task_metadata["task_uuid"] == new_uuid
+    assert "legacy_task_id" not in task_metadata
+    sidecar_metadata, _ = read_markdown_front_matter(new_root / "metadata" / "owner.md")
+    assert sidecar_metadata["task_id"] == new_task_id
+    assert (
+        paths.tasks_dir / historical_uuid / "task.md"
+    ).read_bytes() == historical_task_before
+
+    inventory_after = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in scan_task_identity_inventory(paths).entries
+    )
+    assert inventory_after == plan.inventory_after
+    assert {row[1]: row[0] for row in inventory_before} == {
+        row[1]: row[0] for row in inventory_after if row[1] != new_uuid
+    }
+    validate_completed_mixed_recovery(paths, journal)
+
+    from taskledger.services import change_tracking as change_tracking_service
+    from taskledger.services import monitor as monitor_service
+    from taskledger.services.change_tracking import list_events
+    from taskledger.services.monitor import monitor_snapshot
+    from taskledger.services.task_reports import TaskReportOptions, render_task_report
+
+    monkeypatch.setattr(
+        change_tracking_service, "resolve_taskledger_paths", lambda _root: paths
+    )
+    monkeypatch.setattr(
+        monitor_service, "resolve_taskledger_paths", lambda _root: paths
+    )
+
+    event_history = (
+        paths.ledger_dir
+        / "_recovery"
+        / "event-identity-history"
+        / f"{journal['transaction_id']}.json"
+    )
+    assert event_history.is_file()
+    from taskledger.storage.event_identity_history import (
+        load_event_identity_attributions,
+    )
+
+    invalid_history = event_history.parent / "invalid.json"
+    invalid_history.write_text("{}", encoding="utf-8")
+    with pytest.raises(LaunchError) as error:
+        load_event_identity_attributions(paths)
+    assert error.value.code == "TASKLEDGER_EVENT_IDENTITY_HISTORY_INVALID"
+    invalid_history.unlink()
+    normalized_events = {str(event["event_id"]): event for event in list_events(_root)}
+    assert (
+        normalized_events["evt-reuse-before-candidate"]["task_uuid"] == historical_uuid
+    )
+    assert normalized_events["evt-reuse-candidate-created"]["task_uuid"] == new_uuid
+    assert normalized_events["evt-reuse-explicit-owner"]["task_uuid"] == historical_uuid
+    assert normalized_events["evt-reuse-candidate-created"]["task_id"] == new_task_id
+
+    report_options = TaskReportOptions(preset="archive")
+    candidate_report = render_task_report(_root, new_task_id, options=report_options)
+    historical_report = render_task_report(
+        _root, historical_task_id, options=report_options
+    )
+    assert "task.created" in str(candidate_report["content"])
+    assert "task.cancelled" not in str(candidate_report["content"])
+    assert "task.cancelled" in str(historical_report["content"])
+
+    activity = monitor_snapshot(
+        _root, task_ref=new_task_id, activity_scope="task", max_events=10
+    )["activity"]
+    assert isinstance(activity, list)
+    assert any(item["event"] == "task.created" for item in activity)
+    assert all(item["task_id"] == new_task_id for item in activity)
+    event_bytes_after = {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in sorted(paths.events_dir.glob("*.ndjson"))
+    }
+    assert event_bytes_after == event_bytes_before
+
+
+def test_completed_receipt_reallocation_resumes_after_bundle_move(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    (
+        root,
+        paths,
+        _receipt,
+        historical_uuid,
+        _task_id,
+        _inventory,
+        candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    event_bytes_before = _append_completed_reuse_events(
+        paths, historical_uuid, candidate_task_path
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    action = plan.task_reallocations[0]
+    proposed = action["proposed"]
+    assert isinstance(proposed, dict)
+    destination = paths.ledger_dir / str(proposed["path"])
+    task_directory_journal, write_journal = _interrupt_after_reallocation_move(
+        monkeypatch
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt after moving the candidate bundle.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    prepared = _read_journal(journal_path)
+    assert prepared is not None and prepared["status"] == "prepared"
+    assert not candidate_task_path.parent.exists()
+    assert (destination / "task.md").is_file()
+    result = resume_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Resume the moved candidate bundle."
+    )
+    assert result["status"] == "complete"
+    completed = _read_journal(journal_path)
+    assert completed is not None and completed["status"] == "complete"
+    event_bytes_after = {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in sorted(paths.events_dir.glob("*.ndjson"))
+    }
+    assert event_bytes_after == event_bytes_before
+    from taskledger.services import change_tracking as change_tracking_service
+    from taskledger.services.change_tracking import list_events
+
+    monkeypatch.setattr(
+        change_tracking_service, "resolve_taskledger_paths", lambda _root: paths
+    )
+
+    resumed_events = {event["event_id"]: event for event in list_events(root)}
+    assert (
+        resumed_events["evt-reuse-candidate-created"]["task_uuid"]
+        == proposed["task_uuid"]
+    )
+
+
+def test_completed_receipt_reallocation_rollback_restores_exact_source_and_receipt(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        rollback_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+    from taskledger.storage.task_identity import simulate_task_identity_inventory
+
+    (
+        _root,
+        paths,
+        receipt_bytes,
+        historical_uuid,
+        _task_id,
+        inventory_before,
+        candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    event_bytes_before = _append_completed_reuse_events(
+        paths, historical_uuid, candidate_task_path
+    )
+    candidate_root = candidate_task_path.parent
+    candidate_snapshot = {
+        relative: contents
+        for relative, contents in _file_snapshot(paths).items()
+        if relative.startswith("tasks/task-0001/")
+    }
+    plan = plan_mixed_layout_recovery(paths)
+    task_directory_journal, write_journal = _interrupt_after_reallocation_move(
+        monkeypatch
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt before transaction completion.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    result = rollback_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Restore the candidate's original identity."
+    )
+
+    assert result["status"] == "rolled_back"
+    event_bytes_after = {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in sorted(paths.events_dir.glob("*.ndjson"))
+    }
+    assert event_bytes_after == event_bytes_before
+    history_path = (
+        paths.ledger_dir
+        / "_recovery"
+        / "event-identity-history"
+        / f"{result['transaction_id']}.json"
+    )
+    assert not history_path.exists()
+    assert candidate_root.is_dir()
+    proposed = plan.task_reallocations[0]["proposed"]
+    assert isinstance(proposed, dict)
+    assert not (paths.tasks_dir / str(proposed["task_uuid"])).exists()
+    restored_snapshot = {
+        relative: contents
+        for relative, contents in _file_snapshot(paths).items()
+        if relative.startswith("tasks/task-0001/")
+    }
+    assert restored_snapshot == candidate_snapshot
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    assert receipt_path.read_bytes() == receipt_bytes
+    restored_inventory = tuple(
+        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
+        for entry in simulate_task_identity_inventory(
+            paths, excluded_paths=(candidate_root,), reallocated=()
+        ).entries
+    )
+    assert restored_inventory == inventory_before
+    with pytest.raises(LaunchError, match="multiple authoritative sources"):
+        scan_task_identity_inventory(paths)
+    assert _read_journal(receipt_path)["schema_version"] == 1
+
+
+def test_completed_receipt_reallocation_resumes_after_metadata_write(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    move_bundle = mixed_layout_journal._move_reallocated_bundle
+
+    def interrupt_before_move(_paths, _item):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        mixed_layout_journal, "_move_reallocated_bundle", interrupt_before_move
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt after writing identity metadata.",
+        )
+    monkeypatch.setattr(mixed_layout_journal, "_move_reallocated_bundle", move_bundle)
+
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    prepared = _read_journal(journal_path)
+    assert prepared is not None and prepared["status"] == "prepared"
+    assert candidate_task_path.parent.is_dir()
+    result = resume_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Resume after identity metadata was written.",
+    )
+    assert result["status"] == "complete"
+
+
+def test_completed_receipt_reallocation_rollback_before_metadata_write_is_exact(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        rollback_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, receipt_bytes, _uuid, _task_id, _inventory, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    candidate_root = candidate_task_path.parent
+    task_before = candidate_task_path.read_bytes()
+    plan = plan_mixed_layout_recovery(paths)
+    apply_metadata = mixed_layout_journal._apply_reallocation_metadata
+
+    def interrupt_before_metadata(_paths, _item):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        mixed_layout_journal, "_apply_reallocation_metadata", interrupt_before_metadata
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt before metadata mutation.",
+        )
+    monkeypatch.setattr(
+        mixed_layout_journal, "_apply_reallocation_metadata", apply_metadata
+    )
+
+    result = rollback_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Roll back before metadata mutation."
+    )
+    assert result["status"] == "rolled_back"
+    assert candidate_task_path.read_bytes() == task_before
+    assert candidate_root.is_dir()
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    assert receipt_path.read_bytes() == receipt_bytes
+
+
+def test_completed_receipt_reallocation_failed_rollback_remains_recoverable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        rollback_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths, receipt_bytes, _uuid, _task_id, _inventory, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    candidate_task_before = candidate_task_path.read_bytes()
+    plan = plan_mixed_layout_recovery(paths)
+    task_directory_journal, write_journal = _interrupt_after_reallocation_move(
+        monkeypatch
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt after moving the candidate bundle.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    restore_receipt = mixed_layout_journal._restore_predecessor_receipt
+
+    def fail_receipt_restore(_paths, _journal_path, _journal):
+        raise LaunchError("Injected exact-receipt restoration failure.")
+
+    monkeypatch.setattr(
+        mixed_layout_journal, "_restore_predecessor_receipt", fail_receipt_restore
+    )
+    with pytest.raises(LaunchError, match="rollback is incomplete"):
+        rollback_mixed_layout_recovery(
+            paths, plan_id=plan.plan_id, reason="Exercise visible incomplete rollback."
+        )
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    incomplete = _read_journal(journal_path)
+    assert incomplete is not None and incomplete["status"] == "rollback_incomplete"
+    monkeypatch.setattr(
+        mixed_layout_journal, "_restore_predecessor_receipt", restore_receipt
+    )
+
+    result = rollback_mixed_layout_recovery(
+        paths,
+        plan_id=plan.plan_id,
+        reason="Retry exact predecessor receipt restoration.",
+    )
+    assert result["status"] == "rolled_back"
+    assert candidate_task_path.read_bytes() == candidate_task_before
+    assert journal_path.read_bytes() == receipt_bytes
+
+
+def test_completed_receipt_reallocation_requires_reviewed_plan_and_reason(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, receipt_bytes, _uuid, _task_id, _inventory, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    candidate_bytes = candidate_task_path.read_bytes()
+    plan = plan_mixed_layout_recovery(paths)
+
+    with pytest.raises(LaunchError, match="non-empty reason"):
+        apply_mixed_layout_recovery(paths, plan_id=plan.plan_id, reason="  ")
+    with pytest.raises(LaunchError) as changed:
+        apply_mixed_layout_recovery(
+            paths, plan_id="0" * 64, reason="Reject an unreviewed plan ID."
+        )
+
+    assert changed.value.code == "TASKLEDGER_REPAIR_PLAN_CHANGED"
+    assert candidate_task_path.read_bytes() == candidate_bytes
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    assert receipt_path.read_bytes() == receipt_bytes
+
+
+def test_completed_receipt_reallocation_never_overwrites_destination(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, receipt_bytes, _uuid, _task_id, _inventory, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    candidate_bytes = candidate_task_path.read_bytes()
+    plan = plan_mixed_layout_recovery(paths)
+    proposed = plan.task_reallocations[0]["proposed"]
+    assert isinstance(proposed, dict)
+    destination = paths.ledger_dir / str(proposed["path"])
+    destination.mkdir()
+    sentinel = destination / "sentinel"
+    sentinel.write_bytes(b"existing destination")
+
+    with pytest.raises(LaunchError):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Do not overwrite a newly occupied destination.",
+        )
+
+    assert sentinel.read_bytes() == b"existing destination"
+    assert candidate_task_path.read_bytes() == candidate_bytes
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    assert receipt_path.read_bytes() == receipt_bytes
+
+
+def test_completed_receipt_reallocation_plan_blocks_active_locks(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    (
+        _root,
+        paths,
+        receipt_bytes,
+        historical_uuid,
+        _task_id,
+        _inventory,
+        candidate_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path)
+    candidate_before = candidate_path.read_bytes()
+    write_lock(
+        paths.tasks_dir / historical_uuid / "lock.yaml",
+        TaskLock(
+            lock_id="lock-active-reallocation",
+            task_id="task-0001",
+            stage="implementing",
+            run_id="run-0001",
+            created_at="2025-01-01T10:00:00+00:00",
+            expires_at="2099-01-01T00:00:00+00:00",
+            reason="Protect the historical task during reallocation.",
+            holder=ActorRef.from_dict(
+                {
+                    "actor_type": "agent",
+                    "actor_name": "reallocation-test",
+                    "host": "remote-host",
+                    "pid": 123,
+                }
+            ),
+        ),
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+    assert plan.apply_safe is False
+    assert "lock" in str(plan.blockers[0]["message"]).lower()
+    assert candidate_path.read_bytes() == candidate_before
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    assert receipt_path.read_bytes() == receipt_bytes
+
+
+def test_completed_receipt_reallocation_plan_blocks_git_conflicts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import task_directory_migration
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, candidate_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+
+    def reject_git_conflicts(_workspace_root: Path) -> None:
+        raise LaunchError("Unresolved Git merge conflicts.")
+
+    monkeypatch.setattr(
+        task_directory_migration, "_assert_no_unmerged_git_paths", reject_git_conflicts
+    )
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert "Git" in str(plan.blockers[0]["message"])
+    assert candidate_path.is_file()
+
+
+def test_schema3_reallocation_journal_rejects_unsafe_metadata_paths(
+    tmp_path: Path,
+) -> None:
+    import base64
+    import json
+
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    apply_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Create a schema-3 journal for validation."
+    )
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    journal = json.loads(journal_path.read_bytes())
+    action = journal["task_reallocations"][0]
+    edited_files = json.loads(
+        base64.b64decode(action["edited_files_base64"], validate=True)
+    )
+    edited_files[0]["path"] = "../../outside.md"
+    action["edited_files_base64"] = base64.b64encode(
+        json.dumps(edited_files, sort_keys=True, separators=(",", ":")).encode()
+    ).decode("ascii")
+    journal_path.write_text(json.dumps(journal), encoding="utf-8")
+
+    with pytest.raises(LaunchError, match="edited-file evidence is invalid"):
+        _read_journal(journal_path)
+
+
+def test_completed_receipt_reallocation_retries_after_receipt_restore_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        rollback_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths, receipt_bytes, _uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    task_directory_journal, write_journal = _interrupt_after_reallocation_move(
+        monkeypatch
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt after moving the candidate bundle.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    write_text = mixed_layout_journal.atomic_write_text
+
+    def fail_receipt_write(path, text) -> None:
+        if path == journal_path:
+            raise OSError("Injected receipt restore failure.")
+        write_text(path, text)
+
+    monkeypatch.setattr(mixed_layout_journal, "atomic_write_text", fail_receipt_write)
+    with pytest.raises(LaunchError, match="rollback is incomplete"):
+        rollback_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Fail after archiving the rollback journal.",
+        )
+    monkeypatch.setattr(mixed_layout_journal, "atomic_write_text", write_text)
+
+    incomplete = _read_journal(journal_path)
+    assert incomplete is not None
+    transaction_archive = (
+        paths.ledger_dir
+        / "_recovery"
+        / "mixed-layout-journals"
+        / f"{incomplete['transaction_id']}.json"
+    )
+    assert transaction_archive.is_file()
+
+    result = rollback_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Retry with an updated rollback reason."
+    )
+    assert result["status"] == "rolled_back"
+    assert journal_path.read_bytes() == receipt_bytes
+
+
+def test_completed_receipt_reuse_is_reported_as_mixed_by_layout_inspection(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.task_layout import inspect_ledger_task_directory_layout
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+
+    inspection = inspect_ledger_task_directory_layout(paths, declared_version=6)
+
+    assert inspection.kind == "mixed"
+    assert inspection.invalid_entries == ()
+    assert inspection.repairable is True
+    assert inspection.recovery_plan is not None
+    assert inspection.recovery_plan["recovery_mode"] == "completed_receipt_reallocation"
+
+
+def test_completed_receipt_reuse_blocks_stale_copy(tmp_path: Path) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path, stale_copy=True)
+    )
+    before_files = _file_snapshot(paths)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REUSED_TASK_ID_STALE_COPY"
+    assert _file_snapshot(paths) == before_files
+
+
+def test_completed_receipt_reuse_blocks_candidate_before_receipt_boundary(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, receipt_bytes, _uuid, _task_id, _inventory, candidate_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    completed_at = json.loads(receipt_bytes)["completed_at"]
+    metadata, body = read_markdown_front_matter(candidate_path)
+    metadata["created_at"] = completed_at
+    write_markdown_front_matter(candidate_path, metadata, body)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REUSED_TASK_ID_STALE_COPY"
+
+
+def test_completed_receipt_reuse_blocks_missing_receipt_boundary(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt.pop("completed_at")
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REUSED_TASK_ID_PROVENANCE_INCOMPLETE"
+
+
+def test_completed_receipt_reuse_blocks_additional_uuid_alias_claimant(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    _add_native_uuid_task(
+        paths,
+        "0190a5e0-0000-7000-8000-000000000002",
+        legacy_task_id="task-0001",
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH"
+
+
+def test_completed_receipt_reuse_blocks_malformed_candidate_metadata(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, candidate_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    metadata, body = read_markdown_front_matter(candidate_path)
+    metadata["id"] = "task-0002"
+    write_markdown_front_matter(candidate_path, metadata, body)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REUSED_TASK_ID_METADATA_INVALID"
+
+
+def test_completed_receipt_reuse_blocks_candidate_claiming_foreign_uuid(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, candidate_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    metadata, body = read_markdown_front_matter(candidate_path)
+    metadata["task_uuid"] = "0190a5e0-0000-7000-8000-000000000002"
+    write_markdown_front_matter(candidate_path, metadata, body)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers[0]["code"] == "TASKLEDGER_REUSED_TASK_ID_METADATA_INVALID"
+
+
+def test_completed_receipt_reuse_blocks_missing_historical_destination(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, historical_uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    shutil.rmtree(paths.tasks_dir / historical_uuid)
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers
+
+
+def test_completed_receipt_reuse_blocks_wrong_historical_uuid_in_receipt(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    wrong_uuid = "0190a5e0-0000-7000-8000-000000000002"
+    receipt["task_renames"][0]["task_uuid"] = wrong_uuid
+    receipt["task_renames"][0]["new"] = f"tasks/{wrong_uuid}"
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert plan.blockers
+
+
+def test_completed_receipt_reuse_blocks_proposed_uuid_collision(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from uuid import UUID
+
+    from taskledger.storage import mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _receipt, historical_uuid, _task_id, _inventory, _candidate = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    before_files = _file_snapshot(paths)
+    monkeypatch.setattr(
+        mixed_layout_recovery,
+        "deterministic_reallocated_task_uuid",
+        lambda **_kwargs: UUID(historical_uuid),
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    assert plan.apply_safe is False
+    assert _file_snapshot(paths) == before_files
 
 
 def test_mixed_layout_plan_is_read_only_and_uses_complete_identity_inventory(
@@ -1694,6 +3168,18 @@ def _canonical_cli_project(root: Path) -> tuple[Path, TaskledgerStoragePaths]:
     return root, resolve_taskledger_paths(root)
 
 
+def _isolate_completed_reuse_cli_paths(
+    monkeypatch: pytest.MonkeyPatch, paths: TaskledgerStoragePaths
+) -> None:
+    from taskledger.storage import task_store
+
+    monkeypatch.setattr(
+        task_store,
+        "taskledger_paths_for_ledger_ref",
+        lambda _context, _ledger_ref: paths,
+    )
+
+
 def _invoke_migrate_json(root: Path, *args: str) -> tuple[int, dict[str, object], str]:
     import json
 
@@ -1705,6 +3191,310 @@ def _invoke_migrate_json(root: Path, *args: str) -> tuple[int, dict[str, object]
     payload = json.loads(result.stdout)
     assert isinstance(payload, dict)
     return result.exit_code, payload, result.stdout
+
+
+def _internal_recovery_plan_from_migrate_plan(
+    payload: dict[str, object],
+) -> dict[str, object]:
+    migration = payload["result"]
+    assert isinstance(migration, dict)
+    target = migration["target"]
+    assert isinstance(target, dict)
+    internal = target["internal_layout"]
+    assert isinstance(internal, dict)
+    ledgers = internal["ledgers"]
+    assert isinstance(ledgers, list) and len(ledgers) == 1
+    recovery_plan = ledgers[0]["recovery_plan"]
+    assert isinstance(recovery_plan, dict)
+    return recovery_plan
+
+
+def test_migrate_plan_exposes_completed_receipt_reallocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from taskledger.cli import app
+
+    root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
+        tmp_path, canonical_cli=True
+    )
+    _isolate_completed_reuse_cli_paths(monkeypatch, paths)
+    before = _file_snapshot(paths)
+
+    exit_code, payload, output = _invoke_migrate_json(root, "plan")
+
+    assert exit_code == 0, output
+    recovery_plan = _internal_recovery_plan_from_migrate_plan(payload)
+    assert recovery_plan["recovery_mode"] == "completed_receipt_reallocation"
+    reallocations = recovery_plan["task_reallocations"]
+    assert isinstance(reallocations, list) and len(reallocations) == 1
+    action = next(
+        item
+        for item in recovery_plan["actions"]
+        if item["action"] == "reallocate_task_identity"
+    )
+    proposed = action["proposed"]
+    assert isinstance(proposed, dict)
+    human = CliRunner().invoke(
+        app,
+        ["--root", str(root), "migrate", "recover", "--ledger-ref", "main"],
+    )
+    assert human.exit_code == 0, human.stdout
+    assert (
+        f"reallocate_task_identity: tasks/task-0001 (task-0001) -> "
+        f"{proposed['path']} ({proposed['task_id']})"
+    ) in human.stdout
+    assert _file_snapshot(paths) == before
+
+
+def test_migrate_plan_exposes_event_attributions_and_prior_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    root, paths, receipt, historical_uuid, _, _, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path, canonical_cli=True)
+    )
+    _isolate_completed_reuse_cli_paths(monkeypatch, paths)
+    event_bytes = _append_completed_reuse_events(
+        paths, historical_uuid, candidate_task_path
+    )
+    before = _file_snapshot(paths)
+
+    exit_code, payload, output = _invoke_migrate_json(root, "plan")
+
+    assert exit_code == 0, output
+    recovery_plan = _internal_recovery_plan_from_migrate_plan(payload)
+    attributions = recovery_plan["event_attributions"]
+    assert isinstance(attributions, list) and len(attributions) == 3
+    prior_receipt = recovery_plan["prior_receipt"]
+    assert isinstance(prior_receipt, dict)
+    assert prior_receipt["path"] == "task-directory-migration-v5-to-v6.json"
+    assert prior_receipt["sha256"] == hashlib.sha256(receipt).hexdigest()
+    assert _file_snapshot(paths) == before
+    assert {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.glob("*.ndjson")
+    } == event_bytes
+
+
+def test_migrate_recover_applies_only_reviewed_reallocation_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, paths, _, historical_uuid, _, _, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path, canonical_cli=True)
+    )
+    _isolate_completed_reuse_cli_paths(monkeypatch, paths)
+    event_bytes = _append_completed_reuse_events(
+        paths, historical_uuid, candidate_task_path
+    )
+    plan_exit, plan_payload, plan_output = _invoke_migrate_json(
+        root, "recover", "--ledger-ref", "main"
+    )
+    assert plan_exit == 0, plan_output
+    reviewed = plan_payload["result"]
+    assert isinstance(reviewed, dict)
+    plan_id = reviewed["plan_id"]
+    assert isinstance(plan_id, str)
+
+    apply_exit, apply_payload, apply_output = _invoke_migrate_json(
+        root,
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--action",
+        "apply",
+        "--plan-id",
+        plan_id,
+        "--reason",
+        "Reviewed completed-receipt identity reallocation",
+    )
+
+    assert apply_exit == 0, apply_output
+    assert apply_payload["ok"] is True
+    result = apply_payload["result"]
+    assert isinstance(result, dict)
+    assert result["result"]["status"] == "complete"
+    assert {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.glob("*.ndjson")
+    } == event_bytes
+
+
+def test_migrate_apply_does_not_auto_apply_identity_reallocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
+        tmp_path, canonical_cli=True
+    )
+    _isolate_completed_reuse_cli_paths(monkeypatch, paths)
+    before = _file_snapshot(paths)
+
+    exit_code, payload, _ = _invoke_migrate_json(root, "apply")
+
+    assert exit_code != 0
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+    assert _file_snapshot(paths) == before
+
+
+def test_migrate_recover_resume_and_rollback_remain_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from taskledger.storage import task_store
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    real_paths_for_ledger_ref = task_store.taskledger_paths_for_ledger_ref
+
+    def interrupted_case(root_dir: Path) -> tuple[Path, TaskledgerStoragePaths]:
+        monkeypatch.setattr(
+            task_store, "taskledger_paths_for_ledger_ref", real_paths_for_ledger_ref
+        )
+        root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
+            root_dir, canonical_cli=True
+        )
+        plan = plan_mixed_layout_recovery(paths)
+        journal_module, write_journal = _interrupt_after_reallocation_move(monkeypatch)
+        with pytest.raises(KeyboardInterrupt):
+            apply_mixed_layout_recovery(
+                paths,
+                plan_id=plan.plan_id,
+                reason="Interrupt a disposable reviewed reallocation.",
+            )
+        monkeypatch.setattr(journal_module, "_write_journal", write_journal)
+        _isolate_completed_reuse_cli_paths(monkeypatch, paths)
+        return root, paths
+
+    resume_root, resume_paths = interrupted_case(tmp_path / "resume")
+    resume_exit, resume_payload, resume_output = _invoke_migrate_json(
+        resume_root, "recover", "--ledger-ref", "main"
+    )
+    assert resume_exit == 0, resume_output
+    resume_plan = resume_payload["result"]
+    assert isinstance(resume_plan, dict)
+    resume_actions = resume_plan["available_actions"]
+    assert isinstance(resume_actions, list)
+    assert {"resume", "rollback"}.issubset(resume_actions)
+    resume_result = _invoke_migrate_json(
+        resume_root,
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--action",
+        "resume",
+        "--plan-id",
+        str(resume_plan["plan_id"]),
+        "--reason",
+        "Resume the interrupted disposable reallocation",
+    )
+    assert resume_result[0] == 0, resume_result[2]
+    assert resume_result[1]["result"]["result"]["status"] == "complete"
+    journal_path = resume_paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    assert journal_path.is_file()
+
+    rollback_root, _ = interrupted_case(tmp_path / "rollback")
+    rollback_exit, rollback_payload, rollback_output = _invoke_migrate_json(
+        rollback_root, "recover", "--ledger-ref", "main"
+    )
+    assert rollback_exit == 0, rollback_output
+    rollback_plan = rollback_payload["result"]
+    assert isinstance(rollback_plan, dict)
+    rollback_result = _invoke_migrate_json(
+        rollback_root,
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--action",
+        "rollback",
+        "--plan-id",
+        str(rollback_plan["plan_id"]),
+        "--reason",
+        "Roll back the interrupted disposable reallocation",
+    )
+    assert rollback_result[0] == 0, rollback_result[2]
+    assert rollback_result[1]["result"]["result"]["status"] == "rolled_back"
+
+
+def _doctor_completed_reuse_diagnostic(
+    root: Path,
+    paths: TaskledgerStoragePaths,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[dict[str, object], dict[str, object]]:
+    from taskledger.services.doctor import inspect_schema
+
+    _isolate_completed_reuse_cli_paths(monkeypatch, paths)
+    result = inspect_schema(root)
+    diagnostics = result["diagnostics"]
+    assert isinstance(diagnostics, list)
+    diagnostic = next(
+        item
+        for item in diagnostics
+        if isinstance(item, dict)
+        and str(item.get("code", "")).startswith(
+            ("TASK_DIRECTORY", "TASKLEDGER_REUSED_TASK_ID")
+        )
+    )
+    return result, diagnostic
+
+
+def test_doctor_reports_reallocation_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
+        tmp_path, canonical_cli=True
+    )
+
+    result, diagnostic = _doctor_completed_reuse_diagnostic(root, paths, monkeypatch)
+
+    assert result["healthy"] is False
+    assert diagnostic["code"] == "TASK_DIRECTORY_MIXED_LAYOUT_JOURNAL_MISSING"
+    remediation = diagnostic["remediation"]
+    assert any(
+        "migrate recover --ledger-ref main --action apply" in item
+        for item in remediation
+    )
+
+
+def test_doctor_reports_stale_copy_blocker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
+        tmp_path, stale_copy=True, canonical_cli=True
+    )
+
+    _, diagnostic = _doctor_completed_reuse_diagnostic(root, paths, monkeypatch)
+
+    assert diagnostic["code"] == "TASKLEDGER_REUSED_TASK_ID_STALE_COPY"
+
+
+def test_doctor_reports_event_ambiguity_blocker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, paths, _, historical_uuid, _, _, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path, canonical_cli=True)
+    )
+    _append_completed_reuse_events(
+        paths, historical_uuid, candidate_task_path, include_ambiguous=True
+    )
+
+    _, diagnostic = _doctor_completed_reuse_diagnostic(root, paths, monkeypatch)
+
+    assert diagnostic["code"] == "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS"
+
+
+def test_doctor_reports_active_pointer_ambiguity_blocker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
+        tmp_path, canonical_cli=True
+    )
+    _write_completed_reuse_active_state(paths, task_id="task-0001")
+
+    _, diagnostic = _doctor_completed_reuse_diagnostic(root, paths, monkeypatch)
+
+    assert diagnostic["code"] == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS"
 
 
 def test_migrate_plan_and_recover_review_mixed_layout_without_bypassing_plan(

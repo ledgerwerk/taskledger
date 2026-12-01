@@ -14,6 +14,7 @@ from filelock import FileLock
 
 from taskledger.domain.models import DependencyRequirement, TaskRecord
 from taskledger.errors import LaunchError
+from taskledger.ids import parse_uuid7
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.frontmatter import (
     read_markdown_front_matter,
@@ -152,6 +153,28 @@ def migrate_v5_task_directories_to_uuidv7(workspace_root: Path) -> None:
                         details={"ledger": inspection.to_dict()},
                     )
                 plan_id = plan.get("plan_id")
+                if plan.get("recovery_mode") == "completed_receipt_reallocation":
+                    raise LaunchError(
+                        "Completed-receipt identity reallocation requires explicit "
+                        "reviewed recovery; migrate apply will not approve "
+                        "it automatically.",
+                        code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                        details={
+                            "ledger_ref": ledger_ref,
+                            "plan_id": plan.get("plan_id"),
+                            "recovery_mode": plan.get("recovery_mode"),
+                        },
+                        remediation=[
+                            (
+                                "Run `taskledger migrate plan` and review "
+                                "the reallocation action."
+                            ),
+                            (
+                                "Run `taskledger migrate recover --action apply` with "
+                                "the exact plan ID and a reason."
+                            ),
+                        ],
+                    )
                 if not isinstance(plan_id, str):
                     raise LaunchError(
                         f"Ledger {ledger_ref} has no proven mixed-recovery plan.",
@@ -846,6 +869,253 @@ def _validate_completed_migration(
         require_relation_uuids=journal.get("relation_backfill_version") == 1,
         allow_legacy_tombstones=True,
     )
+
+
+def _validate_completed_receipt_header(journal: dict[str, object]) -> None:
+    if (
+        journal.get("schema_version") != 1
+        or journal.get("object_type") != "task_directory_migration"
+        or journal.get("from_layout") != 5
+        or journal.get("to_layout") != 6
+        or journal.get("status") != "complete"
+    ):
+        raise LaunchError(
+            "Completed-receipt provenance requires a complete schema-1 "
+            "v5-to-v6 receipt."
+        )
+
+
+def _validate_receipt_task_row(
+    paths: TaskledgerStoragePaths,
+    item: dict[str, object],
+    receipt_aliases: set[str],
+    expected_uuid_by_alias: dict[str, str],
+) -> dict[str, object] | None:
+    legacy_id = item.get("legacy_task_id")
+    task_uuid = item.get("task_uuid")
+    if (
+        not isinstance(legacy_id, str)
+        or not isinstance(task_uuid, str)
+        or item.get("old") != f"tasks/{legacy_id}"
+        or item.get("new") != f"tasks/{task_uuid}"
+        or not _is_uuid_directory_name(task_uuid)
+    ):
+        raise LaunchError(
+            "Completed migration receipt has invalid task provenance.",
+            code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+        )
+    _parse_legacy_id(legacy_id, Path(legacy_id))
+    if legacy_id in receipt_aliases or task_uuid in expected_uuid_by_alias.values():
+        raise LaunchError(
+            "Completed migration receipt has conflicting task provenance.",
+            code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+        )
+    receipt_aliases.add(legacy_id)
+    expected_uuid_by_alias[legacy_id] = task_uuid
+
+    source = paths.ledger_dir / str(item["old"])
+    destination = paths.ledger_dir / str(item["new"])
+    if destination.is_symlink() or not destination.is_dir():
+        raise LaunchError(
+            f"Completed migration receipt owner is missing or unsafe: {destination}.",
+            code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+        )
+    task_path = destination / "task.md"
+    if task_path.is_symlink() or not task_path.is_file():
+        raise LaunchError(
+            f"Completed migration receipt owner has no regular task.md: {task_path}.",
+            code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+        )
+    try:
+        metadata, _ = _read_task_metadata(task_path)
+        TaskRecord.from_dict(metadata)
+    except (LaunchError, KeyError, TypeError, ValueError) as exc:
+        raise LaunchError(
+            f"Completed migration receipt owner record is invalid: {task_path}.",
+            code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+        ) from exc
+    if (
+        metadata.get("object_type") != "task"
+        or metadata.get("id") != legacy_id
+        or (
+            metadata.get("task_uuid") is not None
+            and metadata.get("task_uuid") != task_uuid
+        )
+        or (
+            metadata.get("legacy_task_id") is not None
+            and metadata.get("legacy_task_id") != legacy_id
+        )
+    ):
+        raise LaunchError(
+            f"Completed migration receipt disagrees with historical owner {task_path}.",
+            code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+        )
+    if source.is_symlink() or (source.exists() and not source.is_dir()):
+        raise LaunchError(
+            f"Reappeared task source is unsafe: {source}.",
+            code="TASKLEDGER_REUSED_TASK_ID_METADATA_INVALID",
+        )
+    if not source.exists():
+        return None
+    return {
+        "old": str(item["old"]),
+        "new": str(item["new"]),
+        "legacy_task_id": legacy_id,
+        "task_uuid": task_uuid,
+        "historical_path": destination,
+        "candidate_path": source,
+        "historical_metadata": metadata,
+        "historical_task_path": task_path,
+    }
+
+
+def _validate_receipt_tombstones(
+    paths: TaskledgerStoragePaths, journal: dict[str, object]
+) -> None:
+    from taskledger.storage.task_identity import _scan_identity_tombstones
+
+    tombstones_dir = paths.ledger_dir / "tombstones"
+    if tombstones_dir.exists():
+        for entry in tombstones_dir.iterdir():
+            if entry.name.startswith("task-"):
+                raise LaunchError(
+                    "Completed-receipt reuse does not accept reappeared legacy "
+                    f"tombstones: {entry}.",
+                    code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+                )
+
+    for item in _journal_list(journal, "tombstone_renames"):
+        source = paths.ledger_dir / str(item["old"])
+        destination = paths.ledger_dir / str(item["new"])
+        if (
+            source.exists()
+            or source.is_symlink()
+            or destination.is_symlink()
+            or not destination.is_file()
+        ):
+            raise LaunchError(
+                "Completed migration receipt disagrees with tombstone paths: "
+                f"{source}, {destination}.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+            )
+        document = _read_toml(destination)
+        if document.get("task_uuid") != item.get("task_uuid") or document.get(
+            "legacy_task_id"
+        ) != item.get("legacy_task_id"):
+            raise LaunchError(
+                f"Completed migration receipt disagrees with {destination}.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+            )
+
+    for item in _journal_list(journal, "reservation_creates"):
+        destination = paths.ledger_dir / str(item["new"])
+        if destination.is_symlink() or not destination.is_file():
+            raise LaunchError(
+                f"Completed migration is missing gap tombstone {destination}.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+            )
+        document = _read_toml(destination)
+        if document.get("task_uuid") != item.get("task_uuid") or document.get(
+            "legacy_task_id"
+        ) != item.get("legacy_task_id"):
+            raise LaunchError(
+                f"Completed migration receipt disagrees with {destination}.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+            )
+
+    _scan_identity_tombstones(paths)
+
+
+def _validate_receipt_alias_owners(
+    paths: TaskledgerStoragePaths, expected_uuid_by_alias: dict[str, str]
+) -> None:
+    from taskledger.storage.task_identity import (
+        _persisted_legacy_task_id,
+        _scan_identity_tombstones,
+    )
+
+    uuid_claims: dict[str, list[Path]] = {}
+    for entry in sorted(
+        paths.tasks_dir.iterdir(), key=lambda candidate: candidate.name
+    ):
+        if not _is_uuid_directory_name(entry.name):
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            raise LaunchError(
+                f"Unsafe UUID task source in completed-receipt recovery: {entry}."
+            )
+        task_path = entry / "task.md"
+        if task_path.is_symlink():
+            raise LaunchError(f"UUID task record is a symlink: {task_path}.")
+        if not task_path.exists():
+            continue
+        if not task_path.is_file():
+            raise LaunchError(f"UUID task record is not a regular file: {task_path}.")
+        metadata, _ = _read_task_metadata(task_path)
+        if metadata.get("object_type") != "task":
+            raise LaunchError(f"UUID task record has invalid object_type: {task_path}.")
+        task_uuid = parse_uuid7(entry.name)
+        assert task_uuid
+        legacy_id = _persisted_legacy_task_id(
+            metadata, task_uuid=task_uuid, task_path=task_path
+        )
+        if legacy_id is not None:
+            uuid_claims.setdefault(legacy_id, []).append(entry)
+
+    tombstone_sources = _scan_identity_tombstones(paths)
+    for alias, historical_uuid in expected_uuid_by_alias.items():
+        claims = uuid_claims.get(alias, [])
+        expected_owner = paths.tasks_dir / historical_uuid
+        if claims != [expected_owner]:
+            raise LaunchError(
+                f"Completed migration receipt does not prove a unique UUID owner "
+                f"for {alias}.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+                details={
+                    "legacy_task_id": alias,
+                    "uuid_claims": [str(path) for path in claims],
+                },
+            )
+        if any(source.legacy_task_id == alias for source in tombstone_sources):
+            raise LaunchError(
+                f"A tombstone also claims completed migration alias {alias}.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+            )
+
+
+def inspect_completed_migration_provenance(
+    paths: TaskledgerStoragePaths, journal: dict[str, object]
+) -> tuple[dict[str, object], ...]:
+    """Validate historical receipt owners while identifying reappeared sources."""
+    _validate_completed_receipt_header(journal)
+    candidates = []
+    receipt_aliases: set[str] = set()
+    expected_uuid_by_alias: dict[str, str] = {}
+    for item in _journal_list(journal, "task_renames"):
+        candidate = _validate_receipt_task_row(
+            paths, item, receipt_aliases, expected_uuid_by_alias
+        )
+        if candidate is not None:
+            candidates.append(candidate)
+    if not candidates:
+        raise LaunchError(
+            "Completed receipt has no reappeared task sources to classify.",
+            code="TASKLEDGER_REUSED_TASK_ID_PROVENANCE_INCOMPLETE",
+        )
+    for entry in sorted(
+        paths.tasks_dir.iterdir(), key=lambda candidate: candidate.name
+    ):
+        if entry.name.startswith("task-"):
+            _parse_legacy_id(entry.name, entry)
+            if entry.name not in receipt_aliases:
+                raise LaunchError(
+                    f"Reappeared numeric task source is not in the completed receipt: "
+                    f"{entry}.",
+                    code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+                )
+    _validate_receipt_tombstones(paths, journal)
+    _validate_receipt_alias_owners(paths, expected_uuid_by_alias)
+    return tuple(candidates)
 
 
 def _mark_indexes_dirty(paths: TaskledgerStoragePaths) -> None:

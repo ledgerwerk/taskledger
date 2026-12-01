@@ -179,6 +179,7 @@ def _inspect_migration_journal(
         _JOURNAL_NAME,
         _read_journal,
         _validate_completed_migration,
+        inspect_completed_migration_provenance,
     )
 
     journal_path = paths.ledger_dir / _JOURNAL_NAME
@@ -200,8 +201,14 @@ def _inspect_migration_journal(
     if journal_status == "complete":
         try:
             _validate_completed_migration(paths, journal)
-        except LaunchError as exc:
-            invalid_entries.append(str(exc))
+        except LaunchError as strict_error:
+            if journal.get("schema_version") == 1:
+                try:
+                    inspect_completed_migration_provenance(paths, journal)
+                except LaunchError as provenance_error:
+                    invalid_entries.append(str(provenance_error))
+            else:
+                invalid_entries.append(str(strict_error))
     return journal_status, journal_path, invalid_entries, journal
 
 
@@ -406,7 +413,14 @@ def inspect_ledger_task_directory_layout(
         }
     elif (
         kind == "mixed"
-        and journal_status is None
+        and (
+            journal_status is None
+            or (
+                journal_status == "complete"
+                and journal is not None
+                and journal.get("schema_version") == 1
+            )
+        )
         and declared_version == TASKLEDGER_STORAGE_LAYOUT_VERSION
     ):
         from taskledger.storage.mixed_layout_recovery import (

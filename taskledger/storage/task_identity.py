@@ -111,6 +111,50 @@ def deterministic_legacy_task_uuid(
     return parse_uuid7(UUID(int=value))
 
 
+def deterministic_reallocated_task_uuid(
+    *,
+    project_uuid: str,
+    ledger_ref: str,
+    source_legacy_task_id: str,
+    source_path: str,
+    source_fingerprint: str,
+    timestamp_ms: int,
+) -> UUID:
+    """Build a deterministic UUIDv7 after the existing identity inventory."""
+    try:
+        project = str(UUID(project_uuid))
+        parts = TASK_ID_FORMAT.parse_parts(source_legacy_task_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise LaunchError(
+            "Invalid project UUID or source legacy task ID for reallocation."
+        ) from exc
+    if TASK_ID_FORMAT.format(parts.number) != source_legacy_task_id:
+        raise LaunchError(f"Non-canonical legacy task ID {source_legacy_task_id!r}.")
+    if parts.number < 1:
+        raise LaunchError("Legacy task numbers must be positive.")
+    if not ledger_ref.strip() or not source_path.strip():
+        raise LaunchError("Task UUID reallocation requires ledger and source identity.")
+    if len(source_fingerprint) != 64 or any(
+        character not in "0123456789abcdef" for character in source_fingerprint
+    ):
+        raise LaunchError(
+            "Task UUID reallocation requires a SHA-256 source fingerprint."
+        )
+    if isinstance(timestamp_ms, bool) or not 0 <= timestamp_ms < 1 << 48:
+        raise LaunchError("Task UUID reallocation timestamp exceeds UUIDv7 capacity.")
+    seed = (
+        f"{project}\0{ledger_ref}\0{source_legacy_task_id}\0"
+        f"{source_path}\0{source_fingerprint}"
+    ).encode()
+    entropy = int.from_bytes(hashlib.sha256(seed).digest(), "big") & (
+        (1 << _UUID7_RANDOM_BITS) - 1
+    )
+    rand_a = entropy >> 62
+    rand_b = entropy & ((1 << 62) - 1)
+    value = (timestamp_ms << 80) | (0x7 << 76) | (rand_a << 64) | (0b10 << 62) | rand_b
+    return parse_uuid7(UUID(int=value))
+
+
 def missing_legacy_task_ids(existing_ids: Iterable[str]) -> tuple[str, ...]:
     """Return unrepresented numeric slots below the highest legacy allocation."""
     existing_numbers: set[int] = set()
@@ -245,13 +289,12 @@ def inspect_task_identity_conflicts(
     return tuple(conflicts)
 
 
-def scan_task_identity_inventory(
-    paths: TaskledgerStoragePaths,
+def _inventory_from_sources(
+    paths: TaskledgerStoragePaths, sources: Iterable[_IdentitySource]
 ) -> TaskIdentityInventory:
-    """Scan canonical task bundles and identity tombstones once."""
-    sources = list(inspect_task_identity_sources(paths))
+    source_list = list(sources)
     legacy_sources: dict[str, list[_IdentitySource]] = {}
-    for source in sources:
+    for source in source_list:
         legacy_task_id = _legacy_id_for_source(source)
         if legacy_task_id is not None:
             legacy_sources.setdefault(legacy_task_id, []).append(source)
@@ -281,7 +324,7 @@ def scan_task_identity_inventory(
                 legacy_task_id=task_id,
                 created_at=LEGACY_GAP_CREATED_AT,
             )
-            sources.append(
+            source_list.append(
                 _IdentitySource(
                     task_uuid=task_uuid,
                     path=tombstones_dir / f"{task_uuid}.toml",
@@ -291,7 +334,7 @@ def scan_task_identity_inventory(
                 )
             )
     by_uuid_source: dict[UUID, _IdentitySource] = {}
-    for source in sources:
+    for source in source_list:
         previous = by_uuid_source.get(source.task_uuid)
         if previous is not None:
             raise LaunchError(
@@ -300,7 +343,7 @@ def scan_task_identity_inventory(
             )
         by_uuid_source[source.task_uuid] = source
 
-    ordered_sources = sorted(sources, key=lambda item: item.task_uuid.int)
+    ordered_sources = sorted(source_list, key=lambda item: item.task_uuid.int)
     entries = tuple(
         TaskIdentity(
             task_uuid=source.task_uuid,
@@ -321,6 +364,45 @@ def scan_task_identity_inventory(
         by_task_id=MappingProxyType(by_task_id),
         next_task_id=TASK_ID_FORMAT.format(len(entries) + 1),
     )
+
+
+def simulate_task_identity_inventory(
+    paths: TaskledgerStoragePaths,
+    *,
+    excluded_paths: Iterable[Path],
+    reallocated: Iterable[tuple[UUID, Path]],
+) -> TaskIdentityInventory:
+    """Simulate a reviewed recovery after replacing proven candidate sources.
+
+    Callers must obtain excluded paths and replacement UUIDs from the
+    completed-receipt reuse classifier. Normal inventory scans never use this
+    recovery-only omission path.
+    """
+    excluded = set(excluded_paths)
+    sources = list(inspect_task_identity_sources(paths))
+    found = {source.path for source in sources}
+    if not excluded or not excluded <= found:
+        raise LaunchError(
+            "Recovery inventory exclusions do not match physical sources."
+        )
+    sources = [source for source in sources if source.path not in excluded]
+    for task_uuid, path in reallocated:
+        sources.append(
+            _IdentitySource(
+                task_uuid=_parse_uuid(task_uuid),
+                path=path,
+                state="live",
+                source_kind="uuid_task",
+            )
+        )
+    return _inventory_from_sources(paths, sources)
+
+
+def scan_task_identity_inventory(
+    paths: TaskledgerStoragePaths,
+) -> TaskIdentityInventory:
+    """Scan canonical task bundles and identity tombstones once."""
+    return _inventory_from_sources(paths, inspect_task_identity_sources(paths))
 
 
 def _scan_task_directories(paths: TaskledgerStoragePaths) -> list[_IdentitySource]:
@@ -1094,6 +1176,7 @@ __all__ = [
     "allocate_task_identity",
     "canonicalize_legacy_tombstones",
     "deterministic_legacy_task_uuid",
+    "deterministic_reallocated_task_uuid",
     "identity_mutation_lock",
     "inspect_legacy_identity_claims",
     "inspect_legacy_tombstone_drift",
@@ -1101,6 +1184,7 @@ __all__ = [
     "invalidate_task_identity_inventory",
     "legacy_task_identity_for_ref",
     "scan_task_identity_inventory",
+    "simulate_task_identity_inventory",
     "task_id_for_uuid",
     "task_identity_for_ref",
     "task_identity_for_stored_ref",

@@ -8,8 +8,8 @@ from typing import cast
 from taskledger.domain.event import TaskEvent
 from taskledger.domain.policies import derive_active_stage
 from taskledger.domain.task import TaskRecord
+from taskledger.services.change_tracking import list_recent_events
 from taskledger.services.ready_work import READY_STATUSES, priority_rank
-from taskledger.storage.events import load_recent_events
 from taskledger.storage.locks import read_lock
 from taskledger.storage.task_index import (
     TaskSummaryRecord,
@@ -195,14 +195,17 @@ def monitor_snapshot(
         ),
     )[:max_ready]
 
-    activity_task_id = (
-        selected.id if activity_scope == "task" and selected is not None else None
-    )
+    activity_task_uuid = None
+    if activity_scope == "task" and selected is not None:
+        from taskledger.storage.task_identity import task_identity_for_ref
+
+        identity = task_identity_for_ref(paths, selected.task_uuid or selected.id)
+        activity_task_uuid = str(identity.task_uuid)
     recent_events = list(
         reversed(
-            load_recent_events(
-                paths.events_dir,
-                task_id=activity_task_id,
+            list_recent_events(
+                paths,
+                task_uuid=activity_task_uuid,
                 limit=max_events,
             )
         )

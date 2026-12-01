@@ -11,7 +11,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
-from taskledger.domain.models import CodeChangeRecord
+from taskledger.domain.models import CodeChangeRecord, TaskEvent
 from taskledger.domain.policies import (
     implementation_mutation_decision,
     plan_command_decision,
@@ -40,6 +40,7 @@ from taskledger.services.task_policy import enforce_decision as _enforce_decisio
 from taskledger.services.task_policy import ensure_not_archived as _ensure_not_archived
 from taskledger.storage.events import load_events
 from taskledger.storage.task_store import (
+    TaskledgerStoragePaths,
     list_changes,
     resolve_task,
     resolve_taskledger_paths,
@@ -325,32 +326,103 @@ def show_task_run(
     return {"kind": "task_run", "task_id": task.id, "run": run.to_dict()}
 
 
-def list_events(workspace_root: Path) -> list[dict[str, object]]:
-    paths = resolve_taskledger_paths(workspace_root)
+def normalize_task_event_identity(
+    paths: TaskledgerStoragePaths,
+    event: TaskEvent,
+    *,
+    attributions: dict[str, dict[str, str]] | None = None,
+) -> TaskEvent:
     from taskledger.storage.task_identity import (
         AMBIGUOUS_LEGACY_TASK_REF,
         task_identity_for_stored_ref,
     )
 
-    normalized = []
-    for event in load_events(paths.events_dir):
-        if event.task_id == "*":
-            normalized.append(event)
-            continue
+    if event.task_id == "*":
+        return event
+    if attributions is None:
+        from taskledger.storage.event_identity_history import (
+            load_event_identity_attributions,
+        )
+
+        attributions = load_event_identity_attributions(paths)
+
+    mapping = attributions.get(event.event_id)
+    if event.task_uuid is None and mapping is not None:
+        if mapping["source_legacy_task_id"] != event.task_id:
+            raise LaunchError(
+                f"Event identity history disagrees with event {event.event_id}.",
+                code="TASKLEDGER_EVENT_IDENTITY_HISTORY_INVALID",
+                details={"event_id": event.event_id},
+            )
+        task_uuid = mapping["task_uuid"]
         try:
             identity = task_identity_for_stored_ref(
-                paths, task_id=event.task_id, task_uuid=event.task_uuid
+                paths,
+                task_id=mapping["task_id_at_recovery"],
+                task_uuid=task_uuid,
             )
         except LaunchError as exc:
-            if exc.code == AMBIGUOUS_LEGACY_TASK_REF:
-                raise
-            normalized.append(event)
-            continue
-        normalized.append(
-            replace(
-                event,
-                task_id=identity.task_id,
-                task_uuid=str(identity.task_uuid),
-            )
+            raise LaunchError(
+                f"Event identity history targets a missing task UUID: {task_uuid}.",
+                code="TASKLEDGER_EVENT_IDENTITY_HISTORY_INVALID",
+                details={"event_id": event.event_id, "task_uuid": task_uuid},
+            ) from exc
+        return replace(
+            event,
+            task_id=identity.task_id,
+            task_uuid=str(identity.task_uuid),
         )
+
+    try:
+        identity = task_identity_for_stored_ref(
+            paths, task_id=event.task_id, task_uuid=event.task_uuid
+        )
+    except LaunchError as exc:
+        if exc.code == AMBIGUOUS_LEGACY_TASK_REF:
+            raise
+        return event
+    return replace(
+        event,
+        task_id=identity.task_id,
+        task_uuid=str(identity.task_uuid),
+    )
+
+
+def list_recent_events(
+    paths: TaskledgerStoragePaths,
+    *,
+    task_uuid: str | None = None,
+    limit: int = 50,
+) -> list[TaskEvent]:
+    if limit <= 0:
+        return []
+    from taskledger.storage.event_identity_history import (
+        load_event_identity_attributions,
+    )
+
+    attributions = load_event_identity_attributions(paths)
+    recent: list[TaskEvent] = []
+    for event in reversed(load_events(paths.events_dir)):
+        normalized = normalize_task_event_identity(
+            paths, event, attributions=attributions
+        )
+        if task_uuid is not None and normalized.task_uuid != task_uuid:
+            continue
+        recent.append(normalized)
+        if len(recent) == limit:
+            break
+    return list(reversed(recent))
+
+
+def list_events(workspace_root: Path) -> list[dict[str, object]]:
+    from taskledger.storage.event_identity_history import (
+        load_event_identity_attributions,
+    )
+
+    paths = resolve_taskledger_paths(workspace_root)
+    attributions = load_event_identity_attributions(paths)
+    normalized = [
+        normalize_task_event_identity(paths, event, attributions=attributions)
+        for event in load_events(paths.events_dir)
+    ]
     return [item.to_dict() for item in normalized]

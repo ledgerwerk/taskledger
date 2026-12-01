@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from pathlib import Path
 
@@ -283,7 +284,13 @@ def _validate_mixed_fingerprints(journal: dict[str, object]) -> None:
     fingerprints = journal.get("source_fingerprints")
     if not isinstance(fingerprints, list):
         raise LaunchError("Mixed-recovery journal source fingerprints are invalid.")
-    fixed_paths = {"ledger_manifest", "storage_meta", "tasks", "tombstones"}
+    fixed_paths = {
+        "ledger_manifest",
+        "storage_meta",
+        "tasks",
+        "tombstones",
+        "event_logs",
+    }
     for item in fingerprints:
         if (
             not isinstance(item, dict)
@@ -554,6 +561,202 @@ def _validate_mixed_journal(journal: dict[str, object]) -> None:
     _validate_mixed_relations(journal, rename_roots, preexisting_uuid_roots)
 
 
+def _validate_reallocation_inventory(journal: dict[str, object]) -> dict[str, str]:
+    inventory = journal.get("inventory_after")
+    if not isinstance(inventory, list):
+        raise LaunchError("Mixed-recovery final inventory is invalid.")
+    task_uuids: set[str] = set()
+    task_ids: set[str] = set()
+    task_id_by_uuid: dict[str, str] = {}
+    for row in inventory:
+        if (
+            not isinstance(row, list)
+            or len(row) != 4
+            or not isinstance(row[0], str)
+            or not isinstance(row[1], str)
+            or not isinstance(row[2], str)
+            or (row[3] is not None and not isinstance(row[3], str))
+        ):
+            raise LaunchError("Mixed-recovery final inventory is invalid.")
+        try:
+            task_uuid = parse_uuid7(row[1])
+            parts = TASK_ID_FORMAT.parse_parts(row[0])
+        except ValueError as exc:
+            raise LaunchError(
+                "Mixed-recovery final inventory has invalid identity data."
+            ) from exc
+        if (
+            str(task_uuid) != row[1]
+            or TASK_ID_FORMAT.format(parts.number) != row[0]
+            or row[1] in task_uuids
+            or row[0] in task_ids
+        ):
+            raise LaunchError(
+                "Mixed-recovery final inventory has conflicting identities."
+            )
+        task_uuids.add(row[1])
+        task_ids.add(row[0])
+        task_id_by_uuid[row[1]] = row[0]
+    return task_id_by_uuid
+
+
+def _validate_reallocation_reference_rows(
+    journal: dict[str, object], final_task_ids: dict[str, str]
+) -> None:
+    for key in ("relationship_references", "active_references"):
+        rows = journal.get(key)
+        if not isinstance(rows, list):
+            raise LaunchError(f"Mixed-recovery {key} are invalid.")
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or not isinstance(row.get("path"), str)
+                or not isinstance(row.get("field"), str)
+                or row.get("decision") not in {"stable", "backfill", "blocked"}
+            ):
+                raise LaunchError(f"Mixed-recovery {key} are invalid.")
+            if any(
+                row.get(field) is not None and not isinstance(row.get(field), str)
+                for field in ("stored_task_id", "stored_task_uuid")
+            ):
+                raise LaunchError(f"Mixed-recovery {key} are invalid.")
+            decision = row.get("decision")
+            if decision in {"stable", "backfill"}:
+                resolved_uuid = row.get("resolved_task_uuid")
+                resolved_id = row.get("resolved_task_id")
+                if (
+                    not isinstance(resolved_uuid, str)
+                    or not isinstance(resolved_id, str)
+                    or final_task_ids.get(resolved_uuid) != resolved_id
+                ):
+                    raise LaunchError(f"Mixed-recovery {key} are invalid.")
+            elif not isinstance(row.get("reason"), str):
+                raise LaunchError(f"Mixed-recovery {key} are invalid.")
+            source_sha256 = row.get("source_sha256")
+            if source_sha256 is not None and not _is_sha256(source_sha256):
+                raise LaunchError(f"Mixed-recovery {key} are invalid.")
+
+
+def _validate_reallocation_journal(journal: dict[str, object]) -> None:
+    if journal.get("recovery_mode") != "completed_receipt_reallocation":
+        raise LaunchError("Mixed-recovery schema-3 mode is invalid.")
+    final_task_ids = _validate_reallocation_inventory(journal)
+    prior_receipt = journal.get("prior_receipt")
+    if not isinstance(prior_receipt, dict):
+        raise LaunchError("Mixed-recovery predecessor receipt is invalid.")
+    receipt_bytes = prior_receipt.get("contents_base64")
+    if (
+        prior_receipt.get("path") != _JOURNAL_NAME
+        or prior_receipt.get("schema_version") != 1
+        or not isinstance(prior_receipt.get("completed_at"), str)
+        or not _is_sha256(prior_receipt.get("sha256"))
+        or not _valid_base64(receipt_bytes)
+    ):
+        raise LaunchError("Mixed-recovery predecessor receipt is invalid.")
+    decoded_receipt = base64.b64decode(str(receipt_bytes), validate=True)
+    if hashlib.sha256(decoded_receipt).hexdigest() != prior_receipt.get("sha256"):
+        raise LaunchError("Mixed-recovery predecessor receipt checksum is invalid.")
+    transaction_id = str(journal.get("transaction_id", ""))
+    expected_archive = f"_recovery/predecessor-receipts/{transaction_id}.json"
+    if prior_receipt.get("archive_path") != expected_archive:
+        raise LaunchError("Mixed-recovery predecessor archive path is invalid.")
+
+    actions = _journal_list(journal, "task_reallocations")
+    if not actions:
+        raise LaunchError("Mixed-recovery journal has no task reallocations.")
+    old_paths: set[str] = set()
+    new_paths: set[str] = set()
+    for action in actions:
+        old = action.get("old")
+        new = action.get("new")
+        alias = action.get("legacy_task_id")
+        task_uuid = action.get("task_uuid")
+        task_id = action.get("task_id")
+        if (
+            not isinstance(alias, str)
+            or not isinstance(task_uuid, str)
+            or not isinstance(task_id, str)
+            or old != f"tasks/{alias}"
+            or new != f"tasks/{task_uuid}"
+            or not _is_uuid_directory_name(task_uuid)
+            or not _is_sha256(action.get("source_fingerprint"))
+            or not _is_sha256(action.get("edited_fingerprint"))
+            or action.get("status")
+            not in {
+                "pending",
+                "identity_metadata_written",
+                "bundle_moved",
+                "complete",
+            }
+            or not _valid_base64(action.get("edited_files_base64"))
+        ):
+            raise LaunchError(
+                "Mixed-recovery journal has an invalid task reallocation."
+            )
+        _parse_legacy_id(alias, Path(alias))
+        _parse_legacy_id(task_id, Path(task_id))
+        if (
+            old in old_paths
+            or new in new_paths
+            or final_task_ids.get(task_uuid) != task_id
+        ):
+            raise LaunchError("Mixed-recovery journal has conflicting reallocations.")
+        old_paths.add(str(old))
+        new_paths.add(str(new))
+        try:
+            edited_files = json.loads(
+                base64.b64decode(str(action["edited_files_base64"]), validate=True)
+            )
+        except (ValueError, TypeError) as exc:
+            raise LaunchError(
+                "Mixed-recovery edited-file evidence is invalid."
+            ) from exc
+        if not isinstance(edited_files, list) or not edited_files:
+            raise LaunchError("Mixed-recovery edited-file evidence is invalid.")
+        file_paths: set[str] = set()
+        for edited in edited_files:
+            if not isinstance(edited, dict):
+                raise LaunchError("Mixed-recovery edited-file evidence is invalid.")
+            relative = _safe_relative_path(edited.get("path"))
+            original = edited.get("original_contents_base64")
+            expected = edited.get("expected_contents_base64")
+            if (
+                relative is None
+                or relative.suffix != ".md"
+                or relative.as_posix() in file_paths
+                or isinstance(edited.get("mode"), bool)
+                or not isinstance(edited.get("mode"), int)
+                or not 0 <= edited["mode"] <= 0o777
+                or not _valid_base64(original)
+                or not _valid_base64(expected)
+                or not _is_sha256(edited.get("source_sha256"))
+                or not _is_sha256(edited.get("expected_sha256"))
+                or edited.get("status") not in {"pending", "complete"}
+            ):
+                raise LaunchError("Mixed-recovery edited-file evidence is invalid.")
+            original_bytes = base64.b64decode(str(original), validate=True)
+            expected_bytes = base64.b64decode(str(expected), validate=True)
+            if hashlib.sha256(original_bytes).hexdigest() != edited.get(
+                "source_sha256"
+            ) or hashlib.sha256(expected_bytes).hexdigest() != edited.get(
+                "expected_sha256"
+            ):
+                raise LaunchError("Mixed-recovery edited-file checksum is invalid.")
+            file_paths.add(relative.as_posix())
+        if "task.md" not in file_paths:
+            raise LaunchError("Mixed-recovery reallocation does not edit task.md.")
+    from taskledger.storage.event_identity_history import (
+        validate_event_attribution_rows,
+    )
+
+    validate_event_attribution_rows(
+        journal.get("event_attributions"),
+        final_task_ids=final_task_ids,
+        aliases={str(action["legacy_task_id"]) for action in actions},
+    )
+    _validate_reallocation_reference_rows(journal, final_task_ids)
+
+
 def _read_journal(path: Path) -> dict[str, object] | None:
     if not path.exists():
         return None
@@ -565,7 +768,7 @@ def _read_journal(path: Path) -> dict[str, object] | None:
         ) from exc
     if (
         not isinstance(payload, dict)
-        or payload.get("schema_version") not in {1, 2}
+        or payload.get("schema_version") not in {1, 2, 3}
         or payload.get("object_type") != "task_directory_migration"
         or payload.get("from_layout") != 5
         or payload.get("to_layout") != 6
@@ -583,8 +786,11 @@ def _read_journal(path: Path) -> dict[str, object] | None:
         _journal_list(payload, "tombstone_renames")
         _journal_list(payload, "reservation_creates")
         _validate_journal_entries(payload)
+    elif payload["schema_version"] == 2:
+        _validate_mixed_journal(payload)
     else:
         _validate_mixed_journal(payload)
+        _validate_reallocation_journal(payload)
     return payload
 
 

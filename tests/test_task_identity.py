@@ -92,6 +92,32 @@ def test_deterministic_legacy_uuid7_distinguishes_divergent_creation_times() -> 
     assert first.int >> 80 == second.int >> 80
 
 
+def test_deterministic_reallocated_uuid7_is_stable_and_uses_supplied_timestamp() -> (
+    None
+):
+    from taskledger.storage.task_identity import deterministic_reallocated_task_uuid
+
+    args = {
+        "project_uuid": "d1fb158a-6755-4b26-8fbe-aef47f5a6d3a",
+        "ledger_ref": "main",
+        "source_legacy_task_id": "task-0001",
+        "source_path": "tasks/task-0001",
+        "source_fingerprint": "a" * 64,
+        "timestamp_ms": 1_800_000_000_000,
+    }
+
+    first = deterministic_reallocated_task_uuid(**args)
+    same = deterministic_reallocated_task_uuid(**args)
+    different = deterministic_reallocated_task_uuid(
+        **{**args, "source_fingerprint": "b" * 64}
+    )
+
+    assert first == same
+    assert first != different
+    assert first.version == 7
+    assert first.int >> 80 == args["timestamp_ms"]
+
+
 def test_deterministic_legacy_uuid7_rejects_noncanonical_task_ids() -> None:
     with pytest.raises(LaunchError, match="Non-canonical"):
         deterministic_legacy_task_uuid(

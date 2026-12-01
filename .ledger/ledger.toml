@@ -25,3 +25,7 @@ storage = "project"
 
 [ledgers.documentledger.mounts.artifacts]
 storage = "cache"
+
+[ledgers.planledger.mounts.data]
+storage = "external"
+root = "../ledger"

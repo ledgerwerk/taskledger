@@ -467,11 +467,24 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
         for item in actions:
             if not isinstance(item, dict):
                 continue
+            action = item.get("action", "action")
             source = item.get("source_path", item.get("old", item.get("path")))
             destination = item.get(
                 "destination_path", item.get("new", item.get("rollback_path"))
             )
-            lines.append(f"  {item.get('action', 'action')}: {source} -> {destination}")
+            if action == "reallocate_task_identity":
+                alias = item.get("old_alias")
+                if isinstance(alias, str):
+                    source = f"{source} ({alias})"
+                proposed = item.get("proposed")
+                if isinstance(proposed, dict):
+                    proposed_path = proposed.get("path")
+                    proposed_id = proposed.get("task_id")
+                    if isinstance(proposed_path, str):
+                        destination = proposed_path
+                    if isinstance(proposed_id, str):
+                        destination = f"{destination} ({proposed_id})"
+            lines.append(f"  {action}: {source} -> {destination}")
     blockers = payload.get("blockers")
     if isinstance(blockers, list) and blockers:
         lines.extend(["", "Blockers"])
