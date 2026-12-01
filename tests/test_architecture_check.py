@@ -5,6 +5,7 @@ import ast
 from scripts.check_architecture import (
     DEFERRED_SCC_EDGE_RATIONALES,
     MAX_FUNCTION_SCOPE_IMPORTS,
+    MODULE_LINE_WHITELIST,
     _ImportVisitor,
     _strict_violations,
     _strongly_connected_components,
@@ -107,4 +108,8 @@ def test_architecture_report_captures_import_and_size_baseline() -> None:
     }
     assert isinstance(report["function_scope_imports"], list)
     assert isinstance(report["modules_over_1500_lines"], list)
+    assert {
+        item["module"] for item in report["modules_over_1500_lines"]
+    } <= MODULE_LINE_WHITELIST.keys()
+    assert all(reason.strip() for reason in MODULE_LINE_WHITELIST.values())
     assert isinstance(report["functions_over_250_lines"], list)

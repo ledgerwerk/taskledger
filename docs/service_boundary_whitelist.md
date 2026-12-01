@@ -24,6 +24,10 @@ Implemented in this tranche:
 
 No production functions currently exceed the 250-line budget.
 
+## Module line budget (>1500 lines)
+
+- `taskledger/storage/mixed_layout_journal.py` — Coordinates resumable mixed-layout apply, verification, and rollback.
+
 ## CLI→services import whitelist
 
 CLI modules may import from `taskledger.services` only when listed in

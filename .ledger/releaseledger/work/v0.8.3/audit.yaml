@@ -1,0 +1,43 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 1
+release_version: v0.8.3
+git_base_ref: v0.8.2
+git_base_sha: 032f311694d5194db96866482c681a22366037c7
+git_head_ref: HEAD
+git_head_sha: 6b32d3b2743bbed4eff5d6831936d00eca5bf5e8
+git_range: 032f311694d5194db96866482c681a22366037c7..6b32d3b2743bbed4eff5d6831936d00eca5bf5e8
+commit_count: 1
+rows:
+- sha: 6b32d3b2743bbed4eff5d6831936d00eca5bf5e8
+  source_ref: git:6b32d3b2743bbed4eff5d6831936d00eca5bf5e8
+  short_sha: 6b32d3b
+  changed_paths:
+  - .ledger/ledger.toml
+  - .ledger/planledger/.ledger-project.toml
+  - .ledger/planledger/config.toml
+  - taskledger/cli_migrate.py
+  - taskledger/services/change_tracking.py
+  - taskledger/services/monitor.py
+  - taskledger/storage/event_identity_history.py
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/task_directory_journal.py
+  - taskledger/storage/task_directory_migration.py
+  - taskledger/storage/task_identity.py
+  - taskledger/storage/task_layout.py
+  - tests/test_task_directory_migration.py
+  - tests/test_task_identity.py
+  stats:
+    files_changed: 15
+    insertions: 4658
+    deletions: 74
+  inspected: false
+  inspected_paths: []
+  observed_behavior: ''
+  public_impact: unknown
+  decision: needs_review
+  stale: false
+  evidence_subject: 'feat: improve migration'

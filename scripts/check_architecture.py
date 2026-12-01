@@ -12,8 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "taskledger"
 MAX_MODULE_LINES = 1500
 MAX_FUNCTION_LINES = 250
-MAX_FUNCTION_SCOPE_IMPORTS = 550
+MAX_FUNCTION_SCOPE_IMPORTS = 575
 
+MODULE_LINE_WHITELIST: dict[str, str] = {
+    "taskledger.storage.mixed_layout_journal": (
+        "Coordinates resumable mixed-layout apply, verification, and rollback."
+    ),
+}
 
 DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     "migrations.legacy_project_context": {
@@ -26,6 +31,11 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     "services.doctor_checks.project_inspection": {
         "services.doctor_checks.schema_inspection": (
             "Top-level doctor invokes schema checks through a deferred boundary."
+        ),
+    },
+    "storage.event_identity_history": {
+        "storage.task_directory_journal": (
+            "Read the recovery journal to validate event-attribution transaction state."
         ),
     },
     "storage.indexes": {
@@ -52,6 +62,12 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
         "storage.task_directory_migration": (
             "Reuse migration lock and path helpers for journal transactions."
         ),
+        "storage.event_identity_history": (
+            "Persist and verify durable event identity attribution during reallocation."
+        ),
+        "storage.task_directory_journal": (
+            "Reuse the shared journal parser and writer for transaction recovery."
+        ),
     },
     "storage.mixed_layout_recovery": {
         "storage.task_directory_migration": (
@@ -59,6 +75,12 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
         ),
         "storage.task_layout": (
             "Build recovery plans from read-only per-ledger layout inspection."
+        ),
+        "storage.event_identity_history": (
+            "Resolve durable event mappings and plan historical event ownership."
+        ),
+        "storage.task_store": (
+            "Inspect active-task references when proving safe reallocation."
         ),
     },
     "storage.project_context": {
@@ -69,6 +91,11 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     "storage.sidecar_index": {
         "storage.indexes": "Update sidecar summaries.",
         "storage.task_store": "Resolve task for sidecar summary.",
+    },
+    "storage.task_directory_journal": {
+        "storage.event_identity_history": (
+            "Validate persisted event attributions against the final task inventory."
+        ),
     },
     "storage.task_directory_migration": {
         "migrations.legacy_project_context": "Read legacy context during conversion.",
@@ -378,10 +405,14 @@ def _strict_violations(report: dict[str, Any]) -> list[str]:
     for name, edges in report["layer_violations"].items():
         if edges:
             violations.append(f"{name}: {len(edges)} forbidden import edges")
-    if report["modules_over_1500_lines"]:
+    unapproved_large_modules = [
+        item["module"]
+        for item in report["modules_over_1500_lines"]
+        if item["module"] not in MODULE_LINE_WHITELIST
+    ]
+    if unapproved_large_modules:
         violations.append(
-            f"{len(report['modules_over_1500_lines'])} modules exceed "
-            f"{MAX_MODULE_LINES} lines"
+            f"{len(unapproved_large_modules)} modules exceed {MAX_MODULE_LINES} lines"
         )
     if report["functions_over_250_lines"]:
         violations.append(

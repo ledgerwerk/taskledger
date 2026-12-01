@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import uuid4
+
 from taskledger.domain.states import (
     TASKLEDGER_SCHEMA_VERSION,
     TASKLEDGER_V2_FILE_VERSION,
@@ -102,8 +104,14 @@ def _lock_stage_from_data(data: dict[str, object]) -> TaskStatusStage:
 
 
 def _generated_event_id() -> str:
-    timestamp = utc_now_iso().replace(":", "").replace("-", "").replace("+00:00", "Z")
-    return f"evt-{timestamp}"
+    timestamp = (
+        utc_now_iso()
+        .replace(":", "")
+        .replace("-", "")
+        .replace("+00:00", "Z")
+        .replace(".", "")
+    )
+    return f"evt-{timestamp}-{uuid4().hex[:12]}"
 
 
 def _require_contract(data: dict[str, object], *, expected_object_type: str) -> None:

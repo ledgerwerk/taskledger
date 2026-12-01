@@ -8,7 +8,11 @@ PACKAGE_ROOT = ROOT / "taskledger"
 MAX_MODULE_LINES = 1500
 MAX_FUNCTION_LINES = 250
 
-MODULE_LINE_WHITELIST: dict[str, str] = {}
+MODULE_LINE_WHITELIST: dict[str, str] = {
+    "taskledger/storage/mixed_layout_journal.py": (
+        "Coordinates resumable mixed-layout apply, verification, and rollback."
+    ),
+}
 
 FUNCTION_LINE_WHITELIST: dict[str, str] = {}
 

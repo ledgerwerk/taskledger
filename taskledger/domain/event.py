@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from taskledger.domain._model_utils import (
+    _generated_event_id,
     _int_value,
     _optional_string,
     _require_contract,
@@ -13,7 +14,6 @@ from taskledger.domain.states import (
     TASKLEDGER_SCHEMA_VERSION,
     TASKLEDGER_V2_FILE_VERSION,
 )
-from taskledger.timeutils import utc_now_iso
 
 
 @dataclass(slots=True, frozen=True)
@@ -23,12 +23,7 @@ class TaskEvent:
     task_id: str
     actor: ActorRef
     harness: HarnessRef | None = None
-    event_id: str = field(
-        default_factory=lambda: (
-            "evt-"
-            + utc_now_iso().replace(":", "").replace("-", "").replace("+00:00", "Z")
-        )
-    )
+    event_id: str = field(default_factory=_generated_event_id)
     data: dict[str, object] = field(default_factory=dict)
     file_version: str = TASKLEDGER_V2_FILE_VERSION
     schema_version: int = TASKLEDGER_SCHEMA_VERSION

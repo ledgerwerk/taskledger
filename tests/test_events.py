@@ -11,6 +11,24 @@ from taskledger.storage.events import append_event, load_events, load_recent_eve
 
 
 # specmason: req=REQ-0020 ac=AC-0283
+def test_task_event_default_ids_are_unique() -> None:
+    actor = ActorRef(actor_type="agent", actor_name="taskledger")
+    first = TaskEvent(
+        ts="2026-04-24T08:45:00+00:00",
+        event="task.updated",
+        task_id="task-1",
+        actor=actor,
+    )
+    second = TaskEvent(
+        ts="2026-04-24T08:45:00+00:00",
+        event="task.updated",
+        task_id="task-1",
+        actor=actor,
+    )
+
+    assert first.event_id != second.event_id
+
+
 def test_load_events_sorts_by_timestamp_and_event_id(tmp_path: Path) -> None:
     events_dir = tmp_path / "events"
     actor = ActorRef(actor_type="agent", actor_name="taskledger")
