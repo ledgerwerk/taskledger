@@ -91,6 +91,21 @@ def summarize_text(text: str) -> str | None:
     return stripped[:77] + "..."
 
 
+def is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def relative_path_label(root: Path, path: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
+
 def content_hash(text: str) -> str | None:
     if not text:
         return None

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
-from taskledger.services.doctor_checks.project_inspection import inspect_project
 from taskledger.storage.migrations import inspect_records_for_migration
 from taskledger.storage.project_context import load_project_context
 from taskledger.storage.task_layout import TaskDirectoryLayoutInspection
@@ -125,6 +125,7 @@ def _task_directory_layout_diagnostic(
 
 def _project_schema_diagnostics(
     workspace_root: Path,
+    inspect_project: Callable[[Path], dict[str, object]],
 ) -> tuple[list[dict[str, object]], list[str]]:
     project_diagnostics: list[dict[str, object]] = []
     try:
@@ -160,7 +161,9 @@ def _project_schema_diagnostics(
 
 
 def inspect_schema(
-    workspace_root: Path, *, include_project_diagnostics: bool = True
+    workspace_root: Path,
+    *,
+    inspect_project: Callable[[Path], dict[str, object]] | None = None,
 ) -> dict[str, object]:
 
     try:
@@ -181,8 +184,10 @@ def inspect_schema(
                 }
             ],
         }
-    if include_project_diagnostics:
-        project_diagnostics, schema_errors = _project_schema_diagnostics(workspace_root)
+    if inspect_project is not None:
+        project_diagnostics, schema_errors = _project_schema_diagnostics(
+            workspace_root, inspect_project
+        )
     else:
         project_diagnostics, schema_errors = [], []
     try:

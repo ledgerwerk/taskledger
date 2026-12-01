@@ -33,7 +33,7 @@ from taskledger.domain.states import (
     require_transition,
 )
 from taskledger.errors import LaunchError, LockConflict
-from taskledger.ids import next_project_id, slugify_project_ref
+from taskledger.ids import next_project_id, unique_slug
 from taskledger.services.run_store import (
     _current_lock,
     _release_lock,
@@ -308,7 +308,9 @@ def create_task(
     owner: str | None = None,
 ) -> TaskRecord:
     paths = require_mutable_taskledger_layout(workspace_root)
-    task_slug = _unique_slug(list_task_summaries(paths), slug or title)
+    task_slug = unique_slug(
+        slug or title, (item.slug for item in list_task_summaries(paths)), empty="task"
+    )
     allocation = _allocate_task_identity(paths)
     task = TaskRecord(
         id=allocation.task_id,
@@ -355,7 +357,9 @@ def create_follow_up_task(
             "Follow-up tasks require a done parent task.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    task_slug = _unique_slug(list_task_summaries(paths), slug or title)
+    task_slug = unique_slug(
+        slug or title, (item.slug for item in list_task_summaries(paths)), empty="task"
+    )
     body = _follow_up_description(parent, description=description, reason=reason)
     copied_links = _copy_follow_up_links(
         parent.file_links,
@@ -482,7 +486,9 @@ def record_completed_task(
             raise _cli_error("Change summary must not be empty.", EXIT_CODE_BAD_INPUT)
 
     paths = require_mutable_taskledger_layout(workspace_root)
-    task_slug = _unique_slug(list_task_summaries(paths), slug or title)
+    task_slug = unique_slug(
+        slug or title, (item.slug for item in list_task_summaries(paths)), empty="task"
+    )
     now = utc_now_iso()
     resolved_completed_by = completed_by or _default_actor()
     resolved_recorded_by = recorded_by or _default_actor()
@@ -980,14 +986,3 @@ def close_task(
         {"closed_at": closed_at, "note": note},
     )
     return _lifecycle_payload("task close", updated, warnings=[], changed=True)
-
-
-def _unique_slug(existing: list, value: str) -> str:
-    base = slugify_project_ref(value, empty="task")
-    taken = {item.slug for item in existing}
-    if base not in taken:
-        return base
-    suffix = 2
-    while f"{base}-{suffix}" in taken:
-        suffix += 1
-    return f"{base}-{suffix}"

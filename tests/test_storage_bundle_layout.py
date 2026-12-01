@@ -15,16 +15,14 @@ from taskledger.storage.task_store import (
     rewrite_task_refs,
 )
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 from tests.support.project import ensure_project_layout
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

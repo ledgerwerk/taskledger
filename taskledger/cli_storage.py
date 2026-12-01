@@ -11,13 +11,7 @@ from taskledger.api.storage import (
     storage_validate,
     storage_where,
 )
-from taskledger.cli_common import (
-    cli_state_from_context,
-    emit_error,
-    emit_payload,
-    launch_error_exit_code,
-)
-from taskledger.errors import LaunchError
+from taskledger.cli_common import cli_state_from_context, invoke_and_emit
 
 
 def _render_lock_breakdown(payload: dict[str, object]) -> list[str]:
@@ -184,16 +178,11 @@ def register_storage_commands(app: typer.Typer) -> None:
     @app.command("where")
     def where_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = storage_where(state.cwd)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: storage_where(state.cwd),
             result_type="storage_where",
-            human=_render_storage_where(payload),
+            human=_render_storage_where,
         )
 
     @app.command("path")
@@ -202,13 +191,11 @@ def register_storage_commands(app: typer.Typer) -> None:
         mount: Annotated[str, typer.Argument(help="Mount name: data or indexes.")],
     ) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = storage_path(state.cwd, mount)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
-            ctx, payload, result_type="storage_path", human=str(payload["path"])
+        invoke_and_emit(
+            ctx,
+            lambda: storage_path(state.cwd, mount),
+            result_type="storage_path",
+            human=lambda payload: str(payload["path"]),
         )
 
     @app.command("validate")
@@ -228,12 +215,12 @@ def register_storage_commands(app: typer.Typer) -> None:
         Use --strict for additional binding and fingerprint checks.
         """
         state = cli_state_from_context(ctx)
-        try:
-            payload = storage_validate(state.cwd, strict=strict)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(ctx, payload, result_type="storage_validate", human=str(payload))
+        invoke_and_emit(
+            ctx,
+            lambda: storage_validate(state.cwd, strict=strict),
+            result_type="storage_validate",
+            human=str,
+        )
 
     @app.command("set")
     def set_command(
@@ -268,23 +255,18 @@ def register_storage_commands(app: typer.Typer) -> None:
         state = cli_state_from_context(ctx)
 
         scope = scope or "project"
-        try:
-            payload = storage_set(
+        invoke_and_emit(
+            ctx,
+            lambda: storage_set(
                 state.cwd,
                 mount=mount,
                 storage=storage,
                 target=scope,
                 external_root=storage_root,
-                mode="copy",  # Compatibility parameter; storage_set is topology-only
-            )
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
-            ctx,
-            payload,
+                mode="copy",
+            ),
             result_type="storage_set",
-            human=_render_storage_where(payload),
+            human=_render_storage_where,
         )
 
     @app.command("clear-override")
@@ -294,14 +276,9 @@ def register_storage_commands(app: typer.Typer) -> None:
         mode: Annotated[str, typer.Option("--mode")] = "copy",
     ) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = storage_clear_override(state.cwd, mount=mount, mode=mode)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: storage_clear_override(state.cwd, mount=mount, mode=mode),
             result_type="storage_clear_override",
-            human=_render_storage_where(payload),
+            human=_render_storage_where,
         )

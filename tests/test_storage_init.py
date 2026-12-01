@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from taskledger.errors import LaunchError
-from taskledger.migrations.legacy_init import init_legacy_project_state
 from taskledger.storage.init import ensure_project_exists, init_canonical_project_state
+from tests.support.legacy_layout import init_legacy_project_state
 
 
 # specmason: req=REQ-0053 ac=AC-0560

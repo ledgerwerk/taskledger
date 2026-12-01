@@ -501,6 +501,9 @@ fresh-context transfer.
 
 ## Legacy storage layout
 
+See the [storage layout support matrix](docs/storage_support.md) for supported
+migration inputs and the policy for retiring them.
+
 ### Legacy branch-scoped layout (migration only)
 
 The following layout applies only to legacy projects without a canonical

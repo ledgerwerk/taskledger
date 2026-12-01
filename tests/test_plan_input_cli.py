@@ -11,15 +11,13 @@ from taskledger.api.tasks import activate_task, create_task
 from taskledger.cli import app
 from taskledger.storage.task_store import resolve_task
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
 
 def _runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _runner()

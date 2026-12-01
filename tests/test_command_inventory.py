@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
+
+import pytest
 
 from taskledger.cli import app
 from taskledger.command_inventory import (
@@ -27,6 +31,20 @@ from taskledger.command_inventory import (
     TIER_NORMAL,
     TIER_RARE,
 )
+from taskledger.command_inventory_rows import build_command_metadata
+
+
+def test_registry_preserves_all_command_spec_values_and_order() -> None:
+    encoded = json.dumps(COMMAND_METADATA, separators=(",", ":")).encode()
+    assert hashlib.sha256(encoded).hexdigest() == (
+        "d5dfdb6526d76727a18f2728afc9b367a4e3e8bb89b81e483a512d5b44460eb5"
+    )
+
+
+def test_registry_builder_rejects_duplicate_commands() -> None:
+    row = ("task create", COMMAND_METADATA["task create"])
+    with pytest.raises(ValueError, match="Duplicate command metadata: task create"):
+        build_command_metadata([row, row])
 
 
 def _registered_command_paths() -> set[str]:

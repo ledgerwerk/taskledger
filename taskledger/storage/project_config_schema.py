@@ -1,16 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
-from taskledger.storage.project_config import (
-    _DEFAULT_CONFIG,
-    AGENT_LOGGING_CONFIG_KEYS,
-    EVENT_LOGGING_CONFIG_KEYS,
-    VALID_PLAN_BODY_DETAIL_VALUES,
-    VALID_PROFILE_VALUES,
-    VALID_QUESTION_POLICY_VALUES,
-    VALID_TODO_GRANULARITY_VALUES,
-)
+from taskledger.storage.artifact_policy import ABSOLUTE_MAX_ARTIFACT_BYTES
 from taskledger.storage.worker_pipeline_config import (
     VALID_WORKER_ACTOR_ROLES,
     VALID_WORKER_BASE_CONTEXTS,
@@ -18,9 +10,89 @@ from taskledger.storage.worker_pipeline_config import (
     VALID_WORKER_PIPELINE_MODES,
     VALID_WORKER_STEP_KINDS,
     VALID_WORKER_TEST_COMMAND_POLICIES,
-    WORKER_PIPELINE_CONFIG_KEYS,
-    WORKER_STEP_CONFIG_KEYS,
+    WorkerPipelineConfig,
 )
+
+
+@dataclass(slots=True, frozen=True)
+class PromptProfile:
+    name: str = "planning"
+    profile: str = "balanced"
+    question_policy: str = "ask_when_missing"
+    max_required_questions: int = 5
+    min_acceptance_criteria: int = 1
+    todo_granularity: str = "implementation_steps"
+    require_files: bool = True
+    require_test_commands: bool = True
+    require_expected_outputs: bool = True
+    require_validation_hints: bool = True
+    plan_body_detail: str = "normal"
+    required_question_topics: tuple[str, ...] = ()
+    extra_guidance: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "profile": self.profile,
+            "question_policy": self.question_policy,
+            "max_required_questions": self.max_required_questions,
+            "min_acceptance_criteria": self.min_acceptance_criteria,
+            "todo_granularity": self.todo_granularity,
+            "require_files": self.require_files,
+            "require_test_commands": self.require_test_commands,
+            "require_expected_outputs": self.require_expected_outputs,
+            "require_validation_hints": self.require_validation_hints,
+            "plan_body_detail": self.plan_body_detail,
+            "required_question_topics": list(self.required_question_topics),
+            "extra_guidance": self.extra_guidance,
+        }
+
+
+@dataclass(slots=True, frozen=True)
+class AgentLoggingConfig:
+    enabled: bool = False
+    capture_taskledger_cli: bool = True
+    capture_managed_shell: bool = True
+    capture_visible_stdout: bool = True
+    capture_visible_stderr: bool = True
+    capture_visible_combined: bool = True
+    capture_payload_metadata: bool = True
+    max_inline_chars: int = 4000
+    store_full_output_artifacts: bool = True
+    max_artifact_bytes: int | None = 2_000_000
+    fail_on_logging_error: bool = False
+    redact_patterns: tuple[str, ...] = ()
+    capture_safe_read_only: bool = True
+    capture_human_oriented: bool = True
+
+
+@dataclass(slots=True, frozen=True)
+class EventLoggingConfig:
+    enabled: bool = True
+
+
+@dataclass(slots=True, frozen=True)
+class GitSyncProjectConfig:
+    repo: str | None = None
+    project_path: str | None = None
+    remote: str = "origin"
+    branch: str = "main"
+    allow_active_locks: bool = False
+    hooks: bool = False
+
+
+@dataclass(slots=True, frozen=True)
+class ProjectConfig:
+    prompt_profile: PromptProfile | None = None
+    agent_logging: AgentLoggingConfig = AgentLoggingConfig()
+    event_logging: EventLoggingConfig = EventLoggingConfig()
+    worker_pipeline: WorkerPipelineConfig | None = None
+    artifact_max_bytes: int = ABSOLUTE_MAX_ARTIFACT_BYTES
+    sync_git: GitSyncProjectConfig = GitSyncProjectConfig()
+
+
+_DEFAULT_CONFIG = ProjectConfig()
+DEFAULT_PROMPT_PROFILE = PromptProfile()
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,71 +178,71 @@ PROJECT_CONFIG_KEY_SCHEMA: tuple[ConfigKeyHelp, ...] = (
         "prompt_profiles.<profile>.profile",
         "Planning strictness profile.",
         "string",
-        allowed_values=tuple(sorted(VALID_PROFILE_VALUES)),
-        default_value="balanced",
+        allowed_values=("balanced", "compact", "exploratory", "strict"),
+        default_value=DEFAULT_PROMPT_PROFILE.profile,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.question_policy",
         "How required planning questions are asked.",
         "string",
-        allowed_values=tuple(sorted(VALID_QUESTION_POLICY_VALUES)),
-        default_value="ask_when_missing",
+        allowed_values=("always_before_plan", "ask_when_missing", "minimal"),
+        default_value=DEFAULT_PROMPT_PROFILE.question_policy,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.max_required_questions",
         "Maximum required planning questions before proposing a plan.",
         "integer",
-        default_value=5,
+        default_value=DEFAULT_PROMPT_PROFILE.max_required_questions,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.min_acceptance_criteria",
         "Minimum required acceptance criteria in plans.",
         "integer",
-        default_value=1,
+        default_value=DEFAULT_PROMPT_PROFILE.min_acceptance_criteria,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.todo_granularity",
         "Expected planning todo granularity.",
         "string",
-        allowed_values=tuple(sorted(VALID_TODO_GRANULARITY_VALUES)),
-        default_value="implementation_steps",
+        allowed_values=("atomic", "implementation_steps", "minimal"),
+        default_value=DEFAULT_PROMPT_PROFILE.todo_granularity,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.require_files",
         "Require file links in plans.",
         "boolean",
-        default_value=True,
+        default_value=DEFAULT_PROMPT_PROFILE.require_files,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.require_test_commands",
         "Require test commands in plans.",
         "boolean",
-        default_value=True,
+        default_value=DEFAULT_PROMPT_PROFILE.require_test_commands,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.require_expected_outputs",
         "Require expected command outputs in plans.",
         "boolean",
-        default_value=True,
+        default_value=DEFAULT_PROMPT_PROFILE.require_expected_outputs,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.require_validation_hints",
         "Require validation hints in plans.",
         "boolean",
-        default_value=True,
+        default_value=DEFAULT_PROMPT_PROFILE.require_validation_hints,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.plan_body_detail",
         "Expected depth of the plan body narrative.",
         "string",
-        allowed_values=tuple(sorted(VALID_PLAN_BODY_DETAIL_VALUES)),
-        default_value="normal",
+        allowed_values=("detailed", "normal", "terse"),
+        default_value=DEFAULT_PROMPT_PROFILE.plan_body_detail,
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.required_question_topics",
         "Topics that must appear in required planning questions.",
         "array[string]",
-        default_value=[],
+        default_value=list(DEFAULT_PROMPT_PROFILE.required_question_topics),
     ),
     ConfigKeyHelp(
         "prompt_profiles.<profile>.extra_guidance",
@@ -197,25 +269,25 @@ PROJECT_CONFIG_KEY_SCHEMA: tuple[ConfigKeyHelp, ...] = (
         "sync.git.remote",
         "Git remote used for sync operations.",
         "string",
-        default_value="origin",
+        default_value=_DEFAULT_CONFIG.sync_git.remote,
     ),
     ConfigKeyHelp(
         "sync.git.branch",
         "Git branch used for sync operations.",
         "string",
-        default_value="main",
+        default_value=_DEFAULT_CONFIG.sync_git.branch,
     ),
     ConfigKeyHelp(
         "sync.git.allow_active_locks",
         "Allow sync operations while active locks exist.",
         "boolean",
-        default_value=False,
+        default_value=_DEFAULT_CONFIG.sync_git.allow_active_locks,
     ),
     ConfigKeyHelp(
         "sync.git.hooks",
         "Enable Git hook integration for sync.",
         "boolean",
-        default_value=False,
+        default_value=_DEFAULT_CONFIG.sync_git.hooks,
     ),
     ConfigKeyHelp(
         "worker_pipeline.enabled",
@@ -307,72 +379,48 @@ PROJECT_CONFIG_KEY_SCHEMA: tuple[ConfigKeyHelp, ...] = (
         default_value="none",
     ),
 )
-PROJECT_CONFIG_KEY_SCHEMA += tuple(
-    ConfigKeyHelp(
-        f"agent_logging.{key}",
+
+
+def _agent_logging_key(name: str) -> ConfigKeyHelp:
+    default = getattr(_DEFAULT_CONFIG.agent_logging, name)
+    if isinstance(default, bool):
+        value_type = "boolean"
+    elif isinstance(default, int):
+        value_type = "integer"
+    else:
+        value_type = "array[string]"
+    return ConfigKeyHelp(
+        f"agent_logging.{name}",
         "Agent command logging setting.",
-        "boolean"
-        if key
-        in {
-            "enabled",
-            "capture_taskledger_cli",
-            "capture_managed_shell",
-            "capture_visible_stdout",
-            "capture_visible_stderr",
-            "capture_visible_combined",
-            "capture_payload_metadata",
-            "store_full_output_artifacts",
-            "fail_on_logging_error",
-            "capture_safe_read_only",
-            "capture_human_oriented",
-        }
-        else "integer"
-        if key in {"max_inline_chars", "max_artifact_bytes"}
-        else "array[string]",
-        default_value=getattr(_DEFAULT_CONFIG.agent_logging, key, None),
+        value_type,
+        default_value=default,
     )
-    for key in sorted(AGENT_LOGGING_CONFIG_KEYS)
-)
+
+
+AGENT_LOGGING_SCHEMA = {
+    item.name: _agent_logging_key(item.name) for item in fields(AgentLoggingConfig)
+}
 PROJECT_CONFIG_KEY_SCHEMA += tuple(
-    ConfigKeyHelp(
-        f"event_logging.{key}",
-        "Task lifecycle event logging setting.",
-        "boolean",
-        default_value=getattr(_DEFAULT_CONFIG.event_logging, key, None),
-    )
-    for key in sorted(EVENT_LOGGING_CONFIG_KEYS)
-    if key != "enabled"
+    AGENT_LOGGING_SCHEMA[key] for key in sorted(AGENT_LOGGING_SCHEMA)
 )
-PROJECT_CONFIG_KEY_SCHEMA += tuple(
-    ConfigKeyHelp(
-        f"worker_pipeline.{key}",
-        "Worker pipeline setting.",
-        "table" if key == "steps" else "boolean" if key == "enabled" else "string",
-    )
-    for key in sorted(
-        WORKER_PIPELINE_CONFIG_KEYS - {"enabled", "name", "mode", "steps"}
-    )
+
+
+def _section_schema(prefix: str) -> dict[str, ConfigKeyHelp]:
+    return {
+        entry.key.removeprefix(prefix): entry
+        for entry in PROJECT_CONFIG_KEY_SCHEMA
+        if entry.key.startswith(prefix)
+    }
+
+
+PROMPT_PROFILE_SCHEMA = _section_schema("prompt_profiles.<profile>.")
+SYNC_GIT_SCHEMA = _section_schema("sync.git.")
+EVENT_LOGGING_SCHEMA = _section_schema("event_logging.")
+SUPPORTED_PROJECT_CONFIG_KEYS = frozenset(
+    entry.key.split(".", 1)[0] for entry in PROJECT_CONFIG_KEY_SCHEMA
 )
-PROJECT_CONFIG_KEY_SCHEMA += tuple(
-    ConfigKeyHelp(
-        f"worker_pipeline.steps[].{key}",
-        "Worker step setting.",
-        "string",
-    )
-    for key in sorted(
-        WORKER_STEP_CONFIG_KEYS
-        - {
-            "id",
-            "label",
-            "lifecycle_stage",
-            "base_context",
-            "actor_role",
-            "kind",
-            "description",
-            "required_output",
-            "must_not",
-            "todo_tag",
-            "test_command_policy",
-        }
-    )
+LEGACY_PROJECT_CONFIG_KEYS = frozenset(
+    entry.key
+    for entry in PROJECT_CONFIG_KEY_SCHEMA
+    if not entry.mutable and "." not in entry.key and entry.key != "config_version"
 )

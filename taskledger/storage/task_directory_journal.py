@@ -7,7 +7,12 @@ from pathlib import Path
 
 from taskledger.errors import LaunchError
 from taskledger.ids import TASK_ID_FORMAT, parse_uuid7
-from taskledger.storage.atomic import atomic_write_text
+from taskledger.storage.common import is_sha256
+from taskledger.storage.recovery_transaction import (
+    read_journal,
+    safe_relative_path,
+    write_journal,
+)
 from taskledger.storage.task_identity import (
     LEGACY_GAP_CREATED_AT,
     missing_legacy_task_ids,
@@ -210,23 +215,6 @@ def _validate_journal_entries(journal: dict[str, object]) -> None:
             ) from exc
 
 
-def _is_sha256(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
-
-
-def _safe_relative_path(value: object) -> Path | None:
-    if not isinstance(value, str):
-        return None
-    path = Path(value)
-    if path.is_absolute() or not path.parts or ".." in path.parts or "." in path.parts:
-        return None
-    return path
-
-
 def _valid_base64(value: object) -> bool:
     if not isinstance(value, str):
         return False
@@ -249,11 +237,11 @@ def _validate_mixed_metadata(journal: dict[str, object]) -> None:
             "rollback_incomplete",
             "rollback_in_progress",
         }
-        or not _is_sha256(journal.get("plan_id"))
+        or not is_sha256(journal.get("plan_id"))
         or not isinstance(journal.get("reason"), str)
         or not str(journal.get("reason", "")).strip()
-        or not _is_sha256(journal.get("source_fingerprint"))
-        or not _is_sha256(journal.get("inventory_fingerprint"))
+        or not is_sha256(journal.get("source_fingerprint"))
+        or not is_sha256(journal.get("inventory_fingerprint"))
         or not isinstance(journal.get("prepared_at"), str)
         or not _is_uuid_directory_name(str(journal.get("transaction_id", "")))
         or (
@@ -295,11 +283,11 @@ def _validate_mixed_fingerprints(journal: dict[str, object]) -> None:
         if (
             not isinstance(item, dict)
             or not isinstance(item.get("path"), str)
-            or not _is_sha256(item.get("sha256"))
+            or not is_sha256(item.get("sha256"))
         ):
             raise LaunchError("Mixed-recovery journal source fingerprints are invalid.")
         path = item["path"]
-        if path not in fixed_paths and _safe_relative_path(path) is None:
+        if path not in fixed_paths and safe_relative_path(path) is None:
             raise LaunchError("Mixed-recovery journal contains an unsafe source path.")
 
 
@@ -323,14 +311,14 @@ def _validate_mixed_task_sources(
             or old != f"tasks/{legacy_id}"
             or new != f"tasks/{task_uuid}"
             or item.get("status") not in {"pending", "complete"}
-            or not _is_sha256(item.get("source_fingerprint"))
+            or not is_sha256(item.get("source_fingerprint"))
             or (
                 item.get("applied_fingerprint") is not None
-                and not _is_sha256(item.get("applied_fingerprint"))
+                and not is_sha256(item.get("applied_fingerprint"))
             )
             or (
                 item.get("protected_fingerprint") is not None
-                and not _is_sha256(item.get("protected_fingerprint"))
+                and not is_sha256(item.get("protected_fingerprint"))
             )
         ):
             raise LaunchError("Mixed-recovery journal contains an invalid task rename.")
@@ -348,7 +336,7 @@ def _validate_mixed_task_sources(
         path_text = item.get("path")
         task_uuid = item.get("task_uuid")
         legacy_id = item.get("legacy_task_id")
-        path = _safe_relative_path(path_text)
+        path = safe_relative_path(path_text)
         if (
             path is None
             or len(path.parts) != 2
@@ -356,11 +344,11 @@ def _validate_mixed_task_sources(
             or not isinstance(task_uuid, str)
             or path.parts[1] != task_uuid
             or not _is_uuid_directory_name(task_uuid)
-            or not _is_sha256(item.get("source_fingerprint"))
+            or not is_sha256(item.get("source_fingerprint"))
             or (legacy_id is not None and not isinstance(legacy_id, str))
             or (
                 item.get("protected_fingerprint") is not None
-                and not _is_sha256(item.get("protected_fingerprint"))
+                and not is_sha256(item.get("protected_fingerprint"))
             )
         ):
             raise LaunchError("Mixed-recovery journal contains an invalid UUID source.")
@@ -396,7 +384,7 @@ def _validate_mixed_tombstones(
             or item.get("new") != f"tombstones/{task_uuid}.toml"
             or not isinstance(document, dict)
             or not _valid_base64(item.get("original_contents_base64"))
-            or not _is_sha256(item.get("source_sha256"))
+            or not is_sha256(item.get("source_sha256"))
             or item.get("status") not in {"pending", "destination_written", "complete"}
         ):
             raise LaunchError(
@@ -464,8 +452,8 @@ def _validate_mixed_relations(
 
     guard_version = journal.get("relation_guard_version")
     for item in _journal_list(journal, "relation_backfills"):
-        path = _safe_relative_path(item.get("path"))
-        rollback_path = _safe_relative_path(item.get("rollback_path"))
+        path = safe_relative_path(item.get("path"))
+        rollback_path = safe_relative_path(item.get("rollback_path"))
         fields = item.get("fields")
         values = item.get("values")
         if (
@@ -475,8 +463,8 @@ def _validate_mixed_relations(
             or path.parts[0] != "tasks"
             or path.suffix != ".md"
             or not _valid_base64(item.get("original_contents_base64"))
-            or not _is_sha256(item.get("source_sha256"))
-            or not _is_sha256(item.get("expected_sha256"))
+            or not is_sha256(item.get("source_sha256"))
+            or not is_sha256(item.get("expected_sha256"))
             or item.get("status") not in {"pending", "complete"}
             or not isinstance(fields, list)
             or not fields
@@ -527,7 +515,7 @@ def _validate_mixed_relations(
                     for item in _journal_list(journal, "task_renames")
                     if item.get("new") == rename_root
                 )
-                if not _is_sha256(owner.get("protected_fingerprint")):
+                if not is_sha256(owner.get("protected_fingerprint")):
                     raise LaunchError(
                         "Guarded mixed-recovery relation owner lacks a "
                         "protected fingerprint."
@@ -543,7 +531,7 @@ def _validate_mixed_relations(
                 for item in _journal_list(journal, "preexisting_uuid_sources")
                 if item.get("path") == native_root
             )
-            if not _is_sha256(owner.get("protected_fingerprint")):
+            if not is_sha256(owner.get("protected_fingerprint")):
                 raise LaunchError(
                     "Guarded native relation owner lacks a protected fingerprint."
                 )
@@ -633,7 +621,7 @@ def _validate_reallocation_reference_rows(
             elif not isinstance(row.get("reason"), str):
                 raise LaunchError(f"Mixed-recovery {key} are invalid.")
             source_sha256 = row.get("source_sha256")
-            if source_sha256 is not None and not _is_sha256(source_sha256):
+            if source_sha256 is not None and not is_sha256(source_sha256):
                 raise LaunchError(f"Mixed-recovery {key} are invalid.")
 
 
@@ -649,7 +637,7 @@ def _validate_reallocation_journal(journal: dict[str, object]) -> None:
         prior_receipt.get("path") != _JOURNAL_NAME
         or prior_receipt.get("schema_version") != 1
         or not isinstance(prior_receipt.get("completed_at"), str)
-        or not _is_sha256(prior_receipt.get("sha256"))
+        or not is_sha256(prior_receipt.get("sha256"))
         or not _valid_base64(receipt_bytes)
     ):
         raise LaunchError("Mixed-recovery predecessor receipt is invalid.")
@@ -679,8 +667,8 @@ def _validate_reallocation_journal(journal: dict[str, object]) -> None:
             or old != f"tasks/{alias}"
             or new != f"tasks/{task_uuid}"
             or not _is_uuid_directory_name(task_uuid)
-            or not _is_sha256(action.get("source_fingerprint"))
-            or not _is_sha256(action.get("edited_fingerprint"))
+            or not is_sha256(action.get("source_fingerprint"))
+            or not is_sha256(action.get("edited_fingerprint"))
             or action.get("status")
             not in {
                 "pending",
@@ -717,7 +705,7 @@ def _validate_reallocation_journal(journal: dict[str, object]) -> None:
         for edited in edited_files:
             if not isinstance(edited, dict):
                 raise LaunchError("Mixed-recovery edited-file evidence is invalid.")
-            relative = _safe_relative_path(edited.get("path"))
+            relative = safe_relative_path(edited.get("path"))
             original = edited.get("original_contents_base64")
             expected = edited.get("expected_contents_base64")
             if (
@@ -729,8 +717,8 @@ def _validate_reallocation_journal(journal: dict[str, object]) -> None:
                 or not 0 <= edited["mode"] <= 0o777
                 or not _valid_base64(original)
                 or not _valid_base64(expected)
-                or not _is_sha256(edited.get("source_sha256"))
-                or not _is_sha256(edited.get("expected_sha256"))
+                or not is_sha256(edited.get("source_sha256"))
+                or not is_sha256(edited.get("expected_sha256"))
                 or edited.get("status") not in {"pending", "complete"}
             ):
                 raise LaunchError("Mixed-recovery edited-file evidence is invalid.")
@@ -760,12 +748,9 @@ def _validate_reallocation_journal(journal: dict[str, object]) -> None:
 def _read_journal(path: Path) -> dict[str, object] | None:
     if not path.exists():
         return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise LaunchError(
-            f"Invalid task-directory migration journal {path}: {exc}"
-        ) from exc
+    payload = read_journal(
+        path, error_prefix="Invalid task-directory migration journal"
+    )
     if (
         not isinstance(payload, dict)
         or payload.get("schema_version") not in {1, 2, 3}
@@ -795,4 +780,4 @@ def _read_journal(path: Path) -> dict[str, object] | None:
 
 
 def _write_journal(path: Path, journal: dict[str, object]) -> None:
-    atomic_write_text(path, json.dumps(journal, indent=2, sort_keys=True) + "\n")
+    write_journal(path, journal)

@@ -126,7 +126,6 @@ def render_legacy_taskledger_toml(
     )
 
 
-# Legacy initializer is inserted below.
 def init_legacy_project_state(
     workspace_root: Path,
     *,

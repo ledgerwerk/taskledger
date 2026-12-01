@@ -69,3 +69,29 @@ def _ensure_task_bundle(
         root / "handoffs",
     ):
         directory.mkdir(parents=True, exist_ok=True)
+
+
+def rewrite_task_refs(task_dir: Path, old_task_id: str, new_task_id: str) -> None:
+    """Rewrite old_task_id -> new_task_id in all .md files under task_dir.
+
+    Parses front matter, updates:
+    - ``id`` when its current value equals old_task_id
+    - ``task_id`` always set to new_task_id (adds it if missing)
+
+    Falls back to plain string replacement for files that cannot be parsed.
+    """
+    if old_task_id == new_task_id:
+        return
+    for md_file in sorted(task_dir.rglob("*.md")):
+        try:
+            metadata, body = read_markdown_front_matter(md_file)
+            if metadata.get("id") == old_task_id:
+                metadata["id"] = new_task_id
+            metadata["task_id"] = new_task_id
+            write_markdown_front_matter(md_file, metadata, body)
+        except Exception:  # noqa: BLE001
+            # Fall back to plain string replacement for unparseable files.
+            content = md_file.read_text(encoding="utf-8")
+            if old_task_id in content:
+                content = content.replace(old_task_id, new_task_id)
+                md_file.write_text(content, encoding="utf-8")

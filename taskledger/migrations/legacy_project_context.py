@@ -23,7 +23,7 @@ from taskledger.storage.project_identity import (
 )
 
 if TYPE_CHECKING:
-    from taskledger.storage.task_store import TaskledgerStoragePaths
+    from taskledger.storage.paths import TaskledgerStoragePaths
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +63,7 @@ def load_legacy_project_context(start: Path) -> LegacyProjectContext:
 
 
 def legacy_taskledger_paths(context: LegacyProjectContext) -> TaskledgerStoragePaths:
-    from taskledger.storage.task_store import TaskledgerStoragePaths
+    from taskledger.storage.paths import TaskledgerStoragePaths
 
     taskledger_root = context.project_paths.taskledger_dir
     ledger_dir = taskledger_root / "ledgers" / context.ledger_state.ref

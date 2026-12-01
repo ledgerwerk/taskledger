@@ -3,23 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from typer.testing import CliRunner
-
 from taskledger.api.tasks import create_task
 from taskledger.cli import app
 from taskledger.domain.sidecars import FileLink
 from taskledger.storage.task_store import load_links
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 
-
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 # specmason: req=REQ-0021 ac=AC-0289

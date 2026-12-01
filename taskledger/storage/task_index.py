@@ -20,13 +20,10 @@ from taskledger.domain._model_utils import (
 )
 from taskledger.domain.states import TaskStatusStage
 from taskledger.domain.task import TaskRecord
+from taskledger.storage.bundle_reads import TaskVisibility, list_tasks_from_paths
 from taskledger.storage.common import write_json
 from taskledger.storage.paths import TaskledgerStoragePaths
-from taskledger.storage.task_store import (
-    TaskVisibility,
-    list_tasks_from_paths,
-    task_markdown_path,
-)
+from taskledger.storage.task_paths import task_markdown_path
 
 logger = logging.getLogger(__name__)
 
@@ -240,50 +237,6 @@ def list_task_summaries(
     return results
 
 
-def resolve_task_summary(
-    paths: TaskledgerStoragePaths,
-    ref: str,
-    *,
-    include_archived: bool = False,
-) -> TaskSummaryRecord:
-    """Resolve a task summary by ID or slug from the index."""
-    from taskledger.storage.task_store import _normalize_numeric_ref
-
-    normalized_ref = ref.strip().lower()
-    normalized_id = _normalize_numeric_ref(normalized_ref, "task")
-
-    summaries = list_task_summaries(paths, visibility="all")
-
-    # ID lookup
-    for s in summaries:
-        if s.id == ref or s.id == normalized_id or s.task_uuid == ref:
-            if not include_archived and s.archived_at is not None:
-                continue
-            return s
-
-    # Slug lookup
-    visible_matches = [
-        s for s in summaries if s.archived_at is None and s.slug == normalized_ref
-    ]
-    if len(visible_matches) == 1:
-        return visible_matches[0]
-    if len(visible_matches) > 1:
-        raise ValueError(f"Duplicate visible task slug: {ref}")
-
-    if not include_archived:
-        raise ValueError(f"Task not found: {ref}")
-
-    archived_matches = [
-        s for s in summaries if s.archived_at is not None and s.slug == normalized_ref
-    ]
-    if len(archived_matches) == 1:
-        return archived_matches[0]
-    if len(archived_matches) > 1:
-        ids = ", ".join(sorted(s.id for s in archived_matches))
-        raise ValueError(f"Archived task slug is ambiguous: {ref}. Use one of: {ids}")
-    raise ValueError(f"Task not found: {ref}")
-
-
 def _best_effort_update_task_index(
     paths: TaskledgerStoragePaths,
     task_id: str,
@@ -346,30 +299,3 @@ def update_task_index_entry(paths: TaskledgerStoragePaths, task: TaskRecord) -> 
         entries.append(new_entry)
 
     _best_effort_update_task_index(paths, task.id, update)
-
-
-def remove_task_index_entry(paths: TaskledgerStoragePaths, task_id: str) -> None:
-    """Remove one task summary by stable identity when it is resolvable."""
-    from taskledger.errors import LaunchError
-    from taskledger.storage.task_identity import task_identity_for_ref
-
-    try:
-        task_uuid = str(task_identity_for_ref(paths, task_id).task_uuid)
-    except LaunchError:
-        task_uuid = None
-
-    def update(entries: list[dict[str, object]]) -> None:
-        entries[:] = [
-            entry
-            for entry in entries
-            if not (
-                isinstance(entry, dict)
-                and (
-                    entry.get("task_uuid") == task_uuid
-                    if task_uuid is not None
-                    else entry.get("id") == task_id
-                )
-            )
-        ]
-
-    _best_effort_update_task_index(paths, task_id, update)

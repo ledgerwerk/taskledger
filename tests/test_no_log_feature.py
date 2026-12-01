@@ -16,13 +16,11 @@ from taskledger.services.agent_logging import (
 )
 from taskledger.storage.agent_logs import load_agent_command_logs
 from taskledger.storage.project_config import AgentLoggingConfig
+from tests.support.cli import make_runner
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

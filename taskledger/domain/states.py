@@ -187,10 +187,6 @@ EXIT_CODE_STALE_LOCK_REQUIRES_BREAK = EXIT_CODE_LOCK_CONFLICT
 EXIT_CODE_INDEX_REBUILD_FAILED = EXIT_CODE_STORAGE_ERROR
 
 
-def is_active_stage(stage: TaskStatusStage) -> bool:
-    return stage in ACTIVE_TASK_STAGES
-
-
 def can_transition(current: TaskStatusStage, target: TaskStatusStage) -> bool:
     return target in ALLOWED_STAGE_TRANSITIONS[current]
 

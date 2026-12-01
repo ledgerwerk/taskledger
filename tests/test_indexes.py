@@ -234,7 +234,7 @@ def test_path_bound_sidecar_readers_do_not_resolve_project_paths(
     paths = resolve_taskledger_paths(tmp_path)
 
     with patch(
-        "taskledger.storage.task_store.resolve_taskledger_paths",
+        "taskledger.storage.workspace_paths.resolve_taskledger_paths",
         side_effect=AssertionError,
     ):
         assert load_requirements_from_paths(paths, task.id).requirements == ()

@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from taskledger.errors import LaunchError
+from taskledger.ledgercore_adapter.storage import set_taskledger_mount_target
 from taskledger.services.git_sync import build_git_sync_config
 from taskledger.storage.init import init_canonical_project_state
-from taskledger.storage.ledgercore_backend import set_taskledger_mount_target
 
 
 def test_git_sync_derives_repository_and_data_relative_path(tmp_path: Path) -> None:

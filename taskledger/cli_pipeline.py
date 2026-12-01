@@ -9,6 +9,7 @@ from taskledger.cli_common import (
     cli_state_from_context,
     emit_error,
     emit_payload,
+    invoke_and_emit,
     launch_error_exit_code,
     render_json,
     resolve_cli_task,
@@ -27,22 +28,16 @@ def register_pipeline_commands(app: typer.Typer) -> None:
     @app.command("show")
     def show_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = worker_pipeline_show(state.cwd)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(ctx, payload, human=_pipeline_show_human(payload))
+        invoke_and_emit(
+            ctx, lambda: worker_pipeline_show(state.cwd), human=_pipeline_show_human
+        )
 
     @app.command("list")
     def list_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = worker_pipeline_list(state.cwd)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(ctx, payload, human=_pipeline_list_human(payload))
+        invoke_and_emit(
+            ctx, lambda: worker_pipeline_list(state.cwd), human=_pipeline_list_human
+        )
 
     @app.command("next")
     def next_command(
@@ -50,10 +45,11 @@ def register_pipeline_commands(app: typer.Typer) -> None:
         task_ref: TaskOption = None,
     ) -> None:
         state = cli_state_from_context(ctx)
-        try:
+
+        def next_step() -> dict[str, object]:
             status = worker_pipeline_status(state.cwd)
             if not bool(status["configured"]) or not bool(status["enabled"]):
-                payload = {
+                return {
                     "kind": "worker_pipeline_next",
                     "configured": status["configured"],
                     "enabled": status["enabled"],
@@ -61,13 +57,10 @@ def register_pipeline_commands(app: typer.Typer) -> None:
                     "step": None,
                     "reason": status["message"],
                 }
-            else:
-                task = resolve_cli_task(state.cwd, task_ref)
-                payload = worker_pipeline_next(state.cwd, task.id)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(ctx, payload, human=_pipeline_next_human(payload))
+            task = resolve_cli_task(state.cwd, task_ref)
+            return worker_pipeline_next(state.cwd, task.id)
+
+        invoke_and_emit(ctx, next_step, human=_pipeline_next_human)
 
     @app.command("context")
     def context_command(

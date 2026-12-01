@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 def require_taskledger_layout(workspace_root: Path) -> TaskledgerStoragePaths:
     """Resolve durable project state without creating directories or indexes."""
     from taskledger.storage.paths import probe_taskledger_project
-    from taskledger.storage.task_store import resolve_taskledger_paths
+    from taskledger.storage.workspace_paths import resolve_taskledger_paths
 
     paths = resolve_taskledger_paths(workspace_root)
     probe = probe_taskledger_project(workspace_root)
@@ -36,7 +36,7 @@ def require_taskledger_layout(workspace_root: Path) -> TaskledgerStoragePaths:
 def require_mutable_taskledger_layout(workspace_root: Path) -> TaskledgerStoragePaths:
     """Prepare mutable canonical project state and return its storage paths."""
     from taskledger.storage.project_context import require_mutable_project_context
-    from taskledger.storage.task_store import taskledger_paths_from_context
+    from taskledger.storage.workspace_paths import taskledger_paths_from_context
 
     context = require_mutable_project_context(workspace_root)
     return taskledger_paths_from_context(context)

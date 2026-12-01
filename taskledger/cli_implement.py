@@ -24,7 +24,9 @@ from taskledger.cli_common import (
     TaskRefArgument,
     cli_state_from_context,
     emit_error,
+    emit_managed_command_streams,
     emit_payload,
+    invoke,
     launch_error_exit_code,
     reject_workflow_positional_task_ref,
     resolve_cli_actor_harness,
@@ -311,19 +313,15 @@ def command_command(
 ) -> None:
     state = cli_state_from_context(ctx)
     argv = tuple(ctx.args)
-    try:
-        task = resolve_cli_task(state.cwd, task_ref)
-        payload = run_implementation_command(
+    payload = invoke(
+        ctx,
+        lambda: run_implementation_command(
             state.cwd,
-            task.id,
+            resolve_cli_task(state.cwd, task_ref).id,
             argv=argv,
             command_cwd=state.managed_command_cwd,
-        )
-    except LaunchError as exc:
-        emit_error(ctx, exc)
-        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    from taskledger.cli_common import emit_managed_command_streams
-
+        ),
+    )
     emit_managed_command_streams(ctx, payload)
     check_data: dict[str, object] = payload.get("check") or {}  # type: ignore[assignment]
     emit_payload(

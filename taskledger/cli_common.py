@@ -1,22 +1,23 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 
 import typer
 
-from taskledger.compat.ledgercore import (
-    make_cli_error_envelope,
-    make_cli_success_envelope,
-)
 from taskledger.domain.models import ActorRef, HarnessRef
 from taskledger.error_metadata import error_code as _error_code
 from taskledger.error_metadata import error_exit_code as _error_exit_code
 from taskledger.error_metadata import launch_error_exit_code as _launch_error_exit_code
 from taskledger.error_metadata import task_id_from_value as _task_id_from_value
 from taskledger.errors import LaunchError, TaskledgerError
+from taskledger.ledgercore_adapter.runtime import (
+    make_cli_error_envelope,
+    make_cli_success_envelope,
+)
 from taskledger.storage.paths import discover_workspace_root
 from taskledger.storage.task_store import TaskRecord, resolve_task_or_active
 
@@ -293,6 +294,30 @@ def emit_payload(
     typer.echo(human)
 
 
+T = TypeVar("T")
+
+
+def invoke(ctx: typer.Context, operation: Callable[[], T]) -> T:
+    try:
+        return operation()
+    except LaunchError as exc:
+        emit_error(ctx, exc)
+        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+
+
+def invoke_and_emit(
+    ctx: typer.Context,
+    operation: Callable[[], T],
+    *,
+    result_type: str | None = None,
+    human: str | Callable[[T], str | None] | None = None,
+) -> T:
+    result = invoke(ctx, operation)
+    rendered = human(result) if callable(human) else human
+    emit_payload(ctx, result, result_type=result_type, human=rendered)
+    return result
+
+
 def emit_managed_command_streams(
     ctx: typer.Context,
     payload: dict[str, object],
@@ -405,37 +430,6 @@ def _command_parts(ctx: typer.Context) -> list[str]:
         elif parts and parts[0] == Path(root_name).name:
             parts = parts[1:]
     return parts
-
-
-def _infer_result_type(payload: Any) -> str:
-    if isinstance(payload, list):
-        return "collection"
-    if isinstance(payload, str):
-        return "text"
-    if not isinstance(payload, dict):
-        return type(payload).__name__
-    if isinstance(payload.get("task"), dict):
-        return "task"
-    if isinstance(payload.get("plan"), dict):
-        return "plan"
-    if isinstance(payload.get("run"), dict):
-        return "run"
-    if isinstance(payload.get("todo"), dict):
-        return "todo"
-    if "lock" in payload:
-        return "lock"
-    if {"id", "status_stage", "title"}.issubset(payload):
-        return "task"
-    if {"run_id", "run_type", "status"}.issubset(payload):
-        return "run"
-    if {"task_id", "plan_version", "status"}.issubset(payload):
-        return "plan"
-    if any(
-        key in payload for key in ("tasks", "plans", "questions", "locks", "file_links")
-    ):
-        return "collection"
-    kind = payload.get("kind")
-    return str(kind) if kind else "object"
 
 
 def _error_envelope(
@@ -744,15 +738,6 @@ def _render_plan_lint_error_details(plan_lint: dict[str, object]) -> list[str]:
     return lines
 
 
-def _event_refs(payload: Any) -> list[str]:
-    if not isinstance(payload, dict):
-        return []
-    events = payload.get("events")
-    if isinstance(events, list):
-        return [str(item) for item in events]
-    return []
-
-
 def _event_refs_as_tuples(payload: Any) -> tuple[dict[str, object], ...]:
     """Extract events as a tuple of dicts for envelope compatibility."""
     if not isinstance(payload, dict):
@@ -855,46 +840,3 @@ def _event_summary(evt: dict[str, object]) -> str:
         f"{k}={v}" for k, v in data.items() if isinstance(v, str | int | float | bool)
     ]
     return " ".join(parts[:3])
-
-
-def human_list(title: str, rows: list[str]) -> str:
-    if not rows:
-        return f"{title}\n(empty)"
-    return "\n".join([title, *rows])
-
-
-def actor_options() -> dict[str, Any]:
-    """
-    Returns option descriptors for actor/harness identity.
-    Used by commands to capture who is performing work and via what tool.
-    """
-    return {
-        "actor": typer.Option(
-            None,
-            "--actor",
-            help="Actor type: user (human), agent (coding tool), or system.",
-        ),
-        "actor_name": typer.Option(
-            None,
-            "--actor-name",
-            help='Actor name (e.g., "codex", "nahrstaedt").',
-        ),
-        "actor_role": typer.Option(
-            None,
-            "--actor-role",
-            help=(
-                "Current role in task lifecycle "
-                "(planner, implementer, validator, reviewer, operator)."
-            ),
-        ),
-        "harness": typer.Option(
-            None,
-            "--harness",
-            help='Harness name (e.g., "codex", "opencode", "manual", "ci").',
-        ),
-        "session_id": typer.Option(
-            None,
-            "--session-id",
-            help="External session identifier.",
-        ),
-    }

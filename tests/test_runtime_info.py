@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from taskledger.compat.ledgercore import LedgercoreVersionInfo
+from taskledger.ledgercore_adapter.runtime import LedgercoreVersionInfo
 
 
 class TestRuntimeInfo:

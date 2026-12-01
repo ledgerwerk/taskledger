@@ -301,16 +301,6 @@ def _lock_inspection_human(payload: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
-def _expired_locks_human(payload: object) -> str:
-    if not isinstance(payload, list) or not payload:
-        return "EXPIRED LOCKS\n(empty)"
-    lines = ["EXPIRED LOCKS"]
-    for item in payload:
-        if isinstance(item, dict):
-            lines.append(str(item.get("task_id")))
-    return "\n".join(lines)
-
-
 def doctor_command(
     ctx: typer.Context,
     verbose: Annotated[

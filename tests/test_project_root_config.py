@@ -5,12 +5,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
 from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
 from taskledger.errors import LaunchError
-from taskledger.migrations.legacy_init import render_legacy_taskledger_toml
 from taskledger.services.doctor import inspect_project
 from taskledger.storage.ledger_config import load_ledger_identity
 from taskledger.storage.meta import StorageMeta
@@ -23,16 +21,10 @@ from taskledger.storage.project_config import (
     merge_project_config,
 )
 from taskledger.storage.project_context import resolve_project_paths
+from tests.support.cli import make_runner
+from tests.support.legacy_layout import render_legacy_taskledger_toml
 
-
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 def _write_storage_root(path: Path) -> None:

@@ -17,8 +17,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from taskledger.compat.ledgercore import StorageMigrationHooks
 from taskledger.errors import LaunchError
+from taskledger.ledgercore_adapter.runtime import StorageMigrationHooks
+from taskledger.storage.migration_quiescence import require_no_active_taskledger_locks
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,31 +33,6 @@ class TaskledgerMigrationContext:
     destination_path: Path
     stage_path: Path | None = None
     backup_path: Path | None = None
-
-
-def require_no_active_taskledger_locks(workspace_root: Path) -> None:
-    """Verify no active Taskledger locks exist.
-
-    This is the quiescence check - called before staging and before
-    activation boundaries.
-
-    Raises:
-        LaunchError: If active locks are found.
-    """
-    from taskledger.services.run_store import list_locks
-
-    locks = list_locks(workspace_root)
-    if locks:
-        active = [str(lock) for lock in locks]
-        raise LaunchError(
-            f"Active Taskledger locks prevent migration: {', '.join(active)}",
-            code="TASKLEDGER_STORAGE_MIGRATION_ACTIVE_LOCKS",
-            details={"active_locks": active},
-            remediation=[
-                "Wait for active operations to complete.",
-                "Or break stale locks with `taskledger repair lock`.",
-            ],
-        )
 
 
 def validate_staged_domain_state(

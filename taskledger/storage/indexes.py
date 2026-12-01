@@ -81,15 +81,15 @@ def _update_index(
 
 
 def rebuild_taskledger_indexes(paths: TaskledgerStoragePaths) -> dict[str, int]:
+    from taskledger.storage.bundle_reads import (
+        list_introductions_from_paths,
+        list_tasks_from_paths,
+    )
+    from taskledger.storage.lock_records import load_lock_records_from_paths
     from taskledger.storage.locks import lock_is_expired
     from taskledger.storage.sidecar_index import rebuild_sidecar_index
     from taskledger.storage.task_index import rebuild_task_index
-    from taskledger.storage.task_store import (
-        list_introductions_from_paths,
-        list_tasks_from_paths,
-        load_lock_records_from_paths,
-        load_requirements_from_paths,
-    )
+    from taskledger.storage.task_sidecars import load_requirements_from_paths
 
     tasks = list_tasks_from_paths(paths)
     introductions = list_introductions_from_paths(paths)
@@ -140,12 +140,12 @@ def rebuild_taskledger_indexes(paths: TaskledgerStoragePaths) -> dict[str, int]:
 def load_active_locks_from_index(paths: TaskledgerStoragePaths) -> list[TaskLock]:
     from dataclasses import replace
 
+    from taskledger.storage.lock_records import load_lock_records_from_paths
     from taskledger.storage.locks import lock_is_expired
     from taskledger.storage.task_identity import (
         AMBIGUOUS_LEGACY_TASK_REF,
         task_identity_for_stored_ref,
     )
-    from taskledger.storage.task_store import load_lock_records_from_paths
 
     path = paths.active_locks_index_path
     if index_is_dirty(paths, "active_locks") or not path.is_file():
@@ -259,36 +259,6 @@ def update_dependency_index_entry(
         paths.dependencies_index_path,
         update,
         task_id=owner.task_id,
-    )
-
-
-def remove_dependency_index_entry(paths: TaskledgerStoragePaths, task_id: str) -> None:
-    """Remove one dependency entry by its stable task identity."""
-    from taskledger.errors import LaunchError
-    from taskledger.storage.task_identity import task_identity_for_ref
-
-    try:
-        task_uuid = str(task_identity_for_ref(paths, task_id).task_uuid)
-    except LaunchError:
-        task_uuid = None
-
-    def update(entries: list[dict[str, object]]) -> None:
-        entries[:] = [
-            entry
-            for entry in entries
-            if not (
-                entry.get("task_uuid") == task_uuid
-                if task_uuid is not None
-                else entry.get("task_id") == task_id
-            )
-        ]
-
-    _best_effort_update_index(
-        paths,
-        "dependencies",
-        paths.dependencies_index_path,
-        update,
-        task_id=task_id,
     )
 
 

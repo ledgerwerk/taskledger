@@ -13,6 +13,7 @@ from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
 from taskledger.services.git_utils import run_git
 from taskledger.storage.task_store import resolve_taskledger_paths, task_dir
+from tests.support.cli import make_runner
 
 pytestmark = [
     pytest.mark.cli,
@@ -23,10 +24,7 @@ pytestmark = [
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

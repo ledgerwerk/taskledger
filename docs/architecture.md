@@ -1,6 +1,6 @@
 ---
 title: "Architecture Documentation"
-version: 11
+version: 12
 generator: "archledger 0.4.0"
 arc42_template_version: "9.0-EN"
 ---
@@ -313,7 +313,7 @@ The runtime view traces the main operational scenarios through the system:
 
 **Result**: Task reaches `done` with all todos complete and all mandatory criteria passed. Events trail the full history.
 
-**Key policy checks**: `can_start_planning`, `plan_propose_decision`, `plan_approve_decision`, implementation requires accepted plan, validation requires finished implementation run.
+**Key policy checks**: `plan_propose_decision`, `plan_approve_decision`, implementation requires accepted plan, validation requires finished implementation run.
 
 ## Lock acquisition, heartbeat, and release
 
@@ -517,7 +517,7 @@ Key architecture decisions documented as ADR records:
 
 ## Markdown/YAML front matter as canonical format
 
-**Document version:** 11
+**Document version:** 12
 
 ## Context
 
@@ -542,7 +542,7 @@ Store all records as Markdown files with YAML front matter (`---` delimited). Me
 
 ## Sidecar summary index as derived rebuildable cache
 
-**Document version:** 11
+**Document version:** 12
 
 ## Context
 
@@ -567,7 +567,7 @@ Maintain JSON index files in the Ledgercore-resolved Taskledger `indexes` mount 
 
 ## Explicit lifecycle gates with policy decisions
 
-**Document version:** 11
+**Document version:** 12
 
 ## Context
 
@@ -591,7 +591,7 @@ Implement lifecycle gates as pure policy functions in `taskledger/domain/policie
 
 ## Typer CLI framework
 
-**Document version:** 11
+**Document version:** 12
 
 ## Context
 
@@ -615,7 +615,7 @@ Use Typer (built on Click) for the CLI. Typer provides type-annotated parameters
 
 ## Task bundle directory layout
 
-**Document version:** 11
+**Document version:** 12
 
 ## Context
 
@@ -645,7 +645,7 @@ Storage layout 6 migrates layout-5 numeric task bundles to deterministic UUIDv7 
 
 ## External skill packaging
 
-**Document version:** 11
+**Document version:** 12
 
 ## Context
 

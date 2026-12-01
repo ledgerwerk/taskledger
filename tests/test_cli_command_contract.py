@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from taskledger.cli import app
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 
 REMOVED_COMMANDS = {
     "task new",
@@ -23,10 +24,7 @@ REMOVED_COMMANDS = {
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

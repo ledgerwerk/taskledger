@@ -25,7 +25,6 @@ from taskledger.storage.paths import TaskledgerStoragePaths
 from taskledger.storage.task_paths import (
     link_markdown_path,
     requirement_markdown_path,
-    resolve_taskledger_paths,
     task_links_dir,
     task_requirements_dir,
     task_todos_dir,
@@ -38,6 +37,7 @@ from taskledger.storage.task_records import (
     _requirement_id_from_task,
     _write_markdown_record,
 )
+from taskledger.storage.workspace_paths import resolve_taskledger_paths
 from taskledger.timeutils import utc_now_iso
 
 

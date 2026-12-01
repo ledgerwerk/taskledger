@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
 from taskledger.cli import app
 from taskledger.domain.models import AgentCommandLogRecord
@@ -22,18 +21,12 @@ from taskledger.storage.project_config import (
 )
 from taskledger.storage.task_store import resolve_taskledger_paths
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
 
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 def _init_project(tmp_path: Path) -> None:

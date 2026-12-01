@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from taskledger.compat.ledgercore import (
+from taskledger.ledgercore_adapter.runtime import (
     LEDGERCORE_REQUIREMENT,
     CommonCLIState,
     ErrorEnvelope,
@@ -42,7 +42,7 @@ class TestVersionCheck:
         with (
             patch("ledgercore.__version__", "0.6.1"),
             patch(
-                "taskledger.compat.ledgercore.importlib_metadata.version",
+                "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
                 return_value="0.6.1",
             ),
         ):
@@ -53,7 +53,7 @@ class TestVersionCheck:
         with (
             patch("ledgercore.__version__", version),
             patch(
-                "taskledger.compat.ledgercore.importlib_metadata.version",
+                "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
                 return_value=version,
             ),
             pytest.raises(RuntimeError, match=LEDGERCORE_REQUIREMENT),
@@ -64,7 +64,7 @@ class TestVersionCheck:
         with (
             patch("ledgercore.__version__", "0.6.1"),
             patch(
-                "taskledger.compat.ledgercore.importlib_metadata.version",
+                "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
                 return_value="0.6.1",
             ),
         ):
@@ -80,7 +80,7 @@ class TestVersionCheck:
         with (
             patch("ledgercore.__version__", "0.5.1"),
             patch(
-                "taskledger.compat.ledgercore.importlib_metadata.version",
+                "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
                 return_value="0.6.1",
             ),
         ):
@@ -111,7 +111,7 @@ class TestVersionCheck:
         with (
             patch("ledgercore.__version__", version),
             patch(
-                "taskledger.compat.ledgercore.importlib_metadata.version",
+                "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
                 return_value=version,
             ),
         ):
@@ -127,7 +127,7 @@ class TestVersionCheck:
         with (
             patch("ledgercore.__version__", "0.6.1"),
             patch(
-                "taskledger.compat.ledgercore.importlib_metadata.version",
+                "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
                 side_effect=importlib.metadata.PackageNotFoundError("ledgercore"),
             ),
         ):

@@ -5,13 +5,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "taskledger"
-MAX_MODULE_LINES = 1500
+MAX_MODULE_LINES = 1200
 MAX_FUNCTION_LINES = 250
 
 MODULE_LINE_WHITELIST: dict[str, str] = {
+    "taskledger/cli_repair.py": "Repair CLI command family remains cohesive.",
+    "taskledger/exchange.py": "Archive validation and I/O share an ownership boundary.",
+    "taskledger/services/allocation_recovery.py": (
+        "Allocation recovery preserves transaction and identity invariants."
+    ),
+    "taskledger/services/doctor_checks/project_inspection.py": (
+        "Project inspection coordinates ordered read-only diagnostics."
+    ),
+    "taskledger/services/repair.py": "Repair facade coordinates domain-specific flows.",
     "taskledger/storage/mixed_layout_journal.py": (
         "Coordinates resumable mixed-layout apply, verification, and rollback."
     ),
+    "taskledger/storage/mixed_layout_recovery.py": (
+        "Builds read-only proofs for mixed-layout recovery plans."
+    ),
+    "taskledger/storage/task_directory_migration.py": (
+        "Migrates UUID bundles with durable journal and recovery semantics."
+    ),
+}
+
+# Exact current sizes are ratchets. Reduce each limit when the owning module shrinks.
+MODULE_LINE_BUDGETS: dict[str, int] = {
+    "taskledger/cli_repair.py": 1336,
+    "taskledger/exchange.py": 1401,
+    "taskledger/services/allocation_recovery.py": 1472,
+    "taskledger/services/doctor_checks/project_inspection.py": 1346,
+    "taskledger/services/repair.py": 1394,
+    "taskledger/storage/mixed_layout_journal.py": 1710,
+    "taskledger/storage/mixed_layout_recovery.py": 1468,
+    "taskledger/storage/task_directory_migration.py": 1220,
 }
 
 FUNCTION_LINE_WHITELIST: dict[str, str] = {}
@@ -186,14 +213,18 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/services/doctor_checks/schema_inspection.py::inspect_schema:except-2": (
         "Doctor schema inspection records unreadable storage metadata as an error."
     ),
-    (
-        "taskledger/storage/task_directory_migration.py::"
-        "_migrate_v5_task_directories_for_paths:except-1"
-    ): ("Task-directory migration rolls back a failed per-ledger transaction."),
-    (
-        "taskledger/storage/task_directory_migration.py::"
-        "_migrate_v5_task_directories_for_paths:except-2"
-    ): ("Task-directory migration reports rollback failure with its recovery journal."),
+    "taskledger/storage/recovery_transaction.py::apply_with_rollback:except-1": (
+        "Recovery rolls back a failed apply but preserves process interruptions."
+    ),
+    "taskledger/storage/recovery_transaction.py::apply_with_rollback:except-2": (
+        "Recovery reports automatic rollback failures through the owning flow."
+    ),
+    "taskledger/storage/recovery_transaction.py::rollback_actions:except-1": (
+        "Recovery records per-action restore failures and keeps rollback retryable."
+    ),
+    "taskledger/storage/recovery_transaction.py::rollback_actions:except-2": (
+        "Recovery stops when rollback progress cannot be persisted."
+    ),
     "taskledger/services/doctor_checks/index_inspection.py::inspect_indexes:except-1": (
         "Doctor index inspection degrades gracefully when event loading fails."
     ),
@@ -278,24 +309,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     ): ("Standalone schema doctor records project-scan failures as diagnostics."),
     (
         "taskledger/storage/mixed_layout_journal.py::"
-        "apply_mixed_layout_recovery:except-1"
-    ): ("Mixed recovery rolls back the transaction when journaled apply fails."),
-    (
-        "taskledger/storage/mixed_layout_journal.py::"
-        "apply_mixed_layout_recovery:except-2"
-    ): (
-        "Mixed recovery persists rollback-incomplete state if automatic rollback fails."
-    ),
-    (
-        "taskledger/storage/mixed_layout_journal.py::"
-        "resume_mixed_layout_recovery:except-1"
-    ): ("Mixed recovery rolls back the transaction when journal resume fails."),
-    (
-        "taskledger/storage/mixed_layout_journal.py::"
-        "resume_mixed_layout_recovery:except-2"
-    ): ("Mixed recovery persists rollback-incomplete state if resume rollback fails."),
-    (
-        "taskledger/storage/mixed_layout_journal.py::"
         "rollback_mixed_layout_recovery:except-1"
     ): ("Mixed recovery records rollback-incomplete state for explicit retry."),
     ("taskledger/storage/task_identity.py::canonicalize_legacy_tombstones:except-1"): (
@@ -360,39 +373,43 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/storage/task_index.py::rebuild_task_index:except-1": (
         "Task index rebuild skips unparseable task files and continues."
     ),
-    "taskledger/storage/task_store.py::save_task_from_paths:except-1": (
+    "taskledger/storage/task_repository.py::save_task_from_paths:except-1": (
         "save_task_from_paths write-through index update degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::rewrite_task_refs:except-1": (
+    "taskledger/storage/task_records.py::rewrite_task_refs:except-1": (
         "rewrite_task_refs falls back to plain string replacement when "
         "front matter parsing fails."
     ),
-    "taskledger/storage/task_store.py::save_question:except-1": (
+    "taskledger/storage/task_repository.py::save_question:except-1": (
         "save_question write-through sidecar index update degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::save_run:except-1": (
+    "taskledger/storage/task_repository.py::save_run:except-1": (
         "save_run write-through sidecar index update degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::save_code_review:except-1": (
+    "taskledger/storage/task_repository.py::save_code_review:except-1": (
         "save_code_review write-through sidecar index update degrades gracefully."
     ),
     "taskledger/storage/task_sidecars.py::save_todos:except-1": (
         "save_todos write-through sidecar index update degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::_task_latest_impl_run_from_paths:except-1": (
-        "_task_latest_impl_run_from_paths returns None when resolution fails."
-    ),
-    "taskledger/storage/task_store.py::list_handoffs_with_errors_from_paths:except-1": (
+    (
+        "taskledger/storage/task_repository.py::"
+        "_task_latest_impl_run_from_paths:except-1"
+    ): ("_task_latest_impl_run_from_paths returns None when resolution fails."),
+    (
+        "taskledger/storage/bundle_reads.py::"
+        "list_handoffs_with_errors_from_paths:except-1"
+    ): (
         "list_handoffs_with_errors_from_paths tolerates malformed handoffs "
         "and continues scanning."
     ),
-    "taskledger/storage/task_store.py::save_handoff:except-1": (
+    "taskledger/storage/task_repository.py::save_handoff:except-1": (
         "save_handoff write-through sidecar index update degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::save_lock_from_paths:except-1": (
+    "taskledger/storage/task_repository.py::save_lock_from_paths:except-1": (
         "save_lock_from_paths active-lock index update degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::save_lock_from_paths:except-2": (
+    "taskledger/storage/task_repository.py::save_lock_from_paths:except-2": (
         "save_lock_from_paths sidecar summary update degrades gracefully."
     ),
     "taskledger/services/maintenance.py::garbage_collect:except-1": (
@@ -413,16 +430,16 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/storage/task_index.py::_best_effort_update_task_index:except-1": (
         "Task-index update marks the index dirty instead of failing."
     ),
-    "taskledger/storage/task_store.py::save_introduction_from_paths:except-1": (
+    ("taskledger/storage/task_repository.py::save_introduction_from_paths:except-1"): (
         "save_introduction_from_paths introductions index degrades gracefully."
     ),
     "taskledger/storage/task_sidecars.py::save_requirements_from_paths:except-1": (
         "save_requirements_from_paths sidecar summary degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::remove_lock_from_paths:except-1": (
+    "taskledger/storage/task_repository.py::remove_lock_from_paths:except-1": (
         "remove_lock_from_paths active-lock index removal degrades gracefully."
     ),
-    "taskledger/storage/task_store.py::remove_lock_from_paths:except-2": (
+    "taskledger/storage/task_repository.py::remove_lock_from_paths:except-2": (
         "remove_lock_from_paths sidecar summary update degrades gracefully."
     ),
     (
@@ -447,20 +464,22 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/services/allocation_recovery.py::_append_transaction_events:except-2": (
         "Event verification failures remain pending for explicit audit recovery."
     ),
-    "taskledger/services/allocation_recovery.py::_rollback_transaction:except-1": (
-        "Rollback records tombstone restore failures without hiding journal state."
+    (
+        "taskledger/services/allocation_recovery.py::"
+        "_rollback_identity_conflict_transaction:except-1"
+    ): ("Identity rollback preflight verifies filesystem ownership."),
+    (
+        "taskledger/services/allocation_recovery.py::"
+        "_rollback_identity_conflict_transaction:except-2"
+    ): ("Identity rollback final journal failures remain explicit recovery errors."),
+    ("taskledger/services/allocation_recovery.py::_rollback_transaction:except-1"): (
+        "Allocation rollback preflight verifies source and quarantine ownership."
     ),
-    "taskledger/services/allocation_recovery.py::_rollback_transaction:except-2": (
-        "Rollback records source restore failures for operator recovery."
+    ("taskledger/services/allocation_recovery.py::_rollback_transaction:except-2"): (
+        "Allocation rollback preflight journal failures block unsafe restoration."
     ),
-    "taskledger/services/allocation_recovery.py::_rollback_transaction:except-3": (
-        "Rollback records tombstone cleanup failures in the transaction journal."
-    ),
-    "taskledger/services/allocation_recovery.py::_rollback_transaction:except-4": (
-        "Rollback records filesystem verification failures explicitly."
-    ),
-    "taskledger/services/allocation_recovery.py::_rollback_transaction:except-5": (
-        "Rollback persistence failures are returned as incomplete recovery errors."
+    ("taskledger/services/allocation_recovery.py::_rollback_transaction:except-3"): (
+        "Allocation rollback final journal failures remain explicit recovery errors."
     ),
     (
         "taskledger/services/allocation_recovery.py::"
@@ -474,22 +493,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "taskledger/services/allocation_recovery.py::"
         "apply_allocation_repair_batch:except-3"
     ): ("Post-commit diagnostics preserve transaction results on scan failure."),
-    (
-        "taskledger/services/allocation_recovery.py::"
-        "_rollback_identity_conflict_transaction:except-1"
-    ): ("Rollback preflight blocks unsafe or changed filesystem ownership."),
-    (
-        "taskledger/services/allocation_recovery.py::"
-        "_rollback_identity_conflict_transaction:except-2"
-    ): ("Per-action restoration failures remain available for explicit recovery."),
-    (
-        "taskledger/services/allocation_recovery.py::"
-        "_rollback_identity_conflict_transaction:except-3"
-    ): ("Rollback progress persistence failures stop the batch."),
-    (
-        "taskledger/services/allocation_recovery.py::"
-        "_rollback_identity_conflict_transaction:except-4"
-    ): ("Final rollback journal persistence failures are surfaced as recovery errors."),
     (
         "taskledger/services/allocation_recovery.py::"
         "_append_identity_conflict_events:except-1"
@@ -599,6 +602,9 @@ def test_boundary_whitelists_include_reasons() -> None:
             assert key
             assert reason.strip()
 
+    assert set(MODULE_LINE_WHITELIST) == set(MODULE_LINE_BUDGETS)
+    assert all(budget > MAX_MODULE_LINES for budget in MODULE_LINE_BUDGETS.values())
+
 
 # specmason: req=REQ-0048 ac=AC-0530
 def test_service_module_line_budget() -> None:
@@ -612,6 +618,11 @@ def test_service_module_line_budget() -> None:
         for rel, line_count in module_lines.items()
         if line_count > MAX_MODULE_LINES and rel not in MODULE_LINE_WHITELIST
     }
+    over_budget = {
+        rel: (module_lines[rel], budget)
+        for rel, budget in MODULE_LINE_BUDGETS.items()
+        if module_lines.get(rel, 0) > budget
+    }
     stale = {
         rel: module_lines.get(rel, 0)
         for rel in MODULE_LINE_WHITELIST
@@ -621,6 +632,10 @@ def test_service_module_line_budget() -> None:
     assert not unexpected, (
         "Modules above line budget without whitelist entry: "
         f"{sorted(unexpected.items())}"
+    )
+    assert not over_budget, (
+        "Whitelisted modules exceeded their ratcheted line budgets: "
+        f"{sorted(over_budget.items())}"
     )
     assert not stale, (
         "Whitelist entries no longer needed for module line budget: "

@@ -6,10 +6,10 @@ import pytest
 
 from taskledger.errors import LaunchError
 from taskledger.storage.project_config import (
-    WorkerPipelineConfig,
     _validate_project_config_overrides,
     merge_project_config,
 )
+from taskledger.storage.worker_pipeline_config import WorkerPipelineConfig
 
 
 def _step(

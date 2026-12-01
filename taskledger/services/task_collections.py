@@ -36,7 +36,7 @@ from taskledger.domain.states import (
     normalize_file_link_kind,
 )
 from taskledger.errors import LaunchError
-from taskledger.ids import next_project_id, slugify_project_ref
+from taskledger.ids import next_project_id, unique_slug
 from taskledger.refs import global_ref_for_local_id, local_id_from_ref
 from taskledger.services.file_links import file_status as build_file_status
 from taskledger.services.file_links import (
@@ -68,17 +68,6 @@ from taskledger.timeutils import utc_now_iso
 # ---------------------------------------------------------------------------
 # Internal helpers exclusive to collection operations
 # ---------------------------------------------------------------------------
-
-
-def _unique_slug(existing: list[IntroductionRecord], value: str) -> str:
-    base = slugify_project_ref(value, empty="task")
-    taken = {item.slug for item in existing}
-    if base not in taken:
-        return base
-    suffix = 2
-    while f"{base}-{suffix}" in taken:
-        suffix += 1
-    return f"{base}-{suffix}"
 
 
 def _normalize_local_id(workspace_root: Path, ref: str, prefix: str) -> str:
@@ -122,7 +111,7 @@ def create_introduction(
     intros = list_introductions(workspace_root)
     intro = IntroductionRecord(
         id=next_project_id("intro", [item.id for item in intros]),
-        slug=_unique_slug(intros, slug or title),
+        slug=unique_slug(slug or title, (intro.slug for intro in intros), empty="task"),
         title=title,
         body=body.strip(),
         labels=tuple(dict.fromkeys(labels)),

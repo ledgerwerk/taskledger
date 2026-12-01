@@ -22,6 +22,7 @@ from taskledger.domain.states import (
 )
 from taskledger.errors import LaunchError
 from taskledger.storage.meta import StorageMeta, read_storage_meta, write_storage_meta
+from tests.support.legacy_layout import init_legacy_project_state
 
 
 def _task_file_by_id(workspace_root: Path, task_id: str) -> Path:
@@ -285,8 +286,6 @@ class TestSidecarVersionEnforcement:
 class TestInitWritesStorageYaml:
     # specmason: req=REQ-0054 ac=AC-0565
     def test_init_creates_storage_yaml(self, tmp_path: Path) -> None:
-        from taskledger.migrations.legacy_init import init_legacy_project_state
-
         _paths, created = init_legacy_project_state(tmp_path)
         storage_yaml = tmp_path / ".taskledger" / "storage.yaml"
         assert storage_yaml.exists()
@@ -294,8 +293,6 @@ class TestInitWritesStorageYaml:
 
     # specmason: req=REQ-0054 ac=AC-0565
     def test_init_idempotent(self, tmp_path: Path) -> None:
-        from taskledger.migrations.legacy_init import init_legacy_project_state
-
         init_legacy_project_state(tmp_path)
         _paths, created2 = init_legacy_project_state(tmp_path)
         assert not any("storage.yaml" in c for c in created2)
@@ -325,7 +322,6 @@ class TestMigrationFramework:
 
     # specmason: req=REQ-0054 ac=AC-0566
     def test_scan_records_empty_on_fresh_workspace(self, tmp_path: Path) -> None:
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.migrations import scan_records_for_migration
 
         init_legacy_project_state(tmp_path)
@@ -355,7 +351,6 @@ class TestMigrateCLI:
         from typer.testing import CliRunner
 
         from taskledger.cli import app
-        from taskledger.migrations.legacy_init import init_legacy_project_state
 
         init_legacy_project_state(tmp_path)
         runner = CliRunner()
@@ -389,7 +384,6 @@ class TestMigrateCLI:
         from typer.testing import CliRunner
 
         from taskledger.cli import app
-        from taskledger.migrations.legacy_init import init_legacy_project_state
 
         init_legacy_project_state(tmp_path)
         runner = CliRunner()
@@ -445,7 +439,6 @@ class TestDoctorSchemaLayoutVersion:
     def test_inspect_records_for_migration_reports_malformed_markdown(
         self, tmp_path: Path
     ) -> None:
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.migrations import inspect_records_for_migration
 
         init_legacy_project_state(tmp_path)
@@ -491,7 +484,6 @@ class TestBranchScopedLedgerMigration:
         import yaml
 
         from taskledger.domain.models import ActiveTaskState
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
 
@@ -591,7 +583,6 @@ Test Task
         self, tmp_path: Path
     ) -> None:
         """Test migrate status detects legacy root state."""
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import required_layout_migrations
 
@@ -617,7 +608,6 @@ Test Task
         self, tmp_path: Path
     ) -> None:
         """Test migration is no-op for already-correct branch-scoped v2 workspace."""
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
 
@@ -680,7 +670,6 @@ Test Task
         from datetime import datetime, timezone
 
         from taskledger.domain.models import TaskRecord
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.frontmatter import write_markdown_front_matter
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
@@ -748,7 +737,6 @@ Test Task
         from datetime import datetime, timezone
 
         from taskledger.domain.models import TaskRecord
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.frontmatter import write_markdown_front_matter
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
@@ -819,7 +807,6 @@ Test Task
         from datetime import datetime, timezone
 
         from taskledger.domain.models import TaskRecord
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.frontmatter import write_markdown_front_matter
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
@@ -884,7 +871,6 @@ Test Task
         self, tmp_path: Path
     ) -> None:
         """Test that root indexes are removed and ledger indexes rebuilt."""
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
 
@@ -915,7 +901,6 @@ Test Task
         import yaml
 
         from taskledger.domain.models import ActiveTaskState, ActorRef
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
 
@@ -970,7 +955,6 @@ Test Task
         import yaml
 
         from taskledger.domain.models import ActiveTaskState, ActorRef
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.meta import StorageMeta, write_storage_meta
         from taskledger.storage.migrations import apply_layout_migrations
 

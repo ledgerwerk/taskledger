@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from taskledger.errors import LaunchError
-from taskledger.migrations.legacy_init import init_legacy_project_state
 from taskledger.storage.repos import (
     ProjectRepo,
     add_repo,
@@ -20,6 +19,7 @@ from taskledger.storage.repos import (
     set_default_execution_repo,
     set_repo_role,
 )
+from tests.support.legacy_layout import init_legacy_project_state
 
 
 def _paths(tmp_path: Path):

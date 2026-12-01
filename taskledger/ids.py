@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from uuid import UUID
 
 from ledgercore.ids import LedgerIdFormat, slugify_ref
@@ -23,6 +24,17 @@ def next_project_id(prefix: str, existing_ids: list[str]) -> str:
 
 def slugify_project_ref(value: str, *, empty: str = "item") -> str:
     return slugify_ref(value, empty=empty)
+
+
+def unique_slug(value: str, existing: Iterable[str], *, empty: str) -> str:
+    base = slugify_project_ref(value, empty=empty)
+    taken = set(existing)
+    if base not in taken:
+        return base
+    suffix = 2
+    while f"{base}-{suffix}" in taken:
+        suffix += 1
+    return f"{base}-{suffix}"
 
 
 def normalize_numeric_ref(ref: str, prefix: str) -> str:

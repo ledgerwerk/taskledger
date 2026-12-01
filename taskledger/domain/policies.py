@@ -85,58 +85,6 @@ def _with_denial_code(decision: Decision, code: str) -> Decision:
     return replace(decision, code=code)
 
 
-def can_start_planning(task: TaskRecord, ledger: object) -> Decision:
-    lock = getattr(ledger, "lock", None)
-    allowed = task.status_stage in {"draft", "plan_review"} and lock is None
-    return Decision(
-        allowed=allowed,
-        code="OK" if allowed else "TASK_NOT_PLANNABLE",
-        message=(
-            "Planning can start."
-            if allowed
-            else "Planning requires draft or plan_review state without an active lock."
-        ),
-        exit_code=0 if allowed else EXIT_CODE_INVALID_TRANSITION,
-    )
-
-
-def can_propose_plan(task: TaskRecord, run: TaskRunRecord, ledger: object) -> Decision:
-    return _with_denial_code(
-        plan_propose_decision(task, getattr(ledger, "lock", None), run=run),
-        "RUN_LOCK_MISMATCH",
-    )
-
-
-def can_approve_plan(task: TaskRecord, plan: object, ledger: object) -> Decision:
-    return _with_denial_code(
-        plan_approve_decision(task, getattr(ledger, "lock", None)),
-        "TASK_NOT_IN_REVIEW",
-    )
-
-
-def can_start_implementation(task: TaskRecord, ledger: object) -> Decision:
-    lock = getattr(ledger, "lock", None)
-    accepted_plan = getattr(ledger, "accepted_plan", None)
-    allowed = (
-        task.status_stage in {"approved", "failed_validation"}
-        and accepted_plan is not None
-        and lock is None
-    )
-    return Decision(
-        allowed=allowed,
-        code="OK" if allowed else "TASK_NOT_APPROVED",
-        message=(
-            "Implementation can start."
-            if allowed
-            else (
-                "Implementation requires approved state, an accepted plan, "
-                "and no active lock."
-            )
-        ),
-        exit_code=0 if allowed else EXIT_CODE_APPROVAL_REQUIRED,
-    )
-
-
 def can_finish_implementation(
     task: TaskRecord,
     run: TaskRunRecord,
@@ -150,49 +98,6 @@ def can_finish_implementation(
             action="finish implementation",
         ),
         "RUN_LOCK_MISMATCH",
-    )
-
-
-def can_start_validation(task: TaskRecord, ledger: object) -> Decision:
-    lock = getattr(ledger, "lock", None)
-    allowed = task.status_stage == "implemented" and lock is None
-    return Decision(
-        allowed=allowed,
-        code="OK" if allowed else "TASK_NOT_IMPLEMENTED",
-        message=(
-            "Validation can start."
-            if allowed
-            else "Validation requires implemented state and no active lock."
-        ),
-        exit_code=0 if allowed else EXIT_CODE_INVALID_TRANSITION,
-    )
-
-
-def can_finish_validation(
-    task: TaskRecord,
-    run: TaskRunRecord,
-    ledger: object,
-) -> Decision:
-    return _with_denial_code(
-        validation_check_decision(task, getattr(ledger, "lock", None), run=run),
-        "RUN_LOCK_MISMATCH",
-    )
-
-
-def can_mark_todo_done(
-    task: TaskRecord,
-    todo: object,
-    actor: object,
-    ledger: object,
-) -> Decision:
-    actor_role = getattr(actor, "actor_type", "user")
-    return _with_denial_code(
-        todo_toggle_decision(
-            task,
-            getattr(ledger, "lock", None),
-            actor_role="user" if actor_role == "user" else "implementer",
-        ),
-        "TODO_NOT_MUTABLE",
     )
 
 

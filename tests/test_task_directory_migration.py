@@ -3171,10 +3171,10 @@ def _canonical_cli_project(root: Path) -> tuple[Path, TaskledgerStoragePaths]:
 def _isolate_completed_reuse_cli_paths(
     monkeypatch: pytest.MonkeyPatch, paths: TaskledgerStoragePaths
 ) -> None:
-    from taskledger.storage import task_store
+    from taskledger.storage import workspace_paths
 
     monkeypatch.setattr(
-        task_store,
+        workspace_paths,
         "taskledger_paths_for_ledger_ref",
         lambda _context, _ledger_ref: paths,
     )
@@ -3342,15 +3342,17 @@ def test_migrate_apply_does_not_auto_apply_identity_reallocation(
 def test_migrate_recover_resume_and_rollback_remain_available(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from taskledger.storage import task_store
+    from taskledger.storage import workspace_paths
     from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
     from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
 
-    real_paths_for_ledger_ref = task_store.taskledger_paths_for_ledger_ref
+    real_paths_for_ledger_ref = workspace_paths.taskledger_paths_for_ledger_ref
 
     def interrupted_case(root_dir: Path) -> tuple[Path, TaskledgerStoragePaths]:
         monkeypatch.setattr(
-            task_store, "taskledger_paths_for_ledger_ref", real_paths_for_ledger_ref
+            workspace_paths,
+            "taskledger_paths_for_ledger_ref",
+            real_paths_for_ledger_ref,
         )
         root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
             root_dir, canonical_cli=True
@@ -3738,7 +3740,9 @@ def test_top_level_doctor_aggregates_schema_layout_without_recursing(
         raise AssertionError("schema aggregation must not recurse into project doctor")
 
     monkeypatch.setattr(
-        schema_inspection, "inspect_project", reject_recursive_project_inspection
+        schema_inspection,
+        "_project_schema_diagnostics",
+        reject_recursive_project_inspection,
     )
     result = inspect_project(root)
 

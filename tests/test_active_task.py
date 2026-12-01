@@ -5,7 +5,6 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
 from taskledger.api.tasks import activate_task, create_task, deactivate_task
 from taskledger.cli import app
@@ -18,19 +17,13 @@ from taskledger.storage.task_store import (
 )
 from taskledger.storage.yaml_store import write_yaml_object
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 from tests.support.project import ensure_project_layout
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
 
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 def _init_project(tmp_path: Path) -> None:

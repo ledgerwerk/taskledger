@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from typer.testing import CliRunner
-
 from taskledger.cli import app
 from taskledger.domain.states import EXIT_CODE_VALIDATION_FAILED
 from tests.support.builders import (
@@ -12,16 +10,9 @@ from tests.support.builders import (
     create_planning_task,
     init_workspace,
 )
+from tests.support.cli import make_runner
 
-
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 def _init_project_cli(tmp_path: Path) -> None:

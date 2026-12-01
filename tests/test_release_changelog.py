@@ -16,16 +16,13 @@ from tests.support.builders import (
 from tests.support.builders import (
     init_workspace,
 )
+from tests.support.cli import make_runner
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
 
 def _make_runner() -> CliRunner:
-    runner_factory = cast(Any, CliRunner)
-    try:
-        return cast(CliRunner, runner_factory(mix_stderr=False))
-    except TypeError:
-        return cast(CliRunner, runner_factory())
+    return make_runner()
 
 
 runner = _make_runner()

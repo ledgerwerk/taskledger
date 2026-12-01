@@ -11,13 +11,11 @@ from typer.testing import CliRunner
 
 import taskledger.cli as cli_module
 from taskledger import launcher
+from tests.support.cli import make_runner
 
 
 def _runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _runner()

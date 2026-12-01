@@ -4,8 +4,6 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-from typer.testing import CliRunner
-
 from taskledger.api.task_runs import start_implementation
 from taskledger.api.tasks import create_task
 from taskledger.cli import app
@@ -19,16 +17,9 @@ from tests.support.builders import (
     create_failed_validation_task,
     init_workspace,
 )
+from tests.support.cli import make_runner
 
-
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 # specmason: req=REQ-0033 ac=AC-0369

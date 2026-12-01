@@ -250,7 +250,7 @@ def test_direct_uuid_task_show_reports_broken_parent_without_scanning_tasks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import taskledger.storage.task_identity as identity_module
-    import taskledger.storage.task_store as task_store_module
+    import taskledger.storage.task_repository as task_store_module
     from taskledger.api.tasks import show_task
 
     init_workspace(tmp_path)

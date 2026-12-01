@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
+from tests.support.cli import make_runner
 
 pytestmark = [
     pytest.mark.cli,
@@ -19,10 +20,7 @@ pytestmark = [
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

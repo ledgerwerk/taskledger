@@ -10,28 +10,47 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "taskledger"
-MAX_MODULE_LINES = 1500
+MAX_MODULE_LINES = 1200
 MAX_FUNCTION_LINES = 250
 MAX_FUNCTION_SCOPE_IMPORTS = 575
 
 MODULE_LINE_WHITELIST: dict[str, str] = {
+    "taskledger.cli_repair": "Repair CLI command family remains cohesive.",
+    "taskledger.exchange": "Archive validation and I/O share an ownership boundary.",
+    "taskledger.services.allocation_recovery": (
+        "Allocation recovery preserves transaction and identity invariants."
+    ),
+    "taskledger.services.doctor_checks.project_inspection": (
+        "Project inspection coordinates ordered read-only diagnostics."
+    ),
+    "taskledger.services.repair": "Repair facade coordinates domain-specific flows.",
     "taskledger.storage.mixed_layout_journal": (
         "Coordinates resumable mixed-layout apply, verification, and rollback."
     ),
+    "taskledger.storage.mixed_layout_recovery": (
+        "Builds read-only proofs for mixed-layout recovery plans."
+    ),
+    "taskledger.storage.task_directory_migration": (
+        "Migrates UUID bundles with durable journal and recovery semantics."
+    ),
+}
+
+# Exact current sizes are ratchets. Reduce each limit when the owning module shrinks.
+MODULE_LINE_BUDGETS: dict[str, int] = {
+    "taskledger.cli_repair": 1336,
+    "taskledger.exchange": 1401,
+    "taskledger.services.allocation_recovery": 1472,
+    "taskledger.services.doctor_checks.project_inspection": 1346,
+    "taskledger.services.repair": 1394,
+    "taskledger.storage.mixed_layout_journal": 1710,
+    "taskledger.storage.mixed_layout_recovery": 1468,
+    "taskledger.storage.task_directory_migration": 1220,
 }
 
 DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
-    "migrations.legacy_project_context": {
-        "storage.task_store": "Canonical migration path lookup.",
-    },
     "storage.index_cache": {
         "storage.indexes": "Rebuild missing or dirty cache.",
-        "storage.task_store": "Find canonical task paths.",
-    },
-    "services.doctor_checks.project_inspection": {
-        "services.doctor_checks.schema_inspection": (
-            "Top-level doctor invokes schema checks through a deferred boundary."
-        ),
+        "storage.workspace_paths": "Find canonical task paths.",
     },
     "storage.event_identity_history": {
         "storage.task_directory_journal": (
@@ -41,18 +60,18 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     "storage.indexes": {
         "storage.sidecar_index": "Load sidecar summaries on rebuild.",
         "storage.task_index": "Load task summaries on rebuild.",
-        "storage.task_store": "Scan task records on rebuild.",
+        "storage.task_sidecars": "Read dependency records during cache rebuild.",
     },
     "storage.layout": {
         "storage.project_context": "Resolve context for layout checks.",
-        "storage.task_store": "Inspect canonical task paths.",
+        "storage.workspace_paths": "Inspect canonical task paths.",
     },
     "storage.migrations": {
         "migrations.legacy_project_context": "Read legacy source on migration.",
         "storage.indexes": "Rebuild indexes after migration.",
         "storage.project_context": "Resolve context for migration.",
         "storage.task_directory_migration": "Convert UUID bundles on demand.",
-        "storage.task_store": "Read or write migrated records.",
+        "storage.workspace_paths": "Resolve the migration target ledger.",
         "storage.mixed_layout_journal": (
             "Apply mixed-layout journal transactions on demand."
         ),
@@ -79,9 +98,6 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
         "storage.event_identity_history": (
             "Resolve durable event mappings and plan historical event ownership."
         ),
-        "storage.task_store": (
-            "Inspect active-task references when proving safe reallocation."
-        ),
     },
     "storage.project_context": {
         "storage.index_cache": "Bootstrap cache before mutation.",
@@ -90,7 +106,7 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     },
     "storage.sidecar_index": {
         "storage.indexes": "Update sidecar summaries.",
-        "storage.task_store": "Resolve task for sidecar summary.",
+        "storage.task_sidecars": "Read todos during sidecar index rebuild.",
     },
     "storage.task_directory_journal": {
         "storage.event_identity_history": (
@@ -102,14 +118,13 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
         "storage.indexes": "Rebuild indexes after conversion.",
         "storage.project_context": "Validate project during conversion.",
         "storage.task_layout": "Inspect layout during conversion.",
-        "storage.task_store": "Read or write converted records.",
+        "storage.workspace_paths": "Resolve paths for each ledger under conversion.",
         "storage.mixed_layout_journal": (
             "Apply mixed-layout recovery while preserving legacy migration flow."
         ),
     },
     "storage.task_index": {
         "storage.indexes": "Use shared index store.",
-        "storage.task_store": "Resolve task for index operation.",
     },
     "storage.task_layout": {
         "storage.project_context": "Resolve project for layout checks.",
@@ -117,20 +132,14 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
         "storage.mixed_layout_recovery": (
             "Build proof-backed plans for mixed task-directory layouts."
         ),
-        "storage.task_store": "Inspect task paths for diagnostics.",
+        "storage.workspace_paths": "Inspect task paths for diagnostics.",
     },
-    "storage.task_paths": {
+    "storage.workspace_paths": {
         "storage.project_context": "Resolve canonical mounts on demand.",
     },
     "storage.task_sidecars": {
         "storage.indexes": "Update indexes after sidecar writes.",
         "storage.sidecar_index": "Update sidecar task summary.",
-    },
-    "storage.task_store": {
-        "refs": "Parse refs only for link operations.",
-        "storage.indexes": "Update index after task mutation.",
-        "storage.sidecar_index": "Update sidecar summary after mutation.",
-        "storage.task_index": "Update task summary after mutation.",
     },
 }
 
@@ -325,6 +334,13 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
             for target in targets
             if has_prefix(target, "taskledger.services")
         ),
+        "storage_to_task_store_facade": sorted(
+            f"{source} -> taskledger.storage.task_store"
+            for source, targets in graph.items()
+            if has_prefix(source, "taskledger.storage")
+            and source != "taskledger.storage.task_store"
+            and "taskledger.storage.task_store" in targets
+        ),
         "services_to_cli": sorted(
             f"{source} -> {target}"
             for source, targets in graph.items()
@@ -373,7 +389,7 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
         "eager_multi_module_sccs": eager_components,
         "deferred_scc_edges": deferred_scc_edges,
         "layer_violations": layer_violations,
-        "modules_over_1500_lines": large_modules,
+        "modules_over_1200_lines": large_modules,
         "functions_over_250_lines": long_functions,
         "function_scope_imports": function_imports,
     }
@@ -405,15 +421,28 @@ def _strict_violations(report: dict[str, Any]) -> list[str]:
     for name, edges in report["layer_violations"].items():
         if edges:
             violations.append(f"{name}: {len(edges)} forbidden import edges")
-    unapproved_large_modules = [
-        item["module"]
-        for item in report["modules_over_1500_lines"]
-        if item["module"] not in MODULE_LINE_WHITELIST
-    ]
+    large_modules = {
+        item["module"]: int(item["lines"]) for item in report["modules_over_1200_lines"]
+    }
+    unapproved_large_modules = sorted(
+        module for module in large_modules if module not in MODULE_LINE_WHITELIST
+    )
     if unapproved_large_modules:
         violations.append(
             f"{len(unapproved_large_modules)} modules exceed {MAX_MODULE_LINES} lines"
         )
+    over_budget_modules = sorted(
+        (module, lines, MODULE_LINE_BUDGETS[module])
+        for module, lines in large_modules.items()
+        if module in MODULE_LINE_BUDGETS and lines > MODULE_LINE_BUDGETS[module]
+    )
+    if over_budget_modules:
+        violations.append("whitelisted modules exceed their ratcheted line budgets")
+    if set(MODULE_LINE_WHITELIST) != set(MODULE_LINE_BUDGETS):
+        violations.append("module line whitelist and ratchet entries differ")
+    stale_large_modules = sorted(set(MODULE_LINE_WHITELIST) - set(large_modules))
+    if stale_large_modules:
+        violations.append("module line whitelist entries are no longer needed")
     if report["functions_over_250_lines"]:
         violations.append(
             f"{len(report['functions_over_250_lines'])} functions exceed "
@@ -453,7 +482,7 @@ def main() -> int:
         print(f"Eager multi-module SCCs: {len(report['eager_multi_module_sccs'])}")
         print(
             f"Modules over {MAX_MODULE_LINES} lines: "
-            f"{len(report['modules_over_1500_lines'])}"
+            f"{len(report['modules_over_1200_lines'])}"
         )
         print(
             f"Functions over {MAX_FUNCTION_LINES} lines: "

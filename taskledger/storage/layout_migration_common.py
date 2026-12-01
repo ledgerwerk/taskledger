@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from taskledger.errors import LaunchError
-from taskledger.storage.ledgercore_backend import (
+from taskledger.ledgercore_adapter.storage import (
     LedgerProjectLocator,
     ResolvedLedgerLayout,
     parse_ledger_local_config,

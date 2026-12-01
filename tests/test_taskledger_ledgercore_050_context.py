@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from taskledger.storage.init import init_canonical_project_state
-from taskledger.storage.ledgercore_backend import (
+from taskledger.ledgercore_adapter.storage import (
     load_taskledger_ledger_layout,
     set_taskledger_mount_target,
 )
+from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.project_context import load_project_context
 
 

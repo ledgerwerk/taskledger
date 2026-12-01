@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from taskledger.errors import LaunchError
+from taskledger.storage.recovery_transaction import (
+    file_fingerprint,
+    restore_text_if_unchanged,
+)
 
 if TYPE_CHECKING:
     from taskledger.domain.models import TaskRecord
@@ -190,7 +194,6 @@ def _apply_task_relation_repair(
 ) -> dict[str, object]:
     from taskledger.domain.models import TaskEvent
     from taskledger.services.task_events import default_actor, default_harness
-    from taskledger.storage.atomic import atomic_write_text
     from taskledger.storage.events import append_event, next_event_id
     from taskledger.storage.frontmatter import (
         read_markdown_front_matter,
@@ -219,8 +222,7 @@ def _apply_task_relation_repair(
         target_path = identity.path / "task.md"
         if (
             not isinstance(target_fingerprint, str)
-            or hashlib.sha256(target_path.read_bytes()).hexdigest()
-            != target_fingerprint
+            or file_fingerprint(target_path) != target_fingerprint
         ):
             raise LaunchError(
                 f"Relation target changed after planning: {target_path}.",
@@ -268,17 +270,12 @@ def _apply_task_relation_repair(
     except Exception as exc:
         rollback_error: str | None = None
         try:
-            if wrote_source:
-                current_bytes = (
-                    source_path.read_bytes() if source_path.exists() else None
+            if wrote_source and not restore_text_if_unchanged(
+                source_path, original=source_bytes, written=written_bytes
+            ):
+                rollback_error = (
+                    "source changed after relation write; preserving the newer content"
                 )
-                if current_bytes == written_bytes:
-                    atomic_write_text(source_path, source_bytes.decode("utf-8"))
-                elif current_bytes != source_bytes:
-                    rollback_error = (
-                        "source changed after relation write; "
-                        "preserving the newer content"
-                    )
         except (OSError, UnicodeDecodeError, LaunchError) as rollback_exc:
             rollback_error = str(rollback_exc)
         message = str(exc)

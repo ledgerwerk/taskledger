@@ -10,12 +10,12 @@ from taskledger.api.config import (
     config_keys,
     config_list,
     config_set,
+    config_unset,
 )
 from taskledger.cli_common import (
     cli_state_from_context,
-    emit_error,
     emit_payload,
-    launch_error_exit_code,
+    invoke_and_emit,
     render_json,
 )
 from taskledger.errors import LaunchError
@@ -23,34 +23,15 @@ from taskledger.storage.project_context import load_project_context
 
 
 def register_config_commands(app: typer.Typer) -> None:
+    @app.command("show")
     @app.command("list")
     def list_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = config_list(state.cwd)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: config_list(state.cwd),
             result_type="project_config",
-            human=_render_config_list(payload),
-        )
-
-    @app.command("show")
-    def show_command(ctx: typer.Context) -> None:
-        state = cli_state_from_context(ctx)
-        try:
-            payload = config_list(state.cwd)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
-            ctx,
-            payload,
-            result_type="project_config",
-            human=_render_config_list(payload),
+            human=_render_config_list,
         )
 
     @app.command("get")
@@ -59,31 +40,21 @@ def register_config_commands(app: typer.Typer) -> None:
         key: Annotated[str, typer.Argument(help="Dotted config key path.")],
     ) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = config_get(state.cwd, key=key)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: config_get(state.cwd, key=key),
             result_type="project_config_value",
-            human=_render_config_get(payload),
+            human=_render_config_get,
         )
 
     @app.command("keys")
     def keys_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = config_keys(state.cwd)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: config_keys(state.cwd),
             result_type="project_config_keys",
-            human=_render_config_keys(payload),
+            human=_render_config_keys,
         )
 
     @app.command("describe")
@@ -92,16 +63,11 @@ def register_config_commands(app: typer.Typer) -> None:
         key: Annotated[str, typer.Argument(help="Dotted config key path.")],
     ) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = config_describe(state.cwd, key=key)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: config_describe(state.cwd, key=key),
             result_type="project_config_key_help",
-            human=_render_config_describe(payload),
+            human=_render_config_describe,
         )
 
     @app.command("set")
@@ -114,33 +80,27 @@ def register_config_commands(app: typer.Typer) -> None:
         ],
     ) -> None:
         state = cli_state_from_context(ctx)
-        try:
-            payload = config_set(state.cwd, key=key, value_text=value)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: config_set(state.cwd, key=key, value_text=value),
             result_type="project_config_updated",
-            human=_render_config_set(payload),
+            human=_render_config_set,
         )
 
     @app.command("path")
     def path_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)
-        try:
+
+        def config_path() -> dict[str, object]:
             context = load_project_context(state.cwd)
-            payload = {
+            return {
                 "kind": "config_path",
                 "path": str(context.config_path),
                 "mode": context.mode,
             }
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
-            ctx, payload, result_type="config_path", human=str(payload["path"])
+
+        invoke_and_emit(
+            ctx, config_path, result_type="config_path", human=lambda p: str(p["path"])
         )
 
     @app.command("validate")
@@ -151,8 +111,6 @@ def register_config_commands(app: typer.Typer) -> None:
         """
         state = cli_state_from_context(ctx)
         try:
-            from taskledger.storage.project_context import load_project_context
-
             context = load_project_context(state.cwd)
             payload = {
                 "kind": "config_validation",
@@ -185,16 +143,9 @@ def register_config_commands(app: typer.Typer) -> None:
         Removes the key from local overrides if present.
         """
         state = cli_state_from_context(ctx)
-        try:
-            from taskledger.api.config import config_unset
-
-            payload = config_unset(state.cwd, key=key)
-        except LaunchError as exc:
-            emit_error(ctx, exc)
-            raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-        emit_payload(
+        invoke_and_emit(
             ctx,
-            payload,
+            lambda: config_unset(state.cwd, key=key),
             result_type="project_config_updated",
             human=f"Unset: {key}",
         )

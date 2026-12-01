@@ -14,13 +14,11 @@ from taskledger.services.plan_review import (
     render_plan_review,
 )
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 
 
 def _runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 def _json(result) -> dict[str, object]:

@@ -2,26 +2,32 @@ from __future__ import annotations
 
 import importlib
 import re
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from ledgercore.refs import normalize_ref_token
 
 from taskledger.errors import LaunchError
 from taskledger.storage.artifact_policy import (
-    ABSOLUTE_MAX_ARTIFACT_BYTES,
     validate_artifact_limit,
 )
+from taskledger.storage.project_config_schema import (
+    _DEFAULT_CONFIG,
+    AGENT_LOGGING_SCHEMA,
+    DEFAULT_PROMPT_PROFILE,
+    EVENT_LOGGING_SCHEMA,
+    LEGACY_PROJECT_CONFIG_KEYS,
+    PROMPT_PROFILE_SCHEMA,
+    SUPPORTED_PROJECT_CONFIG_KEYS,
+    SYNC_GIT_SCHEMA,
+    AgentLoggingConfig,
+    EventLoggingConfig,
+    GitSyncProjectConfig,
+    ProjectConfig,
+    PromptProfile,
+)
 from taskledger.storage.project_identity import normalize_project_name
-from taskledger.storage.toml_edit import (
-    is_toml_key_line as _is_toml_key_line,
-)
-from taskledger.storage.toml_edit import (
-    join_toml_lines as _join_lines,
-)
 from taskledger.storage.worker_pipeline_config import (
-    WorkerPipelineConfig,
     parse_worker_pipeline,
     validate_worker_pipeline,
 )
@@ -37,17 +43,6 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
     tomllib = importlib.import_module("tomli")
 
-LOCATION_CONFIG_KEYS = frozenset({"config_version", "taskledger_dir"})
-IDENTITY_CONFIG_KEYS = frozenset({"project_uuid"})
-PROJECT_METADATA_CONFIG_KEYS = frozenset({"project_name"})
-LEDGER_CONFIG_KEYS = frozenset(
-    {
-        "ledger_ref",
-        "ledger_parent_ref",
-        "ledger_next_task_number",
-        "ledger_branch_guard",
-    }
-)
 WORKFLOW_CONFIG_KEYS = frozenset(
     {
         "prompt_profiles",
@@ -74,249 +69,7 @@ REMOVED_PROJECT_CONFIG_KEYS = frozenset(
     }
 )
 SYNC_CONFIG_KEYS = frozenset({"sync"})
-AGENT_LOGGING_CONFIG_KEYS = frozenset(
-    {
-        "enabled",
-        "capture_taskledger_cli",
-        "capture_managed_shell",
-        "capture_visible_stdout",
-        "capture_visible_stderr",
-        "capture_visible_combined",
-        "capture_payload_metadata",
-        "max_inline_chars",
-        "store_full_output_artifacts",
-        "max_artifact_bytes",
-        "fail_on_logging_error",
-        "redact_patterns",
-        "capture_safe_read_only",
-        "capture_human_oriented",
-    }
-)
-EVENT_LOGGING_CONFIG_KEYS = frozenset({"enabled"})
-
-LEDGER_IDENTITY_CONFIG_KEYS = frozenset({"ledger"})
-SUPPORTED_PROJECT_CONFIG_KEYS = (
-    LOCATION_CONFIG_KEYS
-    | IDENTITY_CONFIG_KEYS
-    | PROJECT_METADATA_CONFIG_KEYS
-    | LEDGER_CONFIG_KEYS
-    | LEDGER_IDENTITY_CONFIG_KEYS
-    | WORKFLOW_CONFIG_KEYS
-    | SYNC_CONFIG_KEYS
-)
-DEFAULT_ARTIFACT_MAX_BYTES = ABSOLUTE_MAX_ARTIFACT_BYTES
-VALID_PROFILE_VALUES = frozenset({"compact", "balanced", "strict", "exploratory"})
-VALID_QUESTION_POLICY_VALUES = frozenset(
-    {"ask_when_missing", "always_before_plan", "minimal"}
-)
-VALID_TODO_GRANULARITY_VALUES = frozenset({"minimal", "implementation_steps", "atomic"})
-VALID_PLAN_BODY_DETAIL_VALUES = frozenset({"terse", "normal", "detailed"})
 MAX_EXTRA_GUIDANCE_CHARS = 4000
-CONFIG_KEY_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
-PROMPT_PROFILE_KEYS = frozenset(
-    {
-        "profile",
-        "question_policy",
-        "max_required_questions",
-        "min_acceptance_criteria",
-        "todo_granularity",
-        "require_files",
-        "require_test_commands",
-        "require_expected_outputs",
-        "require_validation_hints",
-        "plan_body_detail",
-        "required_question_topics",
-        "extra_guidance",
-    }
-)
-
-
-@dataclass(slots=True, frozen=True)
-class PromptProfile:
-    name: str = "planning"
-    profile: str = "balanced"
-    question_policy: str = "ask_when_missing"
-    max_required_questions: int = 5
-    min_acceptance_criteria: int = 1
-    todo_granularity: str = "implementation_steps"
-    require_files: bool = True
-    require_test_commands: bool = True
-    require_expected_outputs: bool = True
-    require_validation_hints: bool = True
-    plan_body_detail: str = "normal"
-    required_question_topics: tuple[str, ...] = ()
-    extra_guidance: str | None = None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "profile": self.profile,
-            "question_policy": self.question_policy,
-            "max_required_questions": self.max_required_questions,
-            "min_acceptance_criteria": self.min_acceptance_criteria,
-            "todo_granularity": self.todo_granularity,
-            "require_files": self.require_files,
-            "require_test_commands": self.require_test_commands,
-            "require_expected_outputs": self.require_expected_outputs,
-            "require_validation_hints": self.require_validation_hints,
-            "plan_body_detail": self.plan_body_detail,
-            "required_question_topics": list(self.required_question_topics),
-            "extra_guidance": self.extra_guidance,
-        }
-
-
-@dataclass(slots=True, frozen=True)
-class AgentLoggingConfig:
-    enabled: bool = False
-    capture_taskledger_cli: bool = True
-    capture_managed_shell: bool = True
-    capture_visible_stdout: bool = True
-    capture_visible_stderr: bool = True
-    capture_visible_combined: bool = True
-    capture_payload_metadata: bool = True
-    max_inline_chars: int = 4000
-    store_full_output_artifacts: bool = True
-    max_artifact_bytes: int | None = 2_000_000
-    fail_on_logging_error: bool = False
-    redact_patterns: tuple[str, ...] = ()
-    capture_safe_read_only: bool = True
-    capture_human_oriented: bool = True
-
-
-@dataclass(slots=True, frozen=True)
-class EventLoggingConfig:
-    enabled: bool = True
-
-
-@dataclass(slots=True, frozen=True)
-class GitSyncProjectConfig:
-    repo: str | None = None
-    project_path: str | None = None
-    remote: str = "origin"
-    branch: str = "main"
-    allow_active_locks: bool = False
-    hooks: bool = False
-
-
-@dataclass(slots=True, frozen=True)
-class ProjectConfig:
-    prompt_profile: PromptProfile | None = None
-    agent_logging: AgentLoggingConfig = AgentLoggingConfig()
-    event_logging: EventLoggingConfig = EventLoggingConfig()
-    worker_pipeline: WorkerPipelineConfig | None = None
-    artifact_max_bytes: int = DEFAULT_ARTIFACT_MAX_BYTES
-    sync_git: GitSyncProjectConfig = GitSyncProjectConfig()
-
-
-_DEFAULT_CONFIG = ProjectConfig()
-
-
-def update_taskledger_dir(config_path: Path, taskledger_dir: str) -> None:
-    if not config_path.exists():
-        raise LaunchError(f"Project config does not exist: {config_path}")
-    try:
-        current_text = config_path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise LaunchError(f"Failed to read {config_path}: {exc}") from exc
-    updated_text = _apply_taskledger_dir_patch(current_text, taskledger_dir)
-    from taskledger.storage.atomic import atomic_write_text
-
-    atomic_write_text(config_path, updated_text)
-
-
-def get_project_config_value(config_path: Path, dotted_key: str) -> object:
-    document = load_project_config_document(config_path)
-    segments = _parse_project_config_key_path(dotted_key)
-    return _read_project_config_path(document, segments)
-
-
-def set_project_config_value(config_path: Path, dotted_key: str, value: object) -> None:
-    if not config_path.exists():
-        raise LaunchError(f"Project config does not exist: {config_path}")
-    try:
-        current_text = config_path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise LaunchError(f"Failed to read {config_path}: {exc}") from exc
-
-    existing_document = (
-        load_project_config_document(config_path) if current_text else {}
-    )
-    segments = _parse_project_config_key_path(dotted_key)
-    _ensure_mutable_project_config_key_path(segments)
-    updated_document = _copy_project_config_document(existing_document)
-    _set_project_config_path(updated_document, segments, value)
-    _validate_project_config_overrides(updated_document, config_path)
-
-    updated_text = _apply_project_config_value_patch(
-        current_text,
-        key_path=segments,
-        value=value,
-    )
-    from taskledger.storage.atomic import atomic_write_text
-
-    atomic_write_text(config_path, updated_text)
-    load_project_config_document(config_path)
-
-
-def remove_project_config_value(config_path: Path, dotted_key: str) -> None:
-    """Remove a configuration key from the project config.
-
-    Args:
-        config_path: Path to the config file.
-        dotted_key: The dotted key path to remove.
-    """
-    if not config_path.exists():
-        # Nothing to remove
-        return
-    try:
-        current_text = config_path.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise LaunchError(f"Failed to read {config_path}: {exc}") from exc
-
-    if not current_text:
-        # Empty config, nothing to remove
-        return
-
-    existing_document = load_project_config_document(config_path)
-    segments = _parse_project_config_key_path(dotted_key)
-    _ensure_mutable_project_config_key_path(segments)
-
-    # Navigate to the parent and remove the key
-    target: Any = existing_document
-    for segment in segments[:-1]:
-        if not isinstance(target, dict) or segment not in target:
-            # Key path doesn't exist, nothing to remove
-            return
-        target = target[segment]
-
-    if isinstance(target, dict) and segments[-1] in target:
-        del target[segments[-1]]
-    else:
-        # Key doesn't exist, nothing to remove
-        return
-
-    # Write the updated config
-    # Reconstruct the TOML text
-    import tomllib  # type: ignore[import-not-found]
-
-    from taskledger.storage.atomic import atomic_write_text
-
-    try:
-        # Re-read and remove the key
-        document = tomllib.loads(current_text)
-    except (OSError, ValueError) as exc:
-        raise LaunchError(f"Invalid project config {config_path}: {exc}") from exc
-
-    target = document
-    for segment in segments[:-1]:
-        if segment not in target:
-            return
-        target = target[segment]
-    if segments[-1] in target:
-        del target[segments[-1]]
-        from tomlkit import dumps
-
-        atomic_write_text(config_path, dumps(document))
 
 
 def load_project_config_overrides(paths: _ProjectConfigPaths) -> dict[str, object]:
@@ -324,286 +77,6 @@ def load_project_config_overrides(paths: _ProjectConfigPaths) -> dict[str, objec
     if data.get("config_version") == 3:
         _load_canonical_document(paths.config_path)
     return {key: value for key, value in data.items() if key in WORKFLOW_CONFIG_KEYS}
-
-
-def _apply_taskledger_dir_patch(text: str, taskledger_dir: str) -> str:
-    lines = text.split("\n") if text else []
-    rendered = repr(taskledger_dir)
-    found = False
-    new_lines: list[str] = []
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("taskledger_dir") and _is_toml_key_line(
-            stripped, "taskledger_dir"
-        ):
-            new_lines.append(f"taskledger_dir = {rendered}")
-            found = True
-        else:
-            new_lines.append(line)
-    if found:
-        return _join_lines(new_lines)
-
-    insert_at = 0
-    for idx, line in enumerate(new_lines):
-        stripped = line.strip()
-        if stripped.startswith("config_version") and _is_toml_key_line(
-            stripped, "config_version"
-        ):
-            insert_at = idx + 1
-            break
-    new_lines.insert(insert_at, f"taskledger_dir = {rendered}")
-    return _join_lines(new_lines)
-
-
-def _parse_project_config_key_path(dotted_key: str) -> tuple[str, ...]:
-    normalized = dotted_key.strip()
-    if not normalized:
-        raise LaunchError("Config key cannot be empty.")
-    segments = tuple(segment.strip() for segment in normalized.split("."))
-    if not all(segments):
-        raise LaunchError(f"Invalid config key path: {dotted_key!r}")
-    invalid = [
-        segment
-        for segment in segments
-        if not CONFIG_KEY_SEGMENT_PATTERN.fullmatch(segment)
-    ]
-    if invalid:
-        raise LaunchError(
-            "Config key segments may only contain letters, digits, '_', or '-'."
-        )
-    return segments
-
-
-def _ensure_mutable_project_config_key_path(path: tuple[str, ...]) -> None:
-    top_level_key = path[0]
-    reserved_keys = (
-        LOCATION_CONFIG_KEYS
-        | IDENTITY_CONFIG_KEYS
-        | PROJECT_METADATA_CONFIG_KEYS
-        | LEDGER_CONFIG_KEYS
-    )
-    if top_level_key not in reserved_keys:
-        return
-
-    key_path = ".".join(path)
-    if top_level_key == "taskledger_dir":
-        raise LaunchError(
-            (
-                "config set cannot edit taskledger_dir. Use `taskledger migrate` for "
-                "legacy storage transitions."
-            ),
-        )
-    if top_level_key in LEDGER_CONFIG_KEYS:
-        raise LaunchError(
-            "config set cannot edit ledger_* keys directly. "
-            "Use `taskledger ledger` commands.",
-        )
-    raise LaunchError(
-        f"config set cannot edit reserved project key: {key_path}",
-    )
-
-
-def _copy_project_config_document(document: dict[str, object]) -> dict[str, object]:
-    copied: dict[str, object] = {}
-    for key, value in document.items():
-        copied[key] = _copy_project_config_value(value)
-    return copied
-
-
-def _copy_project_config_value(value: object) -> object:
-    if isinstance(value, dict):
-        copied: dict[str, object] = {}
-        for key, nested in value.items():
-            if isinstance(key, str):
-                copied[key] = _copy_project_config_value(nested)
-        return copied
-    if isinstance(value, list):
-        return [_copy_project_config_value(item) for item in value]
-    return value
-
-
-def _read_project_config_path(
-    document: dict[str, object],
-    path: tuple[str, ...],
-) -> object:
-    current: object = document
-    traversed: list[str] = []
-    for segment in path:
-        traversed.append(segment)
-        if not isinstance(current, dict):
-            joined = ".".join(traversed[:-1])
-            raise LaunchError(f"Config key path is not a table: {joined}")
-        if segment not in current:
-            raise LaunchError(f"Config key not found: {'.'.join(path)}")
-        current = current[segment]
-    return current
-
-
-def _set_project_config_path(
-    document: dict[str, object],
-    path: tuple[str, ...],
-    value: object,
-) -> None:
-    current: dict[str, object] = document
-    traversed: list[str] = []
-    for segment in path[:-1]:
-        traversed.append(segment)
-        nested = current.get(segment)
-        if nested is None:
-            next_nested: dict[str, object] = {}
-            current[segment] = next_nested
-            current = next_nested
-            continue
-        if not isinstance(nested, dict):
-            raise LaunchError(f"Config key path is not a table: {'.'.join(traversed)}")
-        current = nested
-    current[path[-1]] = value
-
-
-def _apply_project_config_value_patch(
-    text: str,
-    *,
-    key_path: tuple[str, ...],
-    value: object,
-) -> str:
-    section = key_path[:-1]
-    key = key_path[-1]
-    value_text = _render_toml_value(value)
-    assignment = f"{_render_toml_key_segment(key)} = {value_text}"
-
-    lines = text.split("\n") if text else []
-    if not lines:
-        if section:
-            return _join_lines([f"[{_render_toml_section_path(section)}]", assignment])
-        return _join_lines([assignment])
-
-    current_section: tuple[str, ...] = ()
-    target_section_found = not section
-    replaced = False
-    section_end_idx: int | None = None
-    first_header_idx: int | None = None
-
-    for idx, line in enumerate(lines):
-        parsed = _parse_toml_table_header(line)
-        if parsed is not None:
-            if first_header_idx is None:
-                first_header_idx = idx
-            if section and current_section == section and section_end_idx is None:
-                section_end_idx = idx
-            current_section = parsed
-            if section and current_section == section:
-                target_section_found = True
-                section_end_idx = None
-            continue
-
-        if current_section == section and _toml_assignment_matches(line, key):
-            lines[idx] = assignment
-            replaced = True
-
-    if section and target_section_found and section_end_idx is None:
-        section_end_idx = len(lines)
-
-    if replaced:
-        return _join_lines(lines)
-
-    if section:
-        if target_section_found:
-            assert section_end_idx is not None
-            lines.insert(section_end_idx, assignment)
-            return _join_lines(lines)
-        if lines and lines[-1].strip():
-            lines.append("")
-        lines.append(f"[{_render_toml_section_path(section)}]")
-        lines.append(assignment)
-        return _join_lines(lines)
-
-    insert_at = first_header_idx if first_header_idx is not None else len(lines)
-    lines.insert(insert_at, assignment)
-    return _join_lines(lines)
-
-
-def _parse_toml_table_header(line: str) -> tuple[str, ...] | None:
-    stripped = line.lstrip()
-    if not stripped.startswith("["):
-        return None
-    if stripped.startswith("[["):
-        return None
-    closing_idx = stripped.find("]")
-    if closing_idx <= 0:
-        return None
-    trailing = stripped[closing_idx + 1 :].strip()
-    if trailing and not trailing.startswith("#"):
-        return None
-    inner = stripped[1:closing_idx].strip()
-    if not inner:
-        return None
-    parts = [part.strip() for part in inner.split(".")]
-    segments: list[str] = []
-    for part in parts:
-        if not part:
-            return None
-        if len(part) >= 2 and (
-            (part.startswith('"') and part.endswith('"'))
-            or (part.startswith("'") and part.endswith("'"))
-        ):
-            segments.append(part[1:-1])
-        else:
-            segments.append(part)
-    return tuple(segments)
-
-
-def _toml_assignment_matches(line: str, key: str) -> bool:
-    stripped = line.strip()
-    if _is_toml_key_line(stripped, key):
-        return True
-    quoted = f'"{key}"'
-    return _is_toml_key_line(stripped, quoted)
-
-
-def _render_toml_section_path(path: tuple[str, ...]) -> str:
-    return ".".join(_render_toml_key_segment(segment) for segment in path)
-
-
-def _render_toml_key_segment(segment: str) -> str:
-    if CONFIG_KEY_SEGMENT_PATTERN.fullmatch(segment):
-        return segment
-    escaped = segment.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
-
-
-def _render_toml_value(value: object) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        return repr(value)
-    if isinstance(value, str):
-        escaped = (
-            value.replace("\\", "\\\\")
-            .replace('"', '\\"')
-            .replace("\n", "\\n")
-            .replace("\t", "\\t")
-        )
-        return f'"{escaped}"'
-    if isinstance(value, list):
-        rendered = ", ".join(_render_toml_value(item) for item in value)
-        return f"[{rendered}]"
-    if isinstance(value, tuple):
-        rendered = ", ".join(_render_toml_value(item) for item in value)
-        return f"[{rendered}]"
-    if isinstance(value, dict):
-        parts: list[str] = []
-        for key, nested in value.items():
-            if not isinstance(key, str):
-                raise LaunchError("Config table keys must be strings.")
-            parts.append(
-                f"{_render_toml_key_segment(key)} = {_render_toml_value(nested)}"
-            )
-        return "{ " + ", ".join(parts) + " }"
-    raise LaunchError(
-        "Config values must be TOML-compatible scalars, arrays, or inline tables."
-    )
 
 
 def load_project_config_document(path: Path) -> dict[str, object]:
@@ -748,18 +221,12 @@ def _validate_sync_config(raw: object, path: Path) -> None:
         return
     if not isinstance(sync_git, dict):
         raise LaunchError(f"Project config key 'sync.git' must be a table in {path}")
-    allowed = {
-        "repo",
-        "project_path",
-        "remote",
-        "branch",
-        "allow_active_locks",
-        "hooks",
-    }
     for key in sync_git:
-        if key not in allowed:
+        if key not in SYNC_GIT_SCHEMA:
             raise LaunchError(f"Unknown sync.git key '{key}' in {path}")
-    for key in ("repo", "project_path", "remote", "branch"):
+    for key, entry in SYNC_GIT_SCHEMA.items():
+        if not entry.value_type.startswith("string"):
+            continue
         value = sync_git.get(key)
         if value is not None and not isinstance(value, str):
             raise LaunchError(f"sync.git.{key} must be a string in {path}")
@@ -775,7 +242,9 @@ def _validate_sync_config(raw: object, path: Path) -> None:
                 "sync.git.project_path must be relative and must not escape repo "
                 f"in {path}"
             )
-    for key in ("allow_active_locks", "hooks"):
+    for key, entry in SYNC_GIT_SCHEMA.items():
+        if entry.value_type != "boolean":
+            continue
         value = sync_git.get(key)
         if value is not None and not isinstance(value, bool):
             raise LaunchError(f"sync.git.{key} must be a boolean in {path}")
@@ -831,50 +300,25 @@ def _project_config_error(message: str, path: Path | None) -> str:
 
 
 def _validate_prompt_profile(name: str, data: dict[str, object], path: Path) -> None:
-    unknown_keys = set(data.keys()) - PROMPT_PROFILE_KEYS
+    unknown_keys = data.keys() - PROMPT_PROFILE_SCHEMA.keys()
     if unknown_keys:
         sorted_keys = ", ".join(sorted(unknown_keys))
         raise LaunchError(
             f"Unknown prompt profile keys in {path}: "
             f"prompt_profiles.{name}: {sorted_keys}"
         )
-    profile = data.get("profile")
-    if profile is not None and profile not in VALID_PROFILE_VALUES:
-        raise LaunchError(
-            f"Invalid profile value '{profile}' in prompt_profiles.{name} in {path}. "
-            f"Valid: {', '.join(sorted(VALID_PROFILE_VALUES))}"
-        )
-    question_policy = data.get("question_policy")
-    if (
-        question_policy is not None
-        and question_policy not in VALID_QUESTION_POLICY_VALUES
-    ):
-        raise LaunchError(
-            f"Invalid question_policy '{question_policy}' "
-            f"in prompt_profiles.{name} in {path}. "
-            f"Valid: {', '.join(sorted(VALID_QUESTION_POLICY_VALUES))}"
-        )
-    todo_granularity = data.get("todo_granularity")
-    if (
-        todo_granularity is not None
-        and todo_granularity not in VALID_TODO_GRANULARITY_VALUES
-    ):
-        raise LaunchError(
-            f"Invalid todo_granularity '{todo_granularity}' "
-            f"in prompt_profiles.{name} in {path}. "
-            f"Valid: {', '.join(sorted(VALID_TODO_GRANULARITY_VALUES))}"
-        )
-    plan_body_detail = data.get("plan_body_detail")
-    if (
-        plan_body_detail is not None
-        and plan_body_detail not in VALID_PLAN_BODY_DETAIL_VALUES
-    ):
-        raise LaunchError(
-            f"Invalid plan_body_detail '{plan_body_detail}' "
-            f"in prompt_profiles.{name} in {path}. "
-            f"Valid: {', '.join(sorted(VALID_PLAN_BODY_DETAIL_VALUES))}"
-        )
-    for int_key in ("max_required_questions", "min_acceptance_criteria"):
+    for key, entry in PROMPT_PROFILE_SCHEMA.items():
+        allowed = entry.allowed_values
+        value = data.get(key)
+        if allowed and value is not None and value not in frozenset(allowed):
+            label = "profile value" if key == "profile" else key
+            raise LaunchError(
+                f"Invalid {label} '{value}' in prompt_profiles.{name} in {path}. "
+                f"Valid: {', '.join(allowed)}"
+            )
+    for int_key, entry in PROMPT_PROFILE_SCHEMA.items():
+        if entry.value_type != "integer":
+            continue
         val = data.get(int_key)
         if val is not None and not isinstance(val, int):
             raise LaunchError(
@@ -884,12 +328,9 @@ def _validate_prompt_profile(name: str, data: dict[str, object], path: Path) -> 
             raise LaunchError(
                 f"prompt_profiles.{name}.{int_key} must be positive in {path}"
             )
-    for bool_key in (
-        "require_files",
-        "require_test_commands",
-        "require_expected_outputs",
-        "require_validation_hints",
-    ):
+    for bool_key, entry in PROMPT_PROFILE_SCHEMA.items():
+        if entry.value_type != "boolean":
+            continue
         val = data.get(bool_key)
         if val is not None and not isinstance(val, bool):
             raise LaunchError(
@@ -929,21 +370,35 @@ def _parse_prompt_profile(
     if not isinstance(planning, dict):
         return base
     topics_raw = planning.get("required_question_topics")
-    topics: tuple[str, ...] = ()
+    defaults = DEFAULT_PROMPT_PROFILE
+    topics = defaults.required_question_topics
     if isinstance(topics_raw, (list, tuple)):
         topics = tuple(str(t) for t in topics_raw)
     return PromptProfile(
-        name="planning",
-        profile=str(planning.get("profile", "balanced")),
-        question_policy=str(planning.get("question_policy", "ask_when_missing")),
-        max_required_questions=int(planning.get("max_required_questions", 5)),
-        min_acceptance_criteria=int(planning.get("min_acceptance_criteria", 1)),
-        todo_granularity=str(planning.get("todo_granularity", "implementation_steps")),
-        require_files=bool(planning.get("require_files", True)),
-        require_test_commands=bool(planning.get("require_test_commands", True)),
-        require_expected_outputs=bool(planning.get("require_expected_outputs", True)),
-        require_validation_hints=bool(planning.get("require_validation_hints", True)),
-        plan_body_detail=str(planning.get("plan_body_detail", "normal")),
+        profile=str(planning.get("profile", defaults.profile)),
+        question_policy=str(planning.get("question_policy", defaults.question_policy)),
+        max_required_questions=int(
+            planning.get("max_required_questions", defaults.max_required_questions)
+        ),
+        min_acceptance_criteria=int(
+            planning.get("min_acceptance_criteria", defaults.min_acceptance_criteria)
+        ),
+        todo_granularity=str(
+            planning.get("todo_granularity", defaults.todo_granularity)
+        ),
+        require_files=bool(planning.get("require_files", defaults.require_files)),
+        require_test_commands=bool(
+            planning.get("require_test_commands", defaults.require_test_commands)
+        ),
+        require_expected_outputs=bool(
+            planning.get("require_expected_outputs", defaults.require_expected_outputs)
+        ),
+        require_validation_hints=bool(
+            planning.get("require_validation_hints", defaults.require_validation_hints)
+        ),
+        plan_body_detail=str(
+            planning.get("plan_body_detail", defaults.plan_body_detail)
+        ),
         required_question_topics=topics,
         extra_guidance=(
             str(planning["extra_guidance"]) if "extra_guidance" in planning else None
@@ -958,24 +413,14 @@ def _validate_agent_logging(raw: object, path: Path) -> None:
         raise LaunchError(
             f"Project config key 'agent_logging' must be a table in {path}"
         )
-    unknown = set(raw.keys()) - AGENT_LOGGING_CONFIG_KEYS
+    unknown = raw.keys() - AGENT_LOGGING_SCHEMA.keys()
     if unknown:
         joined = ", ".join(sorted(unknown))
         raise LaunchError(f"Unknown agent_logging keys in {path}: {joined}")
 
-    for key in (
-        "enabled",
-        "capture_taskledger_cli",
-        "capture_managed_shell",
-        "capture_visible_stdout",
-        "capture_visible_stderr",
-        "capture_visible_combined",
-        "capture_payload_metadata",
-        "store_full_output_artifacts",
-        "fail_on_logging_error",
-        "capture_safe_read_only",
-        "capture_human_oriented",
-    ):
+    for key, entry in AGENT_LOGGING_SCHEMA.items():
+        if entry.value_type != "boolean":
+            continue
         value = raw.get(key)
         if value is not None and not isinstance(value, bool):
             raise LaunchError(f"agent_logging.{key} must be a boolean in {path}")
@@ -1073,7 +518,7 @@ def _validate_event_logging(raw: object, path: Path) -> None:
         raise LaunchError(
             f"Project config key 'event_logging' must be a table in {path}"
         )
-    unknown = set(raw.keys()) - EVENT_LOGGING_CONFIG_KEYS
+    unknown = raw.keys() - EVENT_LOGGING_SCHEMA.keys()
     if unknown:
         joined = ", ".join(sorted(unknown))
         raise LaunchError(f"Unknown event_logging keys in {path}: {joined}")
@@ -1142,14 +587,7 @@ def _load_canonical_document(path: Path) -> dict[str, object]:
             f"Canonical Taskledger config {path} must have config_version = 3, "
             f"got {version!r}."
         )
-    forbidden = {
-        "taskledger_dir",
-        "project_uuid",
-        "project_name",
-        "ledger_ref",
-        "ledger_parent_ref",
-        "ledger_next_task_number",
-        "ledger_branch_guard",
+    forbidden = LEGACY_PROJECT_CONFIG_KEYS | {
         "workspace_root",
         "workspace_provider",
         "storage_mode",

@@ -62,20 +62,6 @@ def write_storage_meta(workspace_root: Path, meta: StorageMeta) -> StorageMeta:
     return meta
 
 
-def require_storage_meta(workspace_root: Path) -> StorageMeta:
-    meta = read_storage_meta(workspace_root)
-    if meta is None:
-        raise LaunchError(
-            "Missing storage.yaml. Run 'taskledger init' or 'taskledger migrate apply'."
-        )
-    if meta.storage_layout_version > TASKLEDGER_STORAGE_LAYOUT_VERSION:
-        raise LaunchError(
-            f"Storage layout version {meta.storage_layout_version} is newer than "
-            f"supported {TASKLEDGER_STORAGE_LAYOUT_VERSION}. Upgrade taskledger."
-        )
-    return meta
-
-
 def _int_field(payload: dict[str, object], key: str) -> int:
     value = payload.get(key)
     if not isinstance(value, int):

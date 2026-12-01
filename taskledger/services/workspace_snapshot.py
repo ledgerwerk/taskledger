@@ -314,7 +314,7 @@ def _snapshot_exclusions(
     # Legacy Taskledger state is migration input, never source snapshot content.
     roots: set[Path] = {git_worktree_root / ".taskledger"}
 
-    from taskledger.storage.ledgercore_backend import locate_taskledger_project
+    from taskledger.ledgercore_adapter.storage import locate_taskledger_project
 
     locator = locate_taskledger_project(workspace_root)
     try:

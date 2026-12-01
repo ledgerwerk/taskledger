@@ -10,11 +10,9 @@ from taskledger.storage.artifact_policy import (
     bound_text_to_bytes,
 )
 from taskledger.storage.atomic import atomic_write_text
-from taskledger.storage.task_store import (
-    TaskledgerStoragePaths,
-    require_mutable_taskledger_layout,
-    resolve_taskledger_paths,
-)
+from taskledger.storage.layout import require_mutable_taskledger_layout
+from taskledger.storage.paths import TaskledgerStoragePaths
+from taskledger.storage.workspace_paths import resolve_taskledger_paths
 
 
 def agent_logs_dir(paths: TaskledgerStoragePaths) -> Path:

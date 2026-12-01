@@ -21,7 +21,7 @@ trigger: User or agent runs taskledger task create
 result: Task reaches done with all todos complete and all mandatory criteria passed.
 body_format: markdown
 kind: runtime
-version: 6
+version: 7
 ---
 
 **Trigger**: User or agent runs `taskledger task create`.
@@ -39,4 +39,4 @@ version: 6
 
 **Result**: Task reaches `done` with all todos complete and all mandatory criteria passed. Events trail the full history.
 
-**Key policy checks**: `can_start_planning`, `plan_propose_decision`, `plan_approve_decision`, implementation requires accepted plan, validation requires finished implementation run.
+**Key policy checks**: `plan_propose_decision`, `plan_approve_decision`, implementation requires accepted plan, validation requires finished implementation run.

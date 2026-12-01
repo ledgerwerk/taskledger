@@ -29,7 +29,7 @@ from taskledger.storage.task_identity import (
 )
 
 if TYPE_CHECKING:
-    from taskledger.storage.task_store import TaskledgerStoragePaths
+    from taskledger.storage.paths import TaskledgerStoragePaths
 
 
 @dataclass(frozen=True, slots=True)
@@ -802,7 +802,7 @@ def _plan_active_references(
     final_inventory: TaskIdentityInventory,
     reused_aliases: set[str],
 ) -> tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
-    from taskledger.storage.task_store import read_active_task_state_raw
+    from taskledger.storage.bundle_reads import read_active_task_state_raw
 
     try:
         state = read_active_task_state_raw(paths)

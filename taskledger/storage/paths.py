@@ -177,7 +177,7 @@ def load_project_locator(
                     taskledger_dir=canonical.project_root / ".ledger" / "taskledger",
                     source="canonical",
                 )
-            from taskledger.storage.ledgercore_backend import (
+            from taskledger.ledgercore_adapter.storage import (
                 DATA_MOUNT,
                 load_taskledger_ledger_layout,
             )

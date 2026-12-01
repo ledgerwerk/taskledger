@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from taskledger.storage.task_store import TaskledgerStoragePaths
+    from taskledger.storage.paths import TaskledgerStoragePaths
 
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
@@ -145,7 +145,7 @@ def _task_directory_recovery_context(
 ) -> tuple[TaskledgerStoragePaths, int | None]:
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.project_context import load_project_context
-    from taskledger.storage.task_store import taskledger_paths_for_ledger_ref
+    from taskledger.storage.workspace_paths import taskledger_paths_for_ledger_ref
 
     context = load_project_context(workspace_root, require_initialized=False)
     selected_ref = ledger_ref or context.paths.ledger_ref
@@ -424,7 +424,7 @@ def _migration_taskledger_paths(workspace_root: Path) -> Any:
         return legacy_taskledger_paths(load_legacy_project_context(workspace_root))
 
     from taskledger.storage.project_context import load_project_context
-    from taskledger.storage.task_store import taskledger_paths_from_context
+    from taskledger.storage.workspace_paths import taskledger_paths_from_context
 
     context = load_project_context(workspace_root, require_initialized=False)
     return taskledger_paths_from_context(context)
@@ -708,7 +708,7 @@ def _renumber_root_task(old_task_dir: Path, new_task_id: str) -> None:
     new_task_dir = old_task_dir.parent / new_task_id
     old_task_dir.rename(new_task_dir)
 
-    from taskledger.storage.task_store import rewrite_task_refs
+    from taskledger.storage.task_records import rewrite_task_refs
 
     rewrite_task_refs(new_task_dir, old_task_id, new_task_id)
 

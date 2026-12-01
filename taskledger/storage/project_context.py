@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from taskledger.errors import LaunchError
-from taskledger.storage.ledger_config import LedgerConfig
-from taskledger.storage.ledgercore_backend import (
+from taskledger.ledgercore_adapter.storage import (
     DATA_MOUNT,
     INDEX_MOUNT,
     LOGS_MOUNT,
@@ -19,6 +18,7 @@ from taskledger.storage.ledgercore_backend import (
     load_taskledger_ledger_layout,
     locate_taskledger_project,
 )
+from taskledger.storage.ledger_config import LedgerConfig
 from taskledger.storage.paths import ProjectPaths, probe_taskledger_project
 from taskledger.storage.project_config import (
     ProjectConfig,
@@ -428,19 +428,6 @@ def _load_state(path: Path) -> LedgerConfig:
         )
     except (TypeError, ValueError) as exc:
         raise LaunchError(f"Invalid canonical ledger state {path}: {exc}") from exc
-
-
-def canonical_mount_specs(
-    project_uuid: str | None = None,
-) -> dict[str, tuple[str, str | None, str]]:
-    """Return the canonical mount specs for sibling-ledger workspace migration."""
-    suffix = f"/{project_uuid}" if project_uuid else ""
-    return {
-        DATA_MOUNT: ("workspace", "project", f"taskledger{suffix}"),
-        RUNTIME_MOUNT: ("user-data", "checkout", f"taskledger-runtime{suffix}"),
-        LOGS_MOUNT: ("user-data", "checkout", f"taskledger-logs{suffix}"),
-        INDEX_MOUNT: ("cache", "checkout", "taskledger-indexes"),
-    }
 
 
 def resolve_project_paths(workspace_root: Path) -> ProjectPaths:

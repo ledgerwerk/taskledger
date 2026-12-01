@@ -5,13 +5,11 @@ from pathlib import Path
 from typer.testing import CliRunner
 
 from taskledger.cli import app
+from tests.support.cli import make_runner
 
 
 def _runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _runner()

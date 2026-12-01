@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
 from taskledger.domain.models import TaskLock
 from taskledger.errors import LaunchError
 from taskledger.storage.locks import lock_is_expired, read_lock
+from taskledger.storage.paths import TaskledgerStoragePaths
 
 
 class LockPathSet(Protocol):
@@ -123,3 +124,44 @@ def require_migration_safe_locks(paths: LockPathSet, *, project_root: Path) -> N
             "Or break stale locks with `taskledger repair lock`.",
         ],
     )
+
+
+def load_lock_records_from_paths(paths: TaskledgerStoragePaths) -> list[TaskLock]:
+    """Load all readable lock files from resolved paths (no expiry filter)."""
+    from taskledger.storage.task_identity import (
+        AMBIGUOUS_LEGACY_TASK_REF,
+        task_identity_for_stored_ref,
+    )
+
+    locks: list[TaskLock] = []
+    lock_dir = paths.runtime_root / "checkouts" / paths.ledger_ref / "locks"
+    lock_paths = list(lock_dir.glob("*.yaml"))
+    # Read bundle-local locks during the compatibility window.
+    lock_paths.extend(paths.tasks_dir.glob("*/lock.yaml"))
+    for path in sorted(lock_paths):
+        lock = read_lock(path)
+        if lock is None:
+            continue
+        path_ref = path.parent.name if path.name == "lock.yaml" else path.stem
+        path_uuid = (
+            path_ref if len(path_ref) == 36 and path_ref.count("-") == 4 else None
+        )
+        try:
+            identity = task_identity_for_stored_ref(
+                paths,
+                task_id=lock.task_id,
+                task_uuid=lock.task_uuid or path_uuid,
+            )
+        except LaunchError as exc:
+            if exc.code == AMBIGUOUS_LEGACY_TASK_REF:
+                raise
+            locks.append(lock)
+            continue
+        locks.append(
+            replace(
+                lock,
+                task_id=identity.task_id,
+                task_uuid=str(identity.task_uuid),
+            )
+        )
+    return locks

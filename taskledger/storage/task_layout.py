@@ -10,8 +10,8 @@ from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
 
 if TYPE_CHECKING:
+    from taskledger.storage.paths import TaskledgerStoragePaths
     from taskledger.storage.project_context import TaskledgerProjectContext
-    from taskledger.storage.task_store import TaskledgerStoragePaths
 
 TaskDirectoryLayoutKind = Literal["empty", "legacy", "uuid", "mixed", "invalid"]
 
@@ -457,7 +457,7 @@ def inspect_task_directory_layout(
     """Inspect every canonical ledger's physical task-directory layout."""
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.project_context import load_project_context
-    from taskledger.storage.task_store import taskledger_paths_for_ledger_ref
+    from taskledger.storage.workspace_paths import taskledger_paths_for_ledger_ref
 
     context = load_project_context(workspace_root, require_initialized=False)
     meta = read_storage_meta(context.project_root)

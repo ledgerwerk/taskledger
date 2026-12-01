@@ -16,7 +16,6 @@ import uuid as _uuid
 from pathlib import Path
 
 from taskledger.errors import LaunchError
-from taskledger.ids import slugify_project_ref
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.toml_edit import (
     is_toml_key_line as _is_toml_key_line,
@@ -116,12 +115,6 @@ def project_name_or_default(config_path: Path, *, workspace_root: Path) -> str:
         return normalize_project_name(candidate)
     except LaunchError:
         return "project"
-
-
-def project_slug_or_default(config_path: Path, *, workspace_root: Path) -> str:
-    """Return a slugified project label for filenames and lightweight display."""
-    project_name = project_name_or_default(config_path, workspace_root=workspace_root)
-    return slugify_project_ref(project_name, empty="project")
 
 
 def ensure_project_uuid(config_path: Path) -> str:

@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 from taskledger.cli import app
 from taskledger.storage.project_context import load_project_context
 from taskledger.storage.task_store import resolve_taskledger_paths, task_lock_path
+from tests.support.cli import make_runner
 
 
 def _enable_event_logging(tmp_path: Path) -> None:
@@ -20,10 +21,7 @@ def _enable_event_logging(tmp_path: Path) -> None:
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

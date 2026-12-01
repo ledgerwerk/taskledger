@@ -161,7 +161,7 @@ def test_explicit_source_data_root_is_reported(tmp_path: Path) -> None:
 def test_manifest_merge_preserves_existing_ledger_registrations() -> None:
     from ledgercore.manifest import parse_ledger_manifest_v3
 
-    from taskledger.storage.ledgercore_backend import (
+    from taskledger.ledgercore_adapter.storage import (
         build_taskledger_manifest_with_registration,
     )
 

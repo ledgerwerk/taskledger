@@ -239,16 +239,16 @@ def _compute_lock_summary(lock: TaskLock | None) -> LockSummary:
 
 
 def rebuild_sidecar_index(paths: TaskledgerStoragePaths) -> dict[str, int]:
-    from taskledger.storage.locks import lock_is_expired
-    from taskledger.storage.task_store import (
+    from taskledger.storage.bundle_reads import (
         list_code_reviews_from_paths,
         list_handoffs_from_paths,
         list_questions_from_paths,
         list_runs_from_paths,
         list_tasks_from_paths,
-        load_lock_records_from_paths,
-        load_todos_from_paths,
     )
+    from taskledger.storage.lock_records import load_lock_records_from_paths
+    from taskledger.storage.locks import lock_is_expired
+    from taskledger.storage.task_sidecars import load_todos_from_paths
 
     tasks = list_tasks_from_paths(paths)
     lock_by_task = {
@@ -325,21 +325,6 @@ def load_sidecar_index(
     if not isinstance(entries, dict):
         return {}
     return {key: value for key, value in entries.items() if isinstance(value, dict)}
-
-
-def get_sidecar_summary(
-    paths: TaskledgerStoragePaths, task_ref: str
-) -> dict[str, object] | None:
-    """Get a task's sidecar summary by UUID or current display reference."""
-    from taskledger.errors import LaunchError
-    from taskledger.storage.task_identity import task_identity_for_ref
-
-    entries = load_sidecar_index(paths)
-    try:
-        identity = task_identity_for_ref(paths, task_ref)
-    except LaunchError:
-        return entries.get(task_ref)
-    return entries.get(str(identity.task_uuid))
 
 
 def update_sidecar_summary(

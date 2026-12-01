@@ -27,6 +27,7 @@ from taskledger.services.storage_locations import build_storage_location_report
 from taskledger.storage.locks import lock_status
 from taskledger.storage.task_store import resolve_taskledger_paths
 from tests.support.builders import init_workspace
+from tests.support.legacy_layout import init_legacy_project_state
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -338,7 +339,6 @@ class TestMigrationIdentity:
 
     def test_migration_inspect_missing_uuid_is_blocked(self, tmp_path: Path) -> None:
         """Missing legacy project UUID produces a migration blocker."""
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.layout_migration import inspect_migration
 
         init_legacy_project_state(tmp_path)
@@ -353,7 +353,6 @@ class TestMigrationIdentity:
 
     def test_migration_inspect_deterministic(self, tmp_path: Path) -> None:
         """Two consecutive legacy inspections return the same result."""
-        from taskledger.migrations.legacy_init import init_legacy_project_state
         from taskledger.storage.layout_migration import inspect_migration
 
         init_legacy_project_state(tmp_path)
@@ -394,8 +393,6 @@ class TestProjectIdentityRepair:
         assert result["project_uuid"] == before
 
     def test_legacy_project_identity_requires_migration(self, tmp_path: Path) -> None:
-        from taskledger.migrations.legacy_init import init_legacy_project_state
-
         init_legacy_project_state(tmp_path)
         with pytest.raises(LaunchError, match="TASKLEDGER_MIGRATION_REQUIRED"):
             repair_project_identity(tmp_path)

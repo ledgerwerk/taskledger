@@ -9,9 +9,10 @@ from uuid import UUID
 from taskledger.errors import LaunchError
 from taskledger.ids import TASK_ID_FORMAT
 from taskledger.storage.atomic import atomic_create_text
+from taskledger.storage.common import is_sha256
 
 if TYPE_CHECKING:
-    from taskledger.storage.task_store import TaskledgerStoragePaths
+    from taskledger.storage.paths import TaskledgerStoragePaths
 
 _HISTORY_DIRECTORY = "event-identity-history"
 _MIGRATION_JOURNAL = "task-directory-migration-v5-to-v6.json"
@@ -56,14 +57,6 @@ def _is_uuid7(value: object) -> bool:
     except ValueError:
         return False
     return str(parsed) == value and parsed.version == 7
-
-
-def _is_sha256(value: object) -> bool:
-    return (
-        isinstance(value, str)
-        and len(value) == 64
-        and all(character in "0123456789abcdef" for character in value)
-    )
 
 
 def _is_task_id(value: object) -> bool:
@@ -178,8 +171,8 @@ def _validate_history_payload(
         or payload.get("status") != "complete"
         or payload.get("transaction_id") != transaction_id
         or not _is_uuid7(transaction_id)
-        or not _is_sha256(payload.get("plan_id"))
-        or not _is_sha256(payload.get("prior_receipt_sha256"))
+        or not is_sha256(payload.get("plan_id"))
+        or not is_sha256(payload.get("prior_receipt_sha256"))
         or not _is_aware_timestamp(payload.get("completed_at"))
         or not isinstance(payload.get("mappings"), list)
     ):

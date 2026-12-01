@@ -36,6 +36,7 @@ from tests.support.builders import (
     create_implemented_task,
     init_workspace,
 )
+from tests.support.cli import make_runner
 
 pytestmark = [
     pytest.mark.cli,
@@ -46,10 +47,7 @@ pytestmark = [
 
 
 def _runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _runner()

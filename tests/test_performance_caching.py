@@ -223,13 +223,13 @@ def test_task_list_uses_summaries_and_bounded_reference_resolution(
     from taskledger import refs
     from taskledger.cli import app
     from taskledger.services import task_views as tasks
-    from taskledger.storage import task_store
+    from taskledger.storage import task_records
 
     ws = init_workspace(tmp_path)
     _create_tasks_without_global_rebuild(ws, 4)
 
     task_md_reads = 0
-    original_read = task_store.read_markdown_front_matter
+    original_read = task_records.read_markdown_front_matter
     original_resolve = tasks.resolve_taskledger_paths
 
     def counted_read(path: Path) -> tuple:
@@ -239,7 +239,7 @@ def test_task_list_uses_summaries_and_bounded_reference_resolution(
         return original_read(path)
 
     with (
-        patch.object(task_store, "read_markdown_front_matter", counted_read),
+        patch.object(task_records, "read_markdown_front_matter", counted_read),
         patch.object(
             tasks, "resolve_taskledger_paths", wraps=original_resolve
         ) as resolve_paths,

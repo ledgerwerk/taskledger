@@ -15,6 +15,7 @@ from taskledger.domain.models import (
 from taskledger.domain.plan import PlanRecord
 from taskledger.domain.sidecars import TaskTodo
 from taskledger.services.worker_pipeline_config import load_worker_pipeline_config
+from taskledger.storage.common import relative_path_label
 from taskledger.storage.locks import lock_is_expired
 from taskledger.storage.task_store import TaskledgerStoragePaths
 
@@ -323,7 +324,7 @@ def _scan_change_integrity_for_task(
                     run_id=change.implementation_run,
                     expected_run_type="implementation",
                     change_kind=change.kind,
-                    change_path=_relative_project_path(workspace_root, change_path),
+                    change_path=relative_path_label(workspace_root, change_path),
                     repair_hints=[
                         f"Inspect task: taskledger task show --task {task.id}",
                         (
@@ -370,8 +371,8 @@ def _scan_change_integrity_for_task(
                     actual_run_type=change_run.run_type,
                     actual_run_status=change_run.status,
                     change_kind=change.kind,
-                    change_path=_relative_project_path(workspace_root, change_path),
-                    run_path=_relative_project_path(
+                    change_path=relative_path_label(workspace_root, change_path),
+                    run_path=relative_path_label(
                         workspace_root,
                         run_markdown_path(paths, task.id, change_run.run_id),
                     ),
@@ -416,7 +417,7 @@ def _scan_validation_run_integrity_for_task(
                         run_id=run.run_id,
                         based_on_run_id=run.based_on_implementation_run,
                         expected_run_type="implementation",
-                        run_path=_relative_project_path(workspace_root, run_path),
+                        run_path=relative_path_label(workspace_root, run_path),
                         repair_hints=[
                             f"Inspect task: taskledger task show --task {task.id}",
                             (
@@ -443,8 +444,8 @@ def _scan_validation_run_integrity_for_task(
                         based_on_run_id=run.based_on_implementation_run,
                         expected_run_type="implementation",
                         actual_run_type=linked.run_type,
-                        run_path=_relative_project_path(workspace_root, run_path),
-                        based_on_run_path=_relative_project_path(
+                        run_path=relative_path_label(workspace_root, run_path),
+                        based_on_run_path=relative_path_label(
                             workspace_root, linked_path
                         ),
                         repair_hints=[
@@ -506,13 +507,6 @@ def scan_task_integrity(
         run_lock_mismatches=run_lock_mismatches,
         diagnostics=diagnostics,
     )
-
-
-def _relative_project_path(workspace_root: Path, path: Path) -> str:
-    try:
-        return str(path.relative_to(workspace_root))
-    except ValueError:
-        return str(path)
 
 
 def _add_diagnostic(

@@ -328,7 +328,7 @@ def _canonical_context_for_config(config_path: Path) -> Path | None:
     if config_path.parent.name == "task":
         return None
 
-    from taskledger.storage.ledgercore_backend import (
+    from taskledger.ledgercore_adapter.storage import (
         DATA_MOUNT,
         load_taskledger_ledger_layout,
     )

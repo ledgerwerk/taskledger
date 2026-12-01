@@ -24,6 +24,10 @@ from taskledger.storage.mixed_layout_recovery import (
     _storage_fingerprints,
     plan_mixed_layout_recovery,
 )
+from taskledger.storage.recovery_transaction import (
+    apply_with_rollback,
+    file_fingerprint,
+)
 from taskledger.timeutils import utc_now_iso
 
 if TYPE_CHECKING:
@@ -93,7 +97,7 @@ def _source_hash_matches(path: Path, expected: object) -> bool:
     return (
         path.is_file()
         and isinstance(expected, str)
-        and hashlib.sha256(path.read_bytes()).hexdigest() == expected
+        and file_fingerprint(path) == expected
     )
 
 
@@ -105,7 +109,7 @@ def _expected_relation_hash(original_bytes: bytes, values: dict[str, object]) ->
         for field, value in values.items():
             metadata[field] = value
         write_markdown_front_matter(path, metadata, body)
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return file_fingerprint(path)
 
 
 def _relation_relative_paths(
@@ -1452,6 +1456,41 @@ def _archive_rolled_back_journal(
     journal_path.rename(archive)
 
 
+def _apply_with_rollback(
+    paths: TaskledgerStoragePaths,
+    journal_path: Path,
+    journal: dict[str, object],
+    *,
+    resume: bool = False,
+) -> None:
+    from taskledger.storage.task_directory_journal import _write_journal
+
+    def rollback_failed(exc: Exception) -> LaunchError:
+        journal["status"] = "rollback_incomplete"
+        journal["rollback_errors"] = [str(exc)]
+        _write_journal(journal_path, journal)
+        message = (
+            "Mixed-layout recovery resume failed and rollback is incomplete"
+            if resume
+            else "Mixed-layout recovery failed and automatic rollback is incomplete"
+        )
+        return LaunchError(
+            f"{message}; inspect {journal_path}: {exc}.",
+            code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+        )
+
+    apply_with_rollback(
+        lambda: _apply_journal(paths, journal_path, journal),
+        lambda: _rollback_journal(paths, journal_path, journal),
+        failure_message=(
+            "Mixed-layout recovery resume failed"
+            if resume
+            else "Mixed-layout recovery failed"
+        ),
+        rollback_failed=rollback_failed,
+    )
+
+
 def apply_mixed_layout_recovery(
     paths: TaskledgerStoragePaths, *, plan_id: str, reason: str
 ) -> dict[str, object]:
@@ -1490,24 +1529,7 @@ def apply_mixed_layout_recovery(
         elif existing is not None:
             _archive_rolled_back_journal(paths, journal_path, existing)
         _write_journal(journal_path, journal)
-        try:
-            _apply_journal(paths, journal_path, journal)
-        except Exception as exc:
-            try:
-                _rollback_journal(paths, journal_path, journal)
-            except Exception as rollback_exc:  # noqa: BLE001
-                journal["status"] = "rollback_incomplete"
-                journal["rollback_errors"] = [str(rollback_exc)]
-                _write_journal(journal_path, journal)
-                raise LaunchError(
-                    "Mixed-layout recovery failed and automatic "
-                    "rollback is incomplete; "
-                    f"inspect {journal_path}: {rollback_exc}.",
-                    code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
-                ) from exc
-            if isinstance(exc, LaunchError):
-                raise
-            raise LaunchError(f"Mixed-layout recovery failed: {exc}") from exc
+        _apply_with_rollback(paths, journal_path, journal)
         return {
             "status": journal["status"],
             "plan_id": journal["plan_id"],
@@ -1533,24 +1555,7 @@ def resume_mixed_layout_recovery(
         journal["last_resume_reason"] = reason.strip()
         journal["last_resumed_at"] = utc_now_iso()
         _write_journal(journal_path, journal)
-        try:
-            _apply_journal(paths, journal_path, journal)
-        except Exception as exc:
-            try:
-                _rollback_journal(paths, journal_path, journal)
-            except Exception as rollback_exc:  # noqa: BLE001
-                journal["status"] = "rollback_incomplete"
-                journal["rollback_errors"] = [str(rollback_exc)]
-                _write_journal(journal_path, journal)
-                raise LaunchError(
-                    "Mixed-layout recovery resume failed and rollback "
-                    "is incomplete; "
-                    f"inspect {journal_path}: {rollback_exc}.",
-                    code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
-                ) from exc
-            if isinstance(exc, LaunchError):
-                raise
-            raise LaunchError(f"Mixed-layout recovery resume failed: {exc}") from exc
+        _apply_with_rollback(paths, journal_path, journal, resume=True)
         return {
             "status": journal["status"],
             "plan_id": journal["plan_id"],

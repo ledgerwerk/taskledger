@@ -34,6 +34,7 @@ from taskledger.cli_common import (
     emit_error,
     emit_managed_command_streams,
     emit_payload,
+    invoke,
     launch_error_exit_code,
     read_text_input,
     reject_workflow_positional_task_ref,
@@ -680,17 +681,15 @@ def plan_command_command(
 ) -> None:
     state = cli_state_from_context(ctx)
     argv = tuple(ctx.args)
-    try:
-        task = resolve_cli_task(state.cwd, task_ref)
-        payload = run_planning_command(
+    payload = invoke(
+        ctx,
+        lambda: run_planning_command(
             state.cwd,
-            task.id,
+            resolve_cli_task(state.cwd, task_ref).id,
             argv=argv,
             command_cwd=state.managed_command_cwd,
-        )
-    except LaunchError as exc:
-        emit_error(ctx, exc)
-        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+        ),
+    )
     emit_managed_command_streams(ctx, payload)
     emit_payload(
         ctx,

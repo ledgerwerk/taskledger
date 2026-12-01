@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
 from taskledger import cli_actor
 from taskledger.cli import app
@@ -24,18 +23,12 @@ from taskledger.storage.task_store import (
     save_actor_state,
     save_harness_state,
 )
+from tests.support.cli import make_runner
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
 
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 @pytest.fixture(autouse=True)

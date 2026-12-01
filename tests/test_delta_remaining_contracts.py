@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
 from taskledger.api.task_runs import (
     finish_implementation,
@@ -20,18 +19,12 @@ from tests.support.builders import (
     create_done_task,
     init_workspace,
 )
+from tests.support.cli import make_runner
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
 
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 def _json(result) -> dict[str, object]:

@@ -3,6 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from taskledger.errors import LaunchError
+from taskledger.ledgercore_adapter.storage import (
+    inspect_taskledger_migration,
+    load_taskledger_ledger_layout,
+    recover_taskledger_migration,
+    set_taskledger_mount_target,
+)
 from taskledger.services.storage_locations import (
     build_storage_location_report,
     build_sync_preflight_report,
@@ -15,14 +21,8 @@ from taskledger.services.storage_migration import (
 from taskledger.services.storage_migration import (
     inspect_migration as _inspect_project_migration,
 )
-from taskledger.storage.ledgercore_backend import (
-    inspect_taskledger_migration,
-    load_taskledger_ledger_layout,
-    recover_taskledger_migration,
-    set_taskledger_mount_target,
-)
+from taskledger.storage.migration_quiescence import require_no_active_taskledger_locks
 from taskledger.storage.project_context import load_project_context
-from taskledger.storage.taskledger_migration import require_no_active_taskledger_locks
 
 
 def storage_where(workspace_root: Path) -> dict[str, object]:

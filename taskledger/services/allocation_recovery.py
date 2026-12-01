@@ -10,6 +10,11 @@ from uuid import uuid4
 
 from taskledger.errors import LaunchError
 from taskledger.services.allocation_protection import inspect_allocation_protection
+from taskledger.storage.recovery_transaction import (
+    read_journal,
+    rollback_actions,
+    write_journal,
+)
 from taskledger.timeutils import utc_now_iso
 
 if TYPE_CHECKING:
@@ -21,21 +26,13 @@ _EVENT_NAME = "repair.task_allocation_quarantined"
 
 
 def _write_journal(journal_path: Path, journal: dict[str, Any]) -> None:
-    from taskledger.storage.atomic import atomic_write_text
-
-    atomic_write_text(
-        journal_path,
-        json.dumps(journal, indent=2, sort_keys=True) + "\n",
-    )
+    write_journal(journal_path, journal)
 
 
 def _load_journal(journal_path: Path) -> dict[str, Any]:
-    try:
-        payload = json.loads(journal_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise LaunchError(
-            f"Unable to read allocation repair journal {journal_path}: {exc}"
-        ) from exc
+    payload = read_journal(
+        journal_path, error_prefix="Unable to read allocation repair journal"
+    )
     if (
         not isinstance(payload, dict)
         or payload.get("schema_version") != _JOURNAL_SCHEMA_VERSION
@@ -522,36 +519,32 @@ def _rollback_identity_conflict_transaction(
         _write_journal(journal_path, journal)
         return errors
 
-    for action in reversed(action_list):
-        if not isinstance(action, dict):
-            continue
+    def restore(action: dict[str, object]) -> None:
         tombstone = Path(str(action["tombstone_path"]))
         preserved = Path(str(action["preserved_tombstone"]))
         replacement_value = action.get("new_tombstone")
         replacement = (
             Path(replacement_value) if isinstance(replacement_value, str) else None
         )
-        try:
-            if replacement is not None and replacement.exists():
-                replacement.unlink()
-            if preserved.exists():
-                tombstone.parent.mkdir(parents=True, exist_ok=True)
-                preserved.rename(tombstone)
-            elif not tombstone.exists():
-                original = base64.b64decode(
-                    str(action["tombstone_backup_base64"]), validate=True
-                ).decode("utf-8")
-                tombstone.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write_text(tombstone, original)
-            action["status"] = "rolled_back"
-        except Exception as exc:  # noqa: BLE001
-            action["status"] = "rollback_incomplete"
-            errors.append(f"{action.get('legacy_task_id')}: {exc}")
-        try:
-            _write_journal(journal_path, journal)
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"Unable to persist conflict rollback progress: {exc}")
-            break
+        if replacement is not None and replacement.exists():
+            replacement.unlink()
+        if preserved.exists():
+            tombstone.parent.mkdir(parents=True, exist_ok=True)
+            preserved.rename(tombstone)
+        elif not tombstone.exists():
+            original = base64.b64decode(
+                str(action["tombstone_backup_base64"]), validate=True
+            ).decode("utf-8")
+            tombstone.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(tombstone, original)
+
+    errors = rollback_actions(
+        action_list,
+        restore,
+        lambda: _write_journal(journal_path, journal),
+        identity_key="legacy_task_id",
+        progress_error="Unable to persist conflict rollback progress",
+    )
 
     invalidate_task_identity_inventory()
     journal["phase"] = "rollback_incomplete" if errors else "rolled_back"
@@ -818,30 +811,26 @@ def _rollback_transaction(
             errors.append(f"Unable to persist rollback preflight: {exc}")
         return errors
 
-    for action in reversed(action_list):
-        if not isinstance(action, dict):
-            continue
+    def restore(action: dict[str, object]) -> None:
         source = Path(str(action["source_path"]))
         quarantine = Path(str(action["quarantine_path"]))
         tombstone_value = action.get("tombstone_path")
         tombstone = Path(tombstone_value) if isinstance(tombstone_value, str) else None
-        try:
-            if tombstone is not None and tombstone.exists():
-                tombstone.unlink()
-            if quarantine.exists():
-                source.parent.mkdir(parents=True, exist_ok=True)
-                quarantine.rename(source)
-            action["moved"] = False
-            action["tombstone_created"] = False
-            action["status"] = "rolled_back"
-        except Exception as exc:  # noqa: BLE001
-            action["status"] = "rollback_incomplete"
-            errors.append(f"{action.get('source_id')}: {exc}")
-        try:
-            _write_journal(journal_path, journal)
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"Unable to persist rollback progress: {exc}")
-            break
+        if tombstone is not None and tombstone.exists():
+            tombstone.unlink()
+        if quarantine.exists():
+            source.parent.mkdir(parents=True, exist_ok=True)
+            quarantine.rename(source)
+        action["moved"] = False
+        action["tombstone_created"] = False
+
+    errors = rollback_actions(
+        action_list,
+        restore,
+        lambda: _write_journal(journal_path, journal),
+        identity_key="source_id",
+        progress_error="Unable to persist rollback progress",
+    )
 
     invalidate_task_identity_inventory()
     journal["phase"] = "rollback_incomplete" if errors else "rolled_back"

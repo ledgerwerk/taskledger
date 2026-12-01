@@ -11,7 +11,7 @@ from uuid import uuid4
 from filelock import FileLock
 
 from taskledger.errors import CacheRecoveryFailed, LaunchError
-from taskledger.storage.ledgercore_backend import (
+from taskledger.ledgercore_adapter.storage import (
     INDEX_MOUNT,
     initialize_taskledger_bindings,
     validate_taskledger_mount,
@@ -188,7 +188,9 @@ def ensure_indexes_cache_for_mutation(
                 return None
             try:
                 from taskledger.storage.indexes import rebuild_taskledger_indexes
-                from taskledger.storage.task_store import taskledger_paths_from_context
+                from taskledger.storage.workspace_paths import (
+                    taskledger_paths_from_context,
+                )
 
                 counts = rebuild_taskledger_indexes(
                     taskledger_paths_from_context(context)
@@ -210,7 +212,7 @@ def ensure_indexes_cache_for_mutation(
                 initialize_indexes=True,
             )
             from taskledger.storage.indexes import rebuild_taskledger_indexes
-            from taskledger.storage.task_store import taskledger_paths_from_context
+            from taskledger.storage.workspace_paths import taskledger_paths_from_context
 
             counts = rebuild_taskledger_indexes(taskledger_paths_from_context(context))
         except (LaunchError, OSError) as exc:

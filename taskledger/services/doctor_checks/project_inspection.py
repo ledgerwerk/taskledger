@@ -772,7 +772,7 @@ def _schema_health(
     from taskledger.services.doctor_checks.schema_inspection import inspect_schema
 
     try:
-        report = inspect_schema(workspace_root, include_project_diagnostics=False)
+        report = inspect_schema(workspace_root)
     except Exception as exc:  # noqa: BLE001
         message = f"Unable to inspect schema health: {exc}"
         errors.append(message)

@@ -24,9 +24,19 @@ Implemented in this tranche:
 
 No production functions currently exceed the 250-line budget.
 
-## Module line budget (>1500 lines)
+## Module line budget (>1200 lines)
 
-- `taskledger/storage/mixed_layout_journal.py` — Coordinates resumable mixed-layout apply, verification, and rollback.
+The limits below ratchet at each module's current size. Reduce a module's cap as
+it shrinks, and split only when ownership becomes clearer.
+
+- `taskledger/cli_repair.py` (1336): Repair CLI command family remains cohesive.
+- `taskledger/exchange.py` (1401): Archive validation and import/export are one cohesive boundary.
+- `taskledger/services/allocation_recovery.py` (1472): Allocation recovery preserves transaction and identity invariants.
+- `taskledger/services/doctor_checks/project_inspection.py` (1346): Project inspection coordinates ordered read-only diagnostics.
+- `taskledger/services/repair.py` (1394): Repair facade coordinates domain-specific repair flows.
+- `taskledger/storage/mixed_layout_journal.py` (1710): Coordinates resumable mixed-layout apply, verification, and rollback.
+- `taskledger/storage/mixed_layout_recovery.py` (1468): Builds read-only proofs for mixed-layout recovery plans.
+- `taskledger/storage/task_directory_migration.py` (1220): Migrates UUID bundles with durable journal and recovery semantics.
 
 ## CLI→services import whitelist
 

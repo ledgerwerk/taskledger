@@ -4,20 +4,11 @@ import json
 import re
 from pathlib import Path
 
-from typer.testing import CliRunner
-
 from taskledger.cli import app
 from taskledger.storage.project_config import REMOVED_PROJECT_CONFIG_KEYS
+from tests.support.cli import make_runner
 
-
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 def _json(result) -> dict[str, object]:

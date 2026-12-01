@@ -4,7 +4,7 @@ from pathlib import Path
 
 import ledgercore
 
-from taskledger.storage.ledgercore_backend import (
+from taskledger.ledgercore_adapter.storage import (
     DATA_MOUNT,
     INDEX_MOUNT,
     TOOL_NAME,

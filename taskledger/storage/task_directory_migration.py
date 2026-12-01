@@ -21,6 +21,7 @@ from taskledger.storage.frontmatter import (
     write_markdown_front_matter,
 )
 from taskledger.storage.paths import TaskledgerStoragePaths
+from taskledger.storage.recovery_transaction import apply_with_rollback
 from taskledger.storage.task_directory_journal import (
     _JOURNAL_NAME,
     _RELATION_BACKFILL_FIELD_ORDER,
@@ -53,7 +54,7 @@ def migrate_v5_task_directories_to_uuidv7(workspace_root: Path) -> None:
         discover_canonical_ledger_refs,
         inspect_ledger_task_directory_layout,
     )
-    from taskledger.storage.task_store import taskledger_paths_for_ledger_ref
+    from taskledger.storage.workspace_paths import taskledger_paths_for_ledger_ref
 
     probe = probe_taskledger_project(workspace_root)
     if probe.source == "legacy":
@@ -249,7 +250,8 @@ def _migrate_v5_task_directories_for_paths(paths: TaskledgerStoragePaths) -> Non
             "relation_backfill_version": 1,
         }
         _write_journal(journal_path, journal)
-        try:
+
+        def apply() -> None:
             _apply_renames(paths, journal)
             _backfill_task_relationship_uuids(paths, journal_path, journal)
             _mark_and_rebuild_indexes(paths)
@@ -259,18 +261,16 @@ def _migrate_v5_task_directories_for_paths(paths: TaskledgerStoragePaths) -> Non
 
             journal["completed_at"] = utc_now_iso()
             _write_journal(journal_path, journal)
-        except Exception as exc:
-            try:
-                _rollback_migration(paths, journal_path, journal)
-            except Exception as rollback_exc:  # noqa: BLE001
-                raise LaunchError(
-                    "UUIDv7 task-directory migration failed; automatic "
-                    "rollback also "
-                    f"failed: {rollback_exc}. Inspect {journal_path} before retrying."
-                ) from exc
-            if isinstance(exc, LaunchError):
-                raise
-            raise LaunchError(f"UUIDv7 task-directory migration failed: {exc}") from exc
+
+        apply_with_rollback(
+            apply,
+            lambda: _rollback_migration(paths, journal_path, journal),
+            failure_message="UUIDv7 task-directory migration failed",
+            rollback_failed=lambda exc: LaunchError(
+                "UUIDv7 task-directory migration failed; automatic "
+                f"rollback also failed: {exc}. Inspect {journal_path} before retrying."
+            ),
+        )
 
 
 def _build_rename_plan(
@@ -819,7 +819,7 @@ def _validate_migrated_storage(
                 code="TASKLEDGER_RELATION_BACKFILL_FAILED",
                 details={"source": str(path), "fields": fields},
             )
-    from taskledger.storage.task_store import list_tasks_from_paths
+    from taskledger.storage.bundle_reads import list_tasks_from_paths
 
     list_tasks_from_paths(paths)
 

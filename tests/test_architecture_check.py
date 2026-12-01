@@ -5,6 +5,8 @@ import ast
 from scripts.check_architecture import (
     DEFERRED_SCC_EDGE_RATIONALES,
     MAX_FUNCTION_SCOPE_IMPORTS,
+    MAX_MODULE_LINES,
+    MODULE_LINE_BUDGETS,
     MODULE_LINE_WHITELIST,
     _ImportVisitor,
     _strict_violations,
@@ -85,6 +87,7 @@ def test_architecture_report_captures_import_and_size_baseline() -> None:
     assert isinstance(report["multi_module_sccs"], list)
     assert isinstance(report["eager_multi_module_sccs"], list)
     assert report["eager_multi_module_sccs"] == []
+    assert max(map(len, report["multi_module_sccs"]), default=0) <= 14
     assert report["metrics"]["function_scope_imports"] == len(
         report["function_scope_imports"]
     )
@@ -103,13 +106,39 @@ def test_architecture_report_captures_import_and_size_baseline() -> None:
     )
     assert set(report["layer_violations"]) == {
         "storage_to_services",
+        "storage_to_task_store_facade",
         "services_to_cli",
         "domain_to_storage_or_services",
     }
     assert isinstance(report["function_scope_imports"], list)
-    assert isinstance(report["modules_over_1500_lines"], list)
+    assert isinstance(report["modules_over_1200_lines"], list)
     assert {
-        item["module"] for item in report["modules_over_1500_lines"]
+        item["module"] for item in report["modules_over_1200_lines"]
     } <= MODULE_LINE_WHITELIST.keys()
     assert all(reason.strip() for reason in MODULE_LINE_WHITELIST.values())
     assert isinstance(report["functions_over_250_lines"], list)
+    assert set(MODULE_LINE_WHITELIST) == set(MODULE_LINE_BUDGETS)
+    assert all(limit > MAX_MODULE_LINES for limit in MODULE_LINE_BUDGETS.values())
+
+
+def test_oversize_module_budgets_reject_growth() -> None:
+    report = analyze()
+    module = next(iter(MODULE_LINE_BUDGETS))
+    budget = MODULE_LINE_BUDGETS[module]
+    report_with_growth = {
+        **report,
+        "modules_over_1200_lines": [
+            {
+                **item,
+                "lines": budget + 1,
+            }
+            if item["module"] == module
+            else item
+            for item in report["modules_over_1200_lines"]
+        ],
+    }
+
+    assert any(
+        "ratcheted line budgets" in violation
+        for violation in _strict_violations(report_with_growth)
+    )

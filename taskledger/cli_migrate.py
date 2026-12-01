@@ -360,31 +360,7 @@ def migrate_status_command(
     _emit_inspection(ctx, payload, compact=True)
 
 
-@migrate_app.command("plan")
-def migrate_plan_command(
-    ctx: typer.Context,
-    sibling_ledger_root: Annotated[
-        Path | None, typer.Option("--sibling-ledger-root")
-    ] = None,
-    source_data_root: Annotated[Path | None, typer.Option("--source-data-root")] = None,
-    source_checkout_id: Annotated[
-        str | None,
-        typer.Option("--source-checkout-id"),
-    ] = None,
-    project_uuid: Annotated[str | None, typer.Option("--project-uuid")] = None,
-) -> None:
-    try:
-        payload = _inspect(
-            ctx,
-            sibling_ledger_root=sibling_ledger_root,
-            source_data_root=source_data_root,
-            source_checkout_id=source_checkout_id,
-            project_uuid=project_uuid,
-        )
-    except LaunchError as exc:
-        emit_error(ctx, exc)
-        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    _emit_inspection(ctx, payload)
+migrate_app.command("plan")(migrate_inspect_command)
 
 
 @migrate_app.command("apply")
@@ -582,7 +558,7 @@ def migrate_recover_command(
             raise LaunchError(
                 "Task-directory options cannot be combined with --journal."
             )
-        from taskledger.compat.ledgercore import (
+        from taskledger.ledgercore_adapter.runtime import (
             RecoveryAssessment,
             recover_storage_migration,
         )
@@ -695,7 +671,7 @@ def migrate_cleanup_command(
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
-        from taskledger.compat.ledgercore import inspect_storage_migration
+        from taskledger.ledgercore_adapter.runtime import inspect_storage_migration
 
         # First inspect the journal
         journal_info = inspect_storage_migration(journal)

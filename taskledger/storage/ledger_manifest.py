@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from taskledger.storage.ledgercore_backend import ensure_taskledger_ledger_registration
+from taskledger.ledgercore_adapter.storage import ensure_taskledger_ledger_registration
 
 
 @dataclass(frozen=True, slots=True)

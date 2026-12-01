@@ -10,13 +10,11 @@ from taskledger.storage.task_store import (
     resolve_task,
     resolve_taskledger_paths,
 )
+from tests.support.cli import make_runner
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

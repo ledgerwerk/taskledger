@@ -8,14 +8,7 @@ from taskledger.domain.models import ActorRef, TaskLock, TaskRecord, TaskRunReco
 from taskledger.domain.policies import (
     Decision,
     build_policy_context,
-    can_approve_plan,
     can_finish_implementation,
-    can_finish_validation,
-    can_mark_todo_done,
-    can_propose_plan,
-    can_start_implementation,
-    can_start_planning,
-    can_start_validation,
     derive_active_stage,
     implementation_mutation_decision,
     metadata_edit_decision,
@@ -76,12 +69,6 @@ def _run(**overrides) -> TaskRunRecord:
 @dataclass
 class FakeLedger:
     lock: TaskLock | None = None
-    accepted_plan: object | None = None
-
-
-@dataclass
-class FakeActor:
-    actor_type: str = "user"
 
 
 # -- derive_active_stage --
@@ -151,107 +138,6 @@ def test_build_policy_context_lock_without_run() -> None:
     assert ctx.active_stage == "implementation"
 
 
-# -- can_start_planning --
-
-
-# specmason: req=REQ-0018 ac=AC-0223
-def test_can_start_planning_draft_no_lock() -> None:
-    task = _task(status_stage="draft")
-    assert can_start_planning(task, FakeLedger()).ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0223
-def test_can_start_planning_plan_review_no_lock() -> None:
-    task = _task(status_stage="plan_review")
-    assert can_start_planning(task, FakeLedger()).ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0223
-def test_can_start_planning_rejected_if_locked() -> None:
-    task = _task(status_stage="draft")
-    lock = _lock()
-    decision = can_start_planning(task, FakeLedger(lock=lock))
-    assert decision.ok is False
-
-
-# specmason: req=REQ-0018 ac=AC-0224
-def test_can_start_planning_rejected_if_wrong_stage() -> None:
-    task = _task(status_stage="approved")
-    decision = can_start_planning(task, FakeLedger())
-    assert decision.ok is False
-
-
-# -- can_propose_plan --
-
-
-# specmason: req=REQ-0018 ac=AC-0218
-def test_can_propose_plan_ok() -> None:
-    task = _task(status_stage="draft")
-    lock = _lock(stage="planning", run_id="run-0001")
-    run = _run(run_id="run-0001", run_type="planning", status="running")
-    decision = can_propose_plan(task, run, FakeLedger(lock=lock))
-    assert decision.ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0217
-def test_can_propose_plan_denied_wrong_stage() -> None:
-    task = _task(status_stage="approved")
-    run = _run(run_id="run-0001", run_type="planning", status="running")
-    decision = can_propose_plan(task, run, FakeLedger())
-    assert decision.ok is False
-
-
-# -- can_approve_plan --
-
-
-# specmason: req=REQ-0018 ac=AC-0210
-def test_can_approve_plan_ok() -> None:
-    task = _task(status_stage="plan_review")
-    decision = can_approve_plan(task, object(), FakeLedger())
-    assert decision.ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0209
-def test_can_approve_plan_denied_wrong_stage() -> None:
-    task = _task(status_stage="draft")
-    decision = can_approve_plan(task, object(), FakeLedger())
-    assert decision.ok is False
-
-
-# -- can_start_implementation --
-
-
-# specmason: req=REQ-0018 ac=AC-0222
-def test_can_start_implementation_ok() -> None:
-    task = _task(status_stage="approved")
-    decision = can_start_implementation(task, FakeLedger(accepted_plan=object()))
-    assert decision.ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0219
-def test_can_start_implementation_failed_validation_ok() -> None:
-    task = _task(status_stage="failed_validation")
-    decision = can_start_implementation(task, FakeLedger(accepted_plan=object()))
-    assert decision.ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0221
-def test_can_start_implementation_no_accepted_plan() -> None:
-    task = _task(status_stage="approved")
-    decision = can_start_implementation(task, FakeLedger())
-    assert decision.ok is False
-
-
-# specmason: req=REQ-0018 ac=AC-0220
-def test_can_start_implementation_locked() -> None:
-    task = _task(status_stage="approved")
-    lock = _lock()
-    decision = can_start_implementation(
-        task, FakeLedger(accepted_plan=object(), lock=lock)
-    )
-    assert decision.ok is False
-
-
 # -- can_finish_implementation --
 
 
@@ -269,70 +155,6 @@ def test_can_finish_implementation_wrong_stage() -> None:
     task = _task(status_stage="draft")
     run = _run()
     decision = can_finish_implementation(task, run, FakeLedger())
-    assert decision.ok is False
-
-
-# -- can_start_validation --
-
-
-# specmason: req=REQ-0018 ac=AC-0226
-def test_can_start_validation_ok() -> None:
-    task = _task(status_stage="implemented")
-    decision = can_start_validation(task, FakeLedger())
-    assert decision.ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0227
-def test_can_start_validation_wrong_stage() -> None:
-    task = _task(status_stage="draft")
-    decision = can_start_validation(task, FakeLedger())
-    assert decision.ok is False
-
-
-# specmason: req=REQ-0018 ac=AC-0225
-def test_can_start_validation_locked() -> None:
-    task = _task(status_stage="implemented")
-    lock = _lock()
-    decision = can_start_validation(task, FakeLedger(lock=lock))
-    assert decision.ok is False
-
-
-# -- can_finish_validation --
-
-
-# specmason: req=REQ-0018 ac=AC-0214
-def test_can_finish_validation_ok() -> None:
-    task = _task(status_stage="implemented")
-    lock = _lock(stage="validating", run_id="run-0001")
-    run = _run(run_id="run-0001", run_type="validation", status="running")
-    decision = can_finish_validation(task, run, FakeLedger(lock=lock))
-    assert decision.ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0213
-def test_can_finish_validation_denied() -> None:
-    task = _task(status_stage="draft")
-    run = _run()
-    decision = can_finish_validation(task, run, FakeLedger())
-    assert decision.ok is False
-
-
-# -- can_mark_todo_done --
-
-
-# specmason: req=REQ-0018 ac=AC-0216
-def test_can_mark_todo_done_user() -> None:
-    task = _task(status_stage="draft")
-    actor = FakeActor(actor_type="user")
-    decision = can_mark_todo_done(task, object(), actor, FakeLedger())
-    assert decision.ok is True
-
-
-# specmason: req=REQ-0018 ac=AC-0215
-def test_can_mark_todo_done_agent_denied() -> None:
-    task = _task(status_stage="draft")
-    actor = FakeActor(actor_type="agent")
-    decision = can_mark_todo_done(task, object(), actor, FakeLedger())
     assert decision.ok is False
 
 

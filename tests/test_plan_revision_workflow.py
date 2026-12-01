@@ -19,6 +19,7 @@ from taskledger.storage.task_store import (
     task_lock_path,
 )
 from tests.support.builders import init_workspace
+from tests.support.cli import make_runner
 
 pytestmark = [pytest.mark.cli, pytest.mark.integration, pytest.mark.slow]
 
@@ -32,10 +33,7 @@ def _enable_event_logging(tmp_path: Path) -> None:
 
 
 def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
+    return make_runner()
 
 
 runner = _make_runner()

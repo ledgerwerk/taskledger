@@ -14,8 +14,8 @@ from uuid import uuid4
 from taskledger.domain.active_state import ActiveTaskState
 from taskledger.errors import LaunchError
 from taskledger.ids import parse_uuid7
-from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.frontmatter import read_markdown_front_matter
+from taskledger.storage.recovery_transaction import write_journal
 from taskledger.storage.task_identity import (
     LEGACY_UUID7_EPOCH_MS,
     identity_mutation_lock,
@@ -398,10 +398,7 @@ def plan_active_task_repair(
 
 
 def _write_active_journal(path: Path, journal: dict[str, object]) -> None:
-    atomic_write_text(
-        path,
-        json.dumps(journal, sort_keys=True, separators=(",", ":")) + "\n",
-    )
+    write_journal(path, journal, compact=True)
 
 
 def _fsync_directory(path: Path) -> None:

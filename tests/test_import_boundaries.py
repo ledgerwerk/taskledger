@@ -78,10 +78,10 @@ class TestYamlImportBoundary:
 # ---------------------------------------------------------------------------
 LEDGERCORE_IMPORT_ALLOWLIST: set[str] = {
     # Central Ledgercore storage adapter and compatibility context
-    "taskledger/storage/ledgercore_backend.py",
+    "taskledger/ledgercore_adapter/storage.py",
     "taskledger/storage/project_context.py",
     # Ledgercore 0.6.0 compatibility boundary
-    "taskledger/compat/ledgercore.py",
+    "taskledger/ledgercore_adapter/runtime.py",
     # Facades
     "taskledger/ids.py",
     "taskledger/refs.py",

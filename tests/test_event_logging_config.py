@@ -3,20 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from typer.testing import CliRunner
-
 from taskledger.cli import app
 from taskledger.storage.project_context import load_project_context
+from tests.support.cli import make_runner
 
-
-def _make_runner() -> CliRunner:
-    try:
-        return CliRunner(mix_stderr=False)
-    except TypeError:
-        return CliRunner()
-
-
-runner = _make_runner()
+runner = make_runner()
 
 
 def _init_project(tmp_path: Path) -> None:

@@ -14,6 +14,13 @@ from ledgercore import StorageBinding, StorageMigrationItem, StorageMigrationPla
 from ledgercore.manifest import parse_ledger_manifest_v3
 
 from taskledger.errors import LaunchError
+from taskledger.ledgercore_adapter.storage import (
+    build_taskledger_manifest_with_registration,
+    execute_taskledger_layout_migration,
+    initialize_config_binding,
+    initialize_taskledger_bindings,
+    load_taskledger_ledger_layout,
+)
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.layout_migration_common import (
     MigrationCopyItem,
@@ -27,13 +34,6 @@ from taskledger.storage.layout_migration_common import (
 )
 from taskledger.storage.layout_migration_inspection import inspect_migration
 from taskledger.storage.ledger_manifest import ensure_taskledger_registration
-from taskledger.storage.ledgercore_backend import (
-    build_taskledger_manifest_with_registration,
-    execute_taskledger_layout_migration,
-    initialize_config_binding,
-    initialize_taskledger_bindings,
-    load_taskledger_ledger_layout,
-)
 from taskledger.storage.project_context import (
     CANONICAL_LEDGER_NAME,
     DATA_MOUNT,
@@ -338,7 +338,7 @@ def _apply_migration_phases(
             sibling_ledger_root=fresh.sibling_root,
         )
     plan = _ledgercore_migration_plan(fresh)
-    from taskledger.storage.taskledger_migration import (
+    from taskledger.storage.migration_quiescence import (
         require_no_active_taskledger_locks,
     )
 
@@ -620,7 +620,7 @@ def _activate_migrated_layout(
     )
     context = load_project_context(fresh.project_root)
     from taskledger.storage.indexes import rebuild_taskledger_indexes
-    from taskledger.storage.task_store import resolve_taskledger_paths
+    from taskledger.storage.workspace_paths import resolve_taskledger_paths
 
     rebuild_taskledger_indexes(resolve_taskledger_paths(fresh.project_root))
     receipt = (

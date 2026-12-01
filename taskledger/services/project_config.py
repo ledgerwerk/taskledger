@@ -119,20 +119,6 @@ def config_set(workspace_root: Path, *, key: str, value_text: str) -> dict[str, 
             f"Config key {key} is immutable. "
             "Use the dedicated repair or topology command."
         )
-    if key in {
-        "config_version",
-        "taskledger_dir",
-        "project_uuid",
-        "project_name",
-        "ledger_ref",
-        "ledger_parent_ref",
-        "ledger_next_task_number",
-        "ledger_branch_guard",
-    }:
-        raise LaunchError(
-            f"Config key {key} cannot be edited in canonical mode; "
-            "topology and ledger state are managed separately."
-        )
     from tomlkit import dumps, parse, table
 
     from taskledger.storage.atomic import atomic_write_text
@@ -189,20 +175,6 @@ def config_unset(workspace_root: Path, *, key: str) -> dict[str, object]:
         raise LaunchError(
             f"Config key {key} is immutable. "
             "Use the dedicated repair or topology command."
-        )
-    if key in {
-        "config_version",
-        "taskledger_dir",
-        "project_uuid",
-        "project_name",
-        "ledger_ref",
-        "ledger_parent_ref",
-        "ledger_next_task_number",
-        "ledger_branch_guard",
-    }:
-        raise LaunchError(
-            f"Config key {key} cannot be edited in canonical mode; "
-            "topology and ledger state are managed separately."
         )
     from tomlkit import dumps, parse
 

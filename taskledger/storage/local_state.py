@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from filelock import FileLock
 
 from taskledger.errors import LaunchError
-from taskledger.storage.ledgercore_backend import (
+from taskledger.ledgercore_adapter.storage import (
     LOGS_MOUNT,
     RUNTIME_MOUNT,
     initialize_taskledger_mount_bindings,

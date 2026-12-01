@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from taskledger.command_inventory_core import COMMAND_METADATA_CORE
-from taskledger.command_inventory_tail import COMMAND_METADATA_TAIL
+from taskledger.command_inventory_rows import COMMAND_ROWS, build_command_metadata
 from taskledger.command_inventory_types import (
     ADVANCED,
     AGENT_GOLDEN_PATH_COMMANDS,
@@ -46,10 +45,7 @@ from taskledger.command_inventory_types import (
     CommandSpec,
 )
 
-COMMAND_METADATA: dict[str, CommandSpec] = {
-    **COMMAND_METADATA_CORE,
-    **COMMAND_METADATA_TAIL,
-}
+COMMAND_METADATA = build_command_metadata(COMMAND_ROWS)
 
 
 COMMAND_DISPOSITIONS: dict[str, CommandDisposition] = {
@@ -169,28 +165,12 @@ def get_all_command_family_metadata() -> dict[str, dict[str, object]]:
     return {path: get_command_family_metadata(path) for path in COMMAND_METADATA}
 
 
-# ── Command summaries (from CLI help text) ──────────────────────────────
-
-COMMAND_SUMMARIES: dict[str, str] = {}
-
-
-def register_command_summary(path: str, summary: str) -> None:
-    """Register a command summary from CLI help text."""
-    COMMAND_SUMMARIES[path] = summary
-
-
-def get_command_summary(path: str) -> str:
-    """Get a command summary, falling back to empty string."""
-    return COMMAND_SUMMARIES.get(path, "")
-
-
 __all__ = [
     "ADVANCED",
     "AGENT_GOLDEN_PATH_COMMANDS",
     "BETA_FOR_AGENTS",
     "COMMAND_DISPOSITIONS",
     "COMMAND_METADATA",
-    "COMMAND_SUMMARIES",
     "EFFECT_NONE",
     "EFFECT_READ",
     "EFFECT_WRITE",
@@ -229,7 +209,5 @@ __all__ = [
     "CommandSpec",
     "get_all_command_family_metadata",
     "get_command_family_metadata",
-    "get_command_summary",
-    "register_command_summary",
     "top_level_command_names",
 ]

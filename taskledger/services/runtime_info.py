@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from taskledger.command_inventory import COMMAND_METADATA
-from taskledger.compat.ledgercore import (
+from taskledger.ledgercore_adapter.runtime import (
     LEDGERCORE_REQUIREMENT,
     inspect_ledgercore_version,
     ledgercore_is_compatible,

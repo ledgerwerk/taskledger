@@ -6,8 +6,7 @@ import uuid
 from pathlib import Path
 
 from taskledger.errors import LaunchError
-from taskledger.storage.atomic import atomic_write_text
-from taskledger.storage.ledgercore_backend import (
+from taskledger.ledgercore_adapter.storage import (
     DATA_MOUNT,
     LOGS_MOUNT,
     RUNTIME_MOUNT,
@@ -22,6 +21,7 @@ from taskledger.storage.ledgercore_backend import (
     read_storage_binding,
     set_taskledger_mount_target,
 )
+from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.meta import StorageMeta
 from taskledger.storage.paths import (
     ProjectPaths,
