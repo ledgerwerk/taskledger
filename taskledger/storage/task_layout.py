@@ -302,7 +302,12 @@ def _directory_layout_kind(
 
 
 def inspect_ledger_task_directory_layout(
-    paths: TaskledgerStoragePaths, *, declared_version: int | None = None
+    paths: TaskledgerStoragePaths,
+    *,
+    declared_version: int | None = None,
+    event_map_path: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> LedgerTaskDirectoryLayout:
     """Inspect one ledger's task directories and migration journal without mutation."""
     legacy_dirs, uuid_dirs, invalid_entries = _inspect_task_directories(paths.tasks_dir)
@@ -427,7 +432,12 @@ def inspect_ledger_task_directory_layout(
             plan_mixed_layout_recovery,
         )
 
-        recovery_plan = plan_mixed_layout_recovery(paths).to_dict()
+        recovery_plan = plan_mixed_layout_recovery(
+            paths,
+            event_map_path=event_map_path,
+            active_task=active_task,
+            active_task_rebind_uuid=active_task_rebind_uuid,
+        ).to_dict()
     elif (
         tombstone_plan is not None
         and not invalid_entries

@@ -537,6 +537,37 @@ def _validate_mixed_relations(
                 )
 
 
+def _validate_recovery_backup_fields(journal: dict[str, object]) -> None:
+    required = journal.get("backup_required")
+    backup = journal.get("backup")
+    if required is not None and not isinstance(required, bool):
+        raise LaunchError("Mixed-recovery backup requirement is invalid.")
+    if required is True and not isinstance(backup, dict):
+        raise LaunchError("Mixed-recovery journal is missing its required backup.")
+    if backup is None:
+        return
+    if not isinstance(backup, dict):
+        raise LaunchError("Mixed-recovery backup metadata is invalid.")
+    scope = backup.get("scope")
+    file_count = backup.get("file_count")
+    if (
+        not isinstance(backup.get("path"), str)
+        or not Path(str(backup.get("path"))).is_absolute()
+        or not is_sha256(backup.get("sha256"))
+        or not isinstance(backup.get("created_at"), str)
+        or backup.get("verified") is not True
+        or backup.get("schema_version") != 1
+        or not isinstance(file_count, int)
+        or isinstance(file_count, bool)
+        or file_count < 0
+        or not isinstance(scope, list)
+        or not scope
+        or not all(isinstance(item, str) for item in scope)
+        or len(scope) != len(set(scope))
+    ):
+        raise LaunchError("Mixed-recovery backup metadata is invalid.")
+
+
 def _validate_mixed_journal(journal: dict[str, object]) -> None:
     _validate_mixed_metadata(journal)
     _validate_mixed_inventory(journal)
@@ -547,6 +578,8 @@ def _validate_mixed_journal(journal: dict[str, object]) -> None:
     _validate_mixed_tombstones(journal, legacy_ids, task_uuids)
     _validate_mixed_reservations(journal, legacy_ids, task_uuids)
     _validate_mixed_relations(journal, rename_roots, preexisting_uuid_roots)
+
+    _validate_recovery_backup_fields(journal)
 
 
 def _validate_reallocation_inventory(journal: dict[str, object]) -> dict[str, str]:
@@ -600,16 +633,38 @@ def _validate_reallocation_reference_rows(
                 not isinstance(row, dict)
                 or not isinstance(row.get("path"), str)
                 or not isinstance(row.get("field"), str)
-                or row.get("decision") not in {"stable", "backfill", "blocked"}
             ):
+                raise LaunchError(f"Mixed-recovery {key} are invalid.")
+            decision = row.get("decision")
+            if key == "active_references" and row.get("field") == "decision":
+                before = row.get("before_contents_base64")
+                after = row.get("after_contents_base64")
+                if (
+                    row.get("path") != "active-task"
+                    or decision not in {"clear", "rebind"}
+                    or not is_sha256(row.get("source_sha256"))
+                    or not _valid_base64(before)
+                    or hashlib.sha256(
+                        base64.b64decode(str(before), validate=True)
+                    ).hexdigest()
+                    != row.get("source_sha256")
+                    or row.get("status") not in {"pending", "complete", "rolled_back"}
+                    or (decision == "clear" and after is not None)
+                    or (decision == "rebind" and not _valid_base64(after))
+                ):
+                    raise LaunchError("Mixed-recovery active-task decision is invalid.")
+                continue
+            allowed_decisions = {"stable", "backfill", "blocked"}
+            if key == "active_references":
+                allowed_decisions.update({"clear", "rebind"})
+            if decision not in allowed_decisions:
                 raise LaunchError(f"Mixed-recovery {key} are invalid.")
             if any(
                 row.get(field) is not None and not isinstance(row.get(field), str)
                 for field in ("stored_task_id", "stored_task_uuid")
             ):
                 raise LaunchError(f"Mixed-recovery {key} are invalid.")
-            decision = row.get("decision")
-            if decision in {"stable", "backfill"}:
+            if decision in {"stable", "backfill", "rebind"}:
                 resolved_uuid = row.get("resolved_task_uuid")
                 resolved_id = row.get("resolved_task_id")
                 if (

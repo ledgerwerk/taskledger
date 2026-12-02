@@ -748,10 +748,11 @@ def clear_active_task(
         clear_active_task_state(workspace_root)
         _append_event(
             workspace_root,
-            state.task_id,
+            "*",
             "repair.active_task_cleared",
             {
                 "task_id": state.task_id,
+                "task_uuid": state.task_uuid,
                 "reason": reason.strip(),
                 "actor_type": actor_type,
                 "forced": True,

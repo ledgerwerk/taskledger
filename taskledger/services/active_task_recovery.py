@@ -440,10 +440,9 @@ def _append_active_repair_event(
         ):
             state = journal["original_state"]
             assert isinstance(state, dict)
-            task_id = str(state.get("task_id", "*"))
             append_task_event(
                 workspace_root,
-                task_id,
+                "*",
                 event_name,
                 {
                     "transaction_id": transaction_id,

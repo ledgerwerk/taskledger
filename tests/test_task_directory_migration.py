@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 try:
     import tomllib
@@ -33,11 +34,21 @@ from taskledger.storage.task_store import (
 PROJECT_UUID = "d1fb158a-6755-4b26-8fbe-aef47f5a6d3a"
 
 
-def _legacy_project(root: Path) -> tuple[Path, TaskledgerStoragePaths]:
+def _invoke_cli(root: Path, *args: str):
+    from typer.testing import CliRunner
+
+    from taskledger.cli import app
+
+    return CliRunner().invoke(app, ["--root", str(root), *args])
+
+
+def _legacy_project(
+    root: Path, *, project_uuid: str = PROJECT_UUID
+) -> tuple[Path, TaskledgerStoragePaths]:
     root.mkdir(parents=True, exist_ok=True)
     init_canonical_project_state(
         root,
-        project_uuid=PROJECT_UUID,
+        project_uuid=project_uuid,
         external_root=f"../{root.parent.name}-{root.name}-ledger",
     )
     paths = resolve_taskledger_paths(root)
@@ -315,7 +326,7 @@ def test_layout5_migration_recovers_a_prepared_partial_rename(
         _write_journal,
     )
 
-    root, paths = _legacy_project(tmp_path / "project")
+    root, paths = _legacy_project(tmp_path / "project", project_uuid=str(uuid4()))
     _add_task(paths, "task-0001", "2024-07-01T10:00:00+00:00")
     _add_task(paths, "task-0003", "2024-07-03T10:00:00+00:00")
     plan = _build_rename_plan(paths)
@@ -735,6 +746,187 @@ def _completed_receipt_reuse_fixture(
     )
 
 
+def _ttsforge_recovery_fixture(
+    tmp_path: Path,
+) -> tuple[Path, TaskledgerStoragePaths, TaskledgerStoragePaths, dict[str, Path]]:
+    import json
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    from taskledger.domain.event import TaskEvent
+    from taskledger.storage.events import append_event
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+
+    root = tmp_path / "ttsforge"
+    root.mkdir(parents=True, exist_ok=True)
+    init_canonical_project_state(
+        root,
+        project_uuid=str(uuid4()),
+        external_root=f"../{root.parent.name}-{root.name}-ledger",
+    )
+    main_paths = resolve_taskledger_paths(root)
+    write_storage_meta(root, StorageMeta(storage_layout_version=5))
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    for number in range(1, 46):
+        created_at = (start + timedelta(days=number)).isoformat()
+        _add_task(main_paths, f"task-{number:04d}", created_at)
+    _migrate(root)
+
+    for number in range(46, 55):
+        task_uuid = f"0190a5e0-0000-7000-8000-{number:012d}"
+        _add_native_uuid_task(
+            main_paths,
+            task_uuid,
+            legacy_task_id=f"task-{number:04d}",
+        )
+
+    forked = _invoke_cli(root, "ledger", "fork", "ttsforge-desktop-api")
+    assert forked.exit_code == 0, forked.output
+    context = load_project_context(root, require_initialized=False)
+    fork_paths = taskledger_paths_for_ledger_ref(context, "ttsforge-desktop-api")
+
+    inventory = scan_task_identity_inventory(main_paths)
+    historical_uuids = {
+        entry.legacy_task_id: str(entry.task_uuid)
+        for entry in inventory.entries
+        if entry.legacy_task_id is not None and entry.task_uuid is not None
+    }
+
+    receipt_path = main_paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    completed_at = datetime.fromisoformat(
+        receipt["completed_at"].replace("Z", "+00:00")
+    )
+    candidate_paths: dict[str, Path] = {}
+    candidates: dict[str, TaskRecord] = {}
+    for number in range(1, 6):
+        task_id = f"task-{number:04d}"
+        created_at = (completed_at + timedelta(days=number)).isoformat()
+        _add_task(main_paths, task_id, created_at)
+        candidate_path = main_paths.tasks_dir / task_id / "task.md"
+        metadata, body = read_markdown_front_matter(candidate_path)
+        metadata["slug"] = f"ttsforge-reused-{task_id}"
+        metadata["title"] = f"TTSForge reused {task_id}"
+        write_markdown_front_matter(candidate_path, metadata, body)
+        candidate_paths[task_id] = candidate_path
+        candidates[task_id] = TaskRecord.from_dict(metadata)
+
+    index_path = main_paths.indexes_dir / "tasks.json"
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    index_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "object_type": "task_index",
+                "ledger_ref": "main",
+                "generated_at": "2025-01-01T00:00:00+00:00",
+                "entries": [
+                    {
+                        "id": task_id,
+                        "task_uuid": historical_uuids[task_id],
+                        "path": f"tasks/{task_id}/task.md",
+                    }
+                    for task_id in candidate_paths
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    actor = ActorRef(actor_type="agent", actor_name="ttsforge-fixture")
+
+    def append_task_event(
+        task_id: str,
+        event_id: str,
+        timestamp: datetime,
+        event_name: str,
+        *,
+        task_uuid: str | None = None,
+        data: dict[str, str] | None = None,
+    ) -> None:
+        append_event(
+            main_paths.events_dir,
+            TaskEvent(
+                event_id=event_id,
+                ts=timestamp.isoformat(),
+                event=event_name,
+                task_id=task_id,
+                actor=actor,
+                task_uuid=task_uuid,
+                data=data or {},
+            ),
+        )
+
+    for number in range(1, 6):
+        task_id = f"task-{number:04d}"
+        candidate = candidates[task_id]
+        created_at = datetime.fromisoformat(candidate.created_at.replace("Z", "+00:00"))
+        if number == 1:
+            append_task_event(
+                task_id,
+                "evt-ttsforge-before-candidate",
+                created_at - timedelta(seconds=1),
+                "task.updated",
+            )
+        if number in {1, 4, 5}:
+            append_task_event(
+                task_id,
+                f"evt-ttsforge-created-{number}",
+                created_at + timedelta(seconds=1),
+                "task.created",
+                data={"slug": candidate.slug, "title": candidate.title},
+            )
+        if number == 3:
+            append_task_event(
+                task_id,
+                "evt-ttsforge-overlapping-created",
+                created_at + timedelta(seconds=1),
+                "task.created",
+                data={"slug": "other-generation", "title": "Other generation"},
+            )
+        if number == 1:
+            append_task_event(
+                task_id,
+                "evt-ttsforge-explicit-historical-owner",
+                created_at + timedelta(seconds=2),
+                "task.cancelled",
+                task_uuid=historical_uuids[task_id],
+            )
+        append_task_event(
+            task_id,
+            f"evt-ttsforge-ambiguous-{number}",
+            created_at + timedelta(seconds=3),
+            "task.updated",
+            data={"generation": "unresolved"},
+        )
+
+    _write_completed_reuse_active_state(main_paths, task_id="task-0005")
+    return root, main_paths, fork_paths, candidate_paths
+
+
+def _scoped_state_snapshot(paths: TaskledgerStoragePaths) -> dict[str, bytes]:
+    snapshot: dict[str, bytes] = {}
+    roots = (
+        ("data", paths.ledger_dir),
+        ("events", paths.events_dir),
+        ("indexes", paths.indexes_dir),
+    )
+    for label, root in roots:
+        if not root.exists():
+            continue
+        for path in root.rglob("*"):
+            if path.is_file():
+                snapshot[f"{label}/{path.relative_to(root).as_posix()}"] = (
+                    path.read_bytes()
+                )
+    if paths.active_task_path.is_file():
+        snapshot["active-task.yaml"] = paths.active_task_path.read_bytes()
+    return snapshot
+
+
 def _write_completed_reuse_requirement(
     candidate_task_path: Path, requirement: DependencyRequirement
 ) -> Path:
@@ -819,6 +1011,459 @@ def _append_completed_reuse_events(
         path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
         for path in sorted(paths.events_dir.glob("*.ndjson"))
     }
+
+
+def test_clean_ledger_writes_are_isolated_from_blocked_main_recovery(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    root, main_paths, fork_paths, _candidate_paths = _ttsforge_recovery_fixture(
+        tmp_path
+    )
+    recovery_before = plan_mixed_layout_recovery(main_paths)
+    assert len(recovery_before.task_reallocations) == 5
+    assert len(recovery_before.inventory_before) == 54
+    assert len(recovery_before.inventory_after) == 59
+    assert len(recovery_before.event_attributions) == 5
+    unresolved_ids = [
+        str(item["event_id"]) for item in recovery_before.unresolved_event_attributions
+    ]
+    assert unresolved_ids == [
+        "evt-ttsforge-ambiguous-1",
+        "evt-ttsforge-ambiguous-2",
+        "evt-ttsforge-ambiguous-3",
+        "evt-ttsforge-ambiguous-4",
+        "evt-ttsforge-ambiguous-5",
+        "evt-ttsforge-overlapping-created",
+    ]
+    event_blocker = next(
+        item
+        for item in recovery_before.blockers
+        if item["code"] == "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS"
+    )
+    event_details = event_blocker["details"]
+    assert isinstance(event_details, dict)
+    assert event_details["event_ids"] == unresolved_ids
+    human = _invoke_cli(root, "migrate", "recover", "--ledger-ref", "main")
+    assert human.exit_code == 0, human.output
+    assert "Unresolved events: 6" in human.output
+    assert (
+        "Affected aliases: task-0001, task-0002, task-0003, task-0004, task-0005"
+        in human.output
+    )
+    assert "evt-ttsforge-ambiguous-1" in human.output
+    assert "+1 more; use --json for all IDs" in human.output
+    assert "--write-event-map-template" in human.output
+    assert "--event-map ./taskledger-event-map.yaml" in human.output
+    assert recovery_before.apply_safe is False
+    assert recovery_before.plan_id
+    main_before = _scoped_state_snapshot(main_paths)
+    assert not tuple(fork_paths.tasks_dir.glob("*"))
+    assert not tuple(fork_paths.events_dir.glob("*.ndjson"))
+    assert not fork_paths.active_task_path.exists()
+
+    switched = _invoke_cli(root, "ledger", "switch", "ttsforge-desktop-api")
+    assert switched.exit_code == 0, switched.output
+    status = _invoke_cli(root, "ledger", "status")
+    assert status.exit_code == 0, status.output
+    assert "task-0001" in status.output
+
+    created = _invoke_cli(root, "task", "create", "Clean ledger task")
+    assert created.exit_code == 0, created.output
+    assert "task-0001" in created.output
+
+    recovery_after = plan_mixed_layout_recovery(main_paths)
+    assert recovery_after.plan_id == recovery_before.plan_id
+    assert _scoped_state_snapshot(main_paths) == main_before
+
+    switched = _invoke_cli(root, "ledger", "switch", "main")
+    assert switched.exit_code == 0, switched.output
+    blocked = _invoke_cli(root, "task", "create", "Main must remain blocked")
+    assert blocked.exit_code != 0
+    assert "selected ledger 'main'" in blocked.output
+    assert _scoped_state_snapshot(main_paths) == main_before
+    assert plan_mixed_layout_recovery(main_paths).plan_id == recovery_before.plan_id
+
+
+def test_old_project_layout_still_blocks_selected_ledger_writes(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    from taskledger.storage.meta import read_storage_meta, write_storage_meta
+
+    root, _main_paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(
+        tmp_path
+    )
+    switched = _invoke_cli(root, "ledger", "switch", "ttsforge-desktop-api")
+    assert switched.exit_code == 0, switched.output
+
+    meta = read_storage_meta(root)
+    assert meta is not None
+    write_storage_meta(root, replace(meta, storage_layout_version=5))
+    blocked = _invoke_cli(root, "task", "create", "Old project layout")
+    assert blocked.exit_code != 0
+    assert "requires explicit recovery" in blocked.output
+
+
+def _event_map_entries(
+    unresolved_events: tuple[dict[str, object], ...],
+    *,
+    generations: dict[str, str] | None = None,
+) -> list[dict[str, str]]:
+    entries: list[dict[str, str]] = []
+    for event in unresolved_events:
+        event_id = str(event["event_id"])
+        generation = (generations or {}).get(event_id, "later")
+        candidates = event.get("candidates")
+        assert isinstance(candidates, list)
+        candidate = next(
+            item
+            for item in candidates
+            if isinstance(item, dict) and item.get("generation") == generation
+        )
+        source_path = candidate.get("source_path")
+        source_fingerprint = candidate.get("source_fingerprint")
+        assert isinstance(source_path, str)
+        assert isinstance(source_fingerprint, str)
+        entries.append(
+            {
+                "event_id": event_id,
+                "source_path": source_path,
+                "source_fingerprint": source_fingerprint,
+            }
+        )
+    return entries
+
+
+def _write_event_map(path: Path, ledger_ref: str, entries: list[dict[str, str]]) -> str:
+    import json
+
+    contents = (
+        json.dumps(
+            {"schema_version": 1, "ledger_ref": ledger_ref, "mappings": entries},
+            indent=2,
+        )
+        + "\n"
+    )
+    path.write_text(contents, encoding="utf-8")
+    return contents
+
+
+def test_reviewed_event_map_resolves_unresolved_events_and_hashes_decisions(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+
+    from taskledger.storage.migrations import recover_task_directory_layout
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    generations = {
+        str(initial.unresolved_event_attributions[0]["event_id"]): "historical"
+    }
+    entries = _event_map_entries(
+        initial.unresolved_event_attributions, generations=generations
+    )
+    map_path = tmp_path / "event-map.yaml"
+    contents = _write_event_map(map_path, paths.ledger_ref, entries)
+
+    reviewed = plan_mixed_layout_recovery(paths, event_map_path=map_path)
+    assert reviewed.event_mapping is not None
+    assert reviewed.event_mapping["schema_version"] == 1
+    assert (
+        reviewed.event_mapping["content_sha256"]
+        == hashlib.sha256(contents.encode("utf-8")).hexdigest()
+    )
+    assert len(reviewed.event_mapping["normalized_mappings"]) == 6
+    assert reviewed.unresolved_event_attributions == ()
+    assert len(reviewed.event_attributions) == 11
+    reviewed_rows = [
+        row
+        for row in reviewed.event_attributions
+        if row.get("basis") == "operator_reviewed_mapping"
+    ]
+    assert len(reviewed_rows) == 6
+    assert all(
+        row["event_map_sha256"] == reviewed.event_mapping["content_sha256"]
+        for row in reviewed_rows
+    )
+    action_by_alias = {
+        str(action["old_alias"]): action for action in initial.task_reallocations
+    }
+    unresolved_by_id = {
+        str(item["event_id"]): item for item in initial.unresolved_event_attributions
+    }
+    for row in reviewed_rows:
+        event = unresolved_by_id[str(row["event_id"])]
+        candidates = event["candidates"]
+        assert isinstance(candidates, list)
+        source = next(
+            candidate
+            for candidate in candidates
+            if candidate["source_path"] == row["source_path"]
+        )
+        action = action_by_alias[str(row["source_legacy_task_id"])]
+        owner_key = (
+            "historical_owner" if source["generation"] == "historical" else "proposed"
+        )
+        owner = action[owner_key]
+        assert row["resolved_task_uuid"] == owner["task_uuid"]
+        assert row["resolved_task_id"] == owner["task_id"]
+    assert not any(
+        blocker["code"] == "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS"
+        for blocker in reviewed.blockers
+    )
+    assert reviewed.apply_safe is False
+    assert reviewed.plan_id != initial.plan_id
+    human = _invoke_cli(
+        root,
+        "migrate",
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--event-map",
+        str(map_path),
+    )
+    assert human.exit_code == 0, human.output
+    assert "Operator-reviewed: 6" in human.output
+    assert "Event map SHA256:" in human.output
+    assert "tasks/task-0001" in human.output
+
+    unchanged = plan_mixed_layout_recovery(paths, event_map_path=map_path)
+    assert unchanged.plan_id == reviewed.plan_id
+    with pytest.raises(LaunchError, match="proof is blocked") as blocked:
+        recover_task_directory_layout(
+            root,
+            action="apply",
+            plan_id=reviewed.plan_id,
+            reason="Verify event-map apply-time recomputation.",
+            ledger_ref=paths.ledger_ref,
+            event_map=map_path,
+        )
+    assert blocked.value.code == "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+    map_path.write_text(contents + "# reviewer note\n", encoding="utf-8")
+    edited = plan_mixed_layout_recovery(paths, event_map_path=map_path)
+    assert edited.plan_id != reviewed.plan_id
+
+
+def test_incomplete_reviewed_event_map_leaves_unmapped_events_blocked(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    entries = _event_map_entries(initial.unresolved_event_attributions)[:1]
+    map_path = tmp_path / "partial-event-map.yaml"
+    _write_event_map(map_path, paths.ledger_ref, entries)
+
+    reviewed = plan_mixed_layout_recovery(paths, event_map_path=map_path)
+    assert len(reviewed.unresolved_event_attributions) == 5
+    assert len(reviewed.event_attributions) == 6
+    blocker = next(
+        item
+        for item in reviewed.blockers
+        if item["code"] == "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS"
+    )
+    details = blocker["details"]
+    assert isinstance(details, dict)
+    assert details["event_ids"] == [
+        item["event_id"] for item in initial.unresolved_event_attributions[1:]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("duplicate", "repeats event ID"),
+        ("unknown", "unknown event"),
+        ("wrong_ledger", "ledger_ref does not match"),
+        ("stale_fingerprint", "stale source fingerprint"),
+        ("missing_generation", "select exactly one source generation"),
+        ("explicit_override", "cannot override"),
+    ],
+)
+def test_reviewed_event_map_rejects_invalid_or_overriding_mappings(
+    tmp_path: Path, case: str, message: str
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    entries = _event_map_entries(initial.unresolved_event_attributions)
+    if case == "duplicate":
+        entries.append(dict(entries[0]))
+    elif case == "unknown":
+        entries[0]["event_id"] = "evt-not-in-ledger"
+    elif case == "wrong_ledger":
+        pass
+    elif case == "stale_fingerprint":
+        entries[0]["source_fingerprint"] = "0" * 64
+    elif case == "missing_generation":
+        entries[0]["source_path"] = "tasks/not-a-generation"
+    elif case == "explicit_override":
+        explicit = next(
+            row
+            for row in initial.event_attributions
+            if row.get("basis") == "explicit_uuid"
+        )
+        entries[0]["event_id"] = str(explicit["event_id"])
+    map_path = tmp_path / "invalid-event-map.yaml"
+    ledger_ref = "not-main" if case == "wrong_ledger" else paths.ledger_ref
+    _write_event_map(map_path, ledger_ref, entries)
+
+    with pytest.raises(LaunchError, match=message):
+        plan_mixed_layout_recovery(paths, event_map_path=map_path)
+
+
+def test_reviewed_event_map_cannot_override_durable_event_history() -> None:
+    from taskledger.storage.event_map import EventMapDecision, ReviewedEventMap
+    from taskledger.storage.mixed_layout_events import _resolve_reviewed_event_map
+
+    event_id = "evt-already-attributed"
+    reviewed_map = ReviewedEventMap(
+        schema_version=1,
+        ledger_ref="main",
+        content_sha256="a" * 64,
+        mappings=(
+            EventMapDecision(
+                event_id=event_id,
+                source_path="tasks/task-0001",
+                source_fingerprint="b" * 64,
+            ),
+        ),
+    )
+    with pytest.raises(LaunchError, match="existing durable event history") as error:
+        _resolve_reviewed_event_map(
+            reviewed_map,
+            by_alias={},
+            existing_history={
+                event_id: {"task_uuid": "0190a5e0-0000-7000-8000-000000000001"}
+            },
+            attributions=[],
+            unresolved=[],
+            known_event_ids={event_id},
+            affected_event_ids={event_id},
+        )
+    assert error.value.code == "TASKLEDGER_EVENT_MAP_INVALID"
+
+
+def test_reviewed_event_map_fingerprints_task_and_event_sources(tmp_path: Path) -> None:
+    from taskledger.domain.event import TaskEvent
+    from taskledger.storage.events import append_event
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    entries = _event_map_entries(initial.unresolved_event_attributions)
+    map_path = tmp_path / "event-map.yaml"
+    _write_event_map(map_path, paths.ledger_ref, entries)
+    reviewed = plan_mixed_layout_recovery(paths, event_map_path=map_path)
+
+    source_file = paths.ledger_dir / entries[0]["source_path"] / "task.md"
+    source_before = source_file.read_bytes()
+    source_file.write_bytes(source_before + b"\n")
+    with pytest.raises(LaunchError, match="stale source fingerprint"):
+        plan_mixed_layout_recovery(paths, event_map_path=map_path)
+    source_file.write_bytes(source_before)
+    assert (
+        plan_mixed_layout_recovery(paths, event_map_path=map_path).plan_id
+        == reviewed.plan_id
+    )
+
+    append_event(
+        paths.events_dir,
+        TaskEvent(
+            event_id="evt-review-map-plan-fingerprint",
+            ts="2026-03-04T05:06:07+00:00",
+            event="project.updated",
+            task_id="*",
+            actor=ActorRef(actor_type="agent", actor_name="map-fingerprint-test"),
+        ),
+    )
+    after_event = plan_mixed_layout_recovery(paths, event_map_path=map_path)
+    assert after_event.plan_id != reviewed.plan_id
+
+
+def test_event_map_template_is_read_only_for_the_selected_ledger(
+    tmp_path: Path,
+) -> None:
+
+    from taskledger.storage.event_map import load_reviewed_event_map
+
+    root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    before = _scoped_state_snapshot(paths)
+    template_path = tmp_path / "taskledger-event-map.yaml"
+    exit_code, payload, output = _invoke_migrate_json(
+        root,
+        "recover",
+        "--ledger-ref",
+        "main",
+        "--write-event-map-template",
+        str(template_path),
+    )
+    assert exit_code == 0, output
+    result = payload["result"]
+    assert isinstance(result, dict)
+    assert result["kind"] == "task_event_map_template"
+    assert len(result["event_ids"]) == 6
+    template = template_path.read_text(encoding="utf-8")
+    assert "candidate historical:" in template
+    assert "candidate later:" in template
+    assert _scoped_state_snapshot(paths) == before
+    with pytest.raises(LaunchError, match="invalid mapping"):
+        load_reviewed_event_map(template_path, ledger_ref="main")
+
+
+def test_reviewed_event_map_durable_receipt_uses_history_schema_v2(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from taskledger.storage.event_identity_history import (
+        load_event_identity_attributions,
+        persist_event_attribution_history,
+    )
+
+    _root, paths = _canonical_cli_project(tmp_path / "project")
+    paths.ledger_dir.mkdir(parents=True, exist_ok=True)
+    journal = {
+        "transaction_id": "0190a5e0-0000-7000-8000-000000000001",
+        "plan_id": "a" * 64,
+        "completed_at": "2026-01-02T03:04:05+00:00",
+        "prior_receipt": {"sha256": "b" * 64},
+        "event_attributions": [
+            {
+                "event_id": "evt-reviewed-receipt",
+                "resolved_task_uuid": "0190a5e0-0000-7000-8000-000000000002",
+                "resolved_task_id": "task-0002",
+                "source_legacy_task_id": "task-0001",
+                "basis": "operator_reviewed_mapping",
+                "source_path": "tasks/task-0001",
+                "source_fingerprint": "c" * 64,
+                "event_map_sha256": "d" * 64,
+                "event_map_schema_version": 1,
+            }
+        ],
+    }
+
+    history_path = persist_event_attribution_history(paths, journal)
+    assert history_path is not None
+    history = json.loads(history_path.read_text(encoding="utf-8"))
+    assert history["schema_version"] == 2
+    mapping = history["mappings"][0]
+    assert mapping["basis"] == "operator_reviewed_mapping"
+    assert mapping["source_path"] == "tasks/task-0001"
+    assert mapping["event_map_sha256"] == "d" * 64
+    assert mapping["event_map_schema_version"] == 1
+    loaded = load_event_identity_attributions(paths)
+    assert (
+        loaded["evt-reviewed-receipt"]["task_uuid"]
+        == journal["event_attributions"][0]["resolved_task_uuid"]
+    )
 
 
 def _set_native_parent_relation(
@@ -928,6 +1573,35 @@ def test_completed_receipt_reuse_plan_is_read_only_and_preserves_history(
     assert _file_snapshot(paths) == before_files
     receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
     assert receipt_path.read_bytes() == receipt_bytes
+
+
+def test_completed_receipt_claim_ordinal_is_reserved_during_reallocation(
+    tmp_path: Path,
+) -> None:
+    from taskledger.ids import TASK_ID_FORMAT
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    (
+        _root,
+        paths,
+        _receipt,
+        historical_uuid,
+        _historical_task_id,
+        _inventory,
+        _candidate_task_path,
+    ) = _completed_receipt_reuse_fixture(tmp_path, alias="task-0100")
+    plan = plan_mixed_layout_recovery(paths)
+    claim = next(
+        item
+        for item in plan.receipt_identity_claims
+        if item["legacy_task_id"] == "task-0100"
+    )
+    assert claim["task_uuid"] == historical_uuid
+    assert claim["source_present"] is True
+    assert len(plan.receipt_identity_claims) == 100
+    allocation = plan.task_reallocations[0]["proposed"]
+    assert isinstance(allocation, dict)
+    assert TASK_ID_FORMAT.parse_parts(str(allocation["task_id"])).number > 100
 
 
 def test_reallocation_relation_with_explicit_uuid_remains_stable(
@@ -1204,6 +1878,25 @@ def test_completed_receipt_reallocation_blocks_unattributable_events(
     details = plan.blockers[0]["details"]
     assert isinstance(details, dict)
     assert details["event_ids"] == ["evt-reuse-ambiguous"]
+    assert details["aliases"] == ["task-0001"]
+    assert details["remediation"]
+    assert len(plan.task_reallocations) == 1
+    assert plan.task_reallocations[0]["old_alias"] == "task-0001"
+    assert [item["event_id"] for item in plan.unresolved_event_attributions] == [
+        "evt-reuse-ambiguous"
+    ]
+    unresolved = plan.unresolved_event_attributions[0]
+    candidates = unresolved["candidates"]
+    assert isinstance(candidates, list) and len(candidates) == 2
+    assert {item["generation"] for item in candidates if isinstance(item, dict)} == {
+        "historical",
+        "later",
+    }
+    assert {item["event_id"] for item in plan.event_attributions} == {
+        "evt-reuse-before-candidate",
+        "evt-reuse-candidate-created",
+        "evt-reuse-explicit-owner",
+    }
 
 
 def test_event_identity_history_rejects_conflicts_and_missing_targets(
@@ -1519,6 +2212,47 @@ def test_completed_receipt_reallocation_resumes_after_bundle_move(
     )
 
 
+def test_completed_receipt_resume_rejects_corrupted_recovery_backup(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_directory_journal import _read_journal
+
+    _root, paths, _receipt, _uuid, _task_id, _inventory, candidate_task_path = (
+        _completed_receipt_reuse_fixture(tmp_path)
+    )
+    plan = plan_mixed_layout_recovery(paths)
+    task_directory_journal, write_journal = _interrupt_after_reallocation_move(
+        monkeypatch
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Interrupt before recording the moved bundle.",
+        )
+    monkeypatch.setattr(task_directory_journal, "_write_journal", write_journal)
+
+    journal_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    journal = _read_journal(journal_path)
+    assert journal is not None and journal["status"] == "prepared"
+    backup = journal["backup"]
+    assert isinstance(backup, dict)
+    backup_path = Path(str(backup["path"]))
+    backup_path.write_bytes(backup_path.read_bytes() + b"corrupt")
+    with pytest.raises(LaunchError, match="backup is missing or changed"):
+        resume_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Reject the corrupted recovery backup.",
+        )
+    assert not candidate_task_path.parent.exists()
+
+
 def test_completed_receipt_reallocation_rollback_restores_exact_source_and_receipt(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -1815,6 +2549,7 @@ def test_completed_receipt_reallocation_plan_blocks_active_locks(
         _inventory,
         candidate_path,
     ) = _completed_receipt_reuse_fixture(tmp_path)
+    _write_completed_reuse_active_state(paths, task_id="task-0001")
     candidate_before = candidate_path.read_bytes()
     write_lock(
         paths.tasks_dir / historical_uuid / "lock.yaml",
@@ -1837,9 +2572,10 @@ def test_completed_receipt_reallocation_plan_blocks_active_locks(
         ),
     )
 
-    plan = plan_mixed_layout_recovery(paths)
+    plan = plan_mixed_layout_recovery(paths, active_task="clear")
     assert plan.apply_safe is False
     assert "lock" in str(plan.blockers[0]["message"]).lower()
+    assert plan.active_task_decision is not None
     assert candidate_path.read_bytes() == candidate_before
     receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
     assert receipt_path.read_bytes() == receipt_bytes
@@ -3831,3 +4567,345 @@ def test_task_create_reconciles_valid_legacy_tombstone_drift(
         item.task_id == created.id
         for item in scan_task_identity_inventory(paths).entries
     )
+
+
+@pytest.mark.parametrize("decision", ["clear", "rebind"])
+def test_reviewed_event_map_applies_active_task_decisions_and_preserves_events(
+    tmp_path: Path, decision: str
+) -> None:
+    import hashlib
+    import tarfile
+
+    from taskledger.storage.bundle_reads import read_active_task_state_raw
+    from taskledger.storage.event_identity_history import (
+        load_event_identity_attributions,
+    )
+    from taskledger.storage.migrations import recover_task_directory_layout
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    root, paths, _fork_paths, candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    blocked = _invoke_cli(root, "migrate", "recover", "--ledger-ref", paths.ledger_ref)
+    assert blocked.exit_code == 0, blocked.output
+    assert "--active-task clear" in blocked.output
+    assert "--active-task-rebind <proposed-UUIDv7>" in blocked.output
+
+    initial = plan_mixed_layout_recovery(paths)
+    map_path = tmp_path / "reviewed-event-map.yaml"
+    entries = _event_map_entries(initial.unresolved_event_attributions)
+    _write_event_map(map_path, paths.ledger_ref, entries)
+    target = next(
+        action
+        for action in initial.task_reallocations
+        if action["old_alias"] == "task-0005"
+    )["proposed"]
+    assert isinstance(target, dict)
+    rebind_uuid = str(target["task_uuid"])
+    cli_args = [
+        "migrate",
+        "recover",
+        "--ledger-ref",
+        paths.ledger_ref,
+        "--event-map",
+        str(map_path),
+    ]
+    if decision == "clear":
+        cli_args.extend(["--active-task", "clear"])
+        reviewed = plan_mixed_layout_recovery(
+            paths, event_map_path=map_path, active_task="clear"
+        )
+        alternative = plan_mixed_layout_recovery(
+            paths, event_map_path=map_path, active_task_rebind_uuid=rebind_uuid
+        )
+    else:
+        cli_args.extend(["--active-task-rebind", rebind_uuid])
+        reviewed = plan_mixed_layout_recovery(
+            paths,
+            event_map_path=map_path,
+            active_task_rebind_uuid=rebind_uuid,
+        )
+        alternative = plan_mixed_layout_recovery(
+            paths, event_map_path=map_path, active_task="clear"
+        )
+    cli_plan = _invoke_cli(root, *cli_args)
+    assert cli_plan.exit_code == 0, cli_plan.output
+    assert "Active task" in cli_plan.output
+    assert reviewed.apply_safe is True
+    assert reviewed.plan_id != alternative.plan_id
+    assert reviewed.active_task_decision is not None
+
+    before_candidate_task = candidate_paths["task-0005"].read_bytes()
+    before_pointer = paths.active_task_path.read_bytes()
+    before_events = {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.rglob("*.ndjson")
+    }
+    result = recover_task_directory_layout(
+        root,
+        action="apply",
+        plan_id=reviewed.plan_id,
+        reason="Reviewed reused-ID event and active-task attribution.",
+        ledger_ref=paths.ledger_ref,
+        event_map=map_path,
+        active_task="clear" if decision == "clear" else None,
+        active_task_rebind_uuid=rebind_uuid if decision == "rebind" else None,
+    )
+    assert result["result"]["status"] == "complete"
+    backup = result["result"]["backup"]
+    assert isinstance(backup, dict) and backup["verified"] is True
+    backup_path = Path(str(backup["path"]))
+    assert hashlib.sha256(backup_path.read_bytes()).hexdigest() == backup["sha256"]
+    with tarfile.open(backup_path, "r:gz") as archive:
+        event_member = "selected-ledger-events/" + next(iter(before_events))
+        assert archive.extractfile("active-task").read() == before_pointer
+        assert archive.extractfile(event_member).read() == next(
+            iter(before_events.values())
+        )
+        assert (
+            archive.extractfile("selected-ledger-data/tasks/task-0005/task.md").read()
+            == before_candidate_task
+        )
+    if decision == "clear":
+        assert not paths.active_task_path.exists()
+        assert read_active_task_state_raw(paths) is None
+    else:
+        active = read_active_task_state_raw(paths)
+        assert active is not None
+        assert active.task_id == target["task_id"]
+        assert active.task_uuid == rebind_uuid
+    assert before_events == {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.rglob("*.ndjson")
+    }
+    attributions = load_event_identity_attributions(paths)
+    assert all(
+        attributions[str(entry["event_id"])]["basis"] == "operator_reviewed_mapping"
+        for entry in entries
+    )
+    assert before_pointer != (
+        paths.active_task_path.read_bytes() if paths.active_task_path.exists() else b""
+    )
+
+
+def test_mixed_recovery_requires_verified_backup_before_mutation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import mixed_layout_journal
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    root, paths, _fork_paths, candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    map_path = tmp_path / "reviewed-event-map.yaml"
+    _write_event_map(
+        map_path,
+        paths.ledger_ref,
+        _event_map_entries(initial.unresolved_event_attributions),
+    )
+    plan = plan_mixed_layout_recovery(
+        paths, event_map_path=map_path, active_task="clear"
+    )
+    active_before = paths.active_task_path.read_bytes()
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    receipt_before = receipt_path.read_bytes()
+    task_path = candidate_paths["task-0005"]
+    task_before = task_path.read_bytes()
+    events_before = {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.rglob("*.ndjson")
+    }
+
+    def reject_backup(
+        _paths: TaskledgerStoragePaths,
+        _journal: dict[str, object],
+        **_kwargs: object,
+    ) -> None:
+        raise LaunchError("backup precondition failed")
+
+    monkeypatch.setattr(
+        mixed_layout_journal._recovery_backup,
+        "create_verified_recovery_backup",
+        reject_backup,
+    )
+    with pytest.raises(LaunchError, match="backup precondition failed"):
+        mixed_layout_journal.apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Test backup precondition ordering.",
+            event_map_path=map_path,
+            active_task="clear",
+        )
+    assert paths.active_task_path.read_bytes() == active_before
+    assert receipt_path.read_bytes() == receipt_before
+    assert task_path.read_bytes() == task_before
+    assert not (root / ".ledger" / "backups" / "mixed-layout-recovery").exists()
+    assert events_before == {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.rglob("*.ndjson")
+    }
+
+
+def test_active_task_decision_is_blocked_by_running_task_runs(tmp_path: Path) -> None:
+    from taskledger.domain.run import TaskRunRecord
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    active_before = paths.active_task_path.read_bytes()
+    run_directory = paths.tasks_dir / "task-0005" / "runs"
+    run_directory.mkdir(parents=True)
+    run_path = run_directory / "run-active-recovery.md"
+    run = TaskRunRecord(
+        run_id="run-active-recovery",
+        task_id="task-0005",
+        run_type="implementation",
+    )
+    write_markdown_front_matter(run_path, run.to_dict(), "")
+    initial = plan_mixed_layout_recovery(paths)
+    map_path = tmp_path / "reviewed-event-map.yaml"
+    _write_event_map(
+        map_path,
+        paths.ledger_ref,
+        _event_map_entries(initial.unresolved_event_attributions),
+    )
+
+    reviewed = plan_mixed_layout_recovery(
+        paths, event_map_path=map_path, active_task="clear"
+    )
+    blocker = next(
+        item
+        for item in reviewed.blockers
+        if item["code"] == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_RUN"
+    )
+    assert reviewed.apply_safe is False
+    assert reviewed.active_task_decision is None
+    assert blocker["details"]["runs"] == [
+        {"task_path": "tasks/task-0005", "run_id": "run-active-recovery"}
+    ]
+    assert paths.active_task_path.read_bytes() == active_before
+
+
+def test_active_task_decision_rolls_back_after_apply_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import task_directory_migration
+    from taskledger.storage.mixed_layout_journal import apply_mixed_layout_recovery
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    map_path = tmp_path / "reviewed-event-map.yaml"
+    _write_event_map(
+        map_path,
+        paths.ledger_ref,
+        _event_map_entries(initial.unresolved_event_attributions),
+    )
+    action = next(
+        action
+        for action in initial.task_reallocations
+        if action["old_alias"] == "task-0005"
+    )
+    proposed = action["proposed"]
+    assert isinstance(proposed, dict)
+    rebind_uuid = str(proposed["task_uuid"])
+    plan = plan_mixed_layout_recovery(
+        paths,
+        event_map_path=map_path,
+        active_task_rebind_uuid=rebind_uuid,
+    )
+    active_before = paths.active_task_path.read_bytes()
+    receipt_path = paths.ledger_dir / "task-directory-migration-v5-to-v6.json"
+    receipt_before = receipt_path.read_bytes()
+    task_path = candidate_paths["task-0005"]
+    task_before = task_path.read_bytes()
+    events_before = {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.rglob("*.ndjson")
+    }
+
+    def fail_index_rebuild(_paths: TaskledgerStoragePaths) -> None:
+        raise RuntimeError("failure after active-task decision")
+
+    monkeypatch.setattr(
+        task_directory_migration,
+        "_mark_and_rebuild_indexes",
+        fail_index_rebuild,
+    )
+    with pytest.raises(LaunchError, match="Mixed-layout recovery failed"):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Test transactional active-task rollback.",
+            event_map_path=map_path,
+            active_task_rebind_uuid=rebind_uuid,
+        )
+    assert paths.active_task_path.read_bytes() == active_before
+    assert task_path.read_bytes() == task_before
+    assert receipt_path.read_bytes() == receipt_before
+    assert events_before == {
+        path.relative_to(paths.events_dir).as_posix(): path.read_bytes()
+        for path in paths.events_dir.rglob("*.ndjson")
+    }
+
+
+def test_active_task_decision_resumes_after_pointer_write(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from taskledger.storage import task_directory_migration
+    from taskledger.storage.bundle_reads import read_active_task_state_raw
+    from taskledger.storage.mixed_layout_journal import (
+        apply_mixed_layout_recovery,
+        resume_mixed_layout_recovery,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    map_path = tmp_path / "reviewed-event-map.yaml"
+    _write_event_map(
+        map_path,
+        paths.ledger_ref,
+        _event_map_entries(initial.unresolved_event_attributions),
+    )
+    action = next(
+        action
+        for action in initial.task_reallocations
+        if action["old_alias"] == "task-0005"
+    )
+    proposed = action["proposed"]
+    assert isinstance(proposed, dict)
+    rebind_uuid = str(proposed["task_uuid"])
+    plan = plan_mixed_layout_recovery(
+        paths,
+        event_map_path=map_path,
+        active_task_rebind_uuid=rebind_uuid,
+    )
+    mark_and_rebuild = task_directory_migration._mark_and_rebuild_indexes
+
+    def interrupt_after_pointer_write(_paths: TaskledgerStoragePaths) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        task_directory_migration,
+        "_mark_and_rebuild_indexes",
+        interrupt_after_pointer_write,
+    )
+    with pytest.raises(KeyboardInterrupt):
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan.plan_id,
+            reason="Test active-task recovery resume.",
+            event_map_path=map_path,
+            active_task_rebind_uuid=rebind_uuid,
+        )
+    active = read_active_task_state_raw(paths)
+    assert active is not None and active.task_uuid == rebind_uuid
+
+    monkeypatch.setattr(
+        task_directory_migration,
+        "_mark_and_rebuild_indexes",
+        mark_and_rebuild,
+    )
+    result = resume_mixed_layout_recovery(
+        paths, plan_id=plan.plan_id, reason="Resume reviewed active-task recovery."
+    )
+    assert result["status"] == "complete"
+    active = read_active_task_state_raw(paths)
+    assert active is not None and active.task_uuid == rebind_uuid

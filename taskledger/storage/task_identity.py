@@ -371,12 +371,11 @@ def simulate_task_identity_inventory(
     *,
     excluded_paths: Iterable[Path],
     reallocated: Iterable[tuple[UUID, Path]],
+    receipt_claims: Iterable[tuple[UUID, str]] = (),
 ) -> TaskIdentityInventory:
-    """Simulate a reviewed recovery after replacing proven candidate sources.
+    """Simulate recovery using reviewed exclusions, reallocations, and receipt claims.
 
-    Callers must obtain excluded paths and replacement UUIDs from the
-    completed-receipt reuse classifier. Normal inventory scans never use this
-    recovery-only omission path.
+    Recovery-only inputs preserve claims missing from physical task bundles.
     """
     excluded = set(excluded_paths)
     sources = list(inspect_task_identity_sources(paths))
@@ -386,6 +385,12 @@ def simulate_task_identity_inventory(
             "Recovery inventory exclusions do not match physical sources."
         )
     sources = [source for source in sources if source.path not in excluded]
+    if receipt_claims:
+        from taskledger.storage.task_identity_recovery import (
+            include_completed_receipt_claims,
+        )
+
+        include_completed_receipt_claims(paths, sources, receipt_claims)
     for task_uuid, path in reallocated:
         sources.append(
             _IdentitySource(

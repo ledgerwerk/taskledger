@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -33,10 +33,33 @@ _MAPPING_KEYS = {
     "source_legacy_task_id",
     "basis",
 }
+_REVIEWED_MAPPING_KEYS = _MAPPING_KEYS | {
+    "source_path",
+    "source_fingerprint",
+    "event_map_sha256",
+    "event_map_schema_version",
+}
+_EVENT_ATTRIBUTION_KEYS = {
+    "event_id",
+    "event_ts",
+    "stored_task_id",
+    "stored_task_uuid",
+    "resolved_task_uuid",
+    "resolved_task_id",
+    "source_legacy_task_id",
+    "basis",
+}
+_REVIEWED_ATTRIBUTION_KEYS = _EVENT_ATTRIBUTION_KEYS | {
+    "source_path",
+    "source_fingerprint",
+    "event_map_sha256",
+    "event_map_schema_version",
+}
 _EVENT_BASES = {
     "explicit_uuid",
     "before_candidate_creation",
     "reviewed_candidate_boundary",
+    "operator_reviewed_mapping",
 }
 
 
@@ -79,6 +102,17 @@ def _is_aware_timestamp(value: object) -> bool:
     return parsed.tzinfo is not None and parsed.utcoffset() is not None
 
 
+def _is_source_path(value: object) -> bool:
+    if not isinstance(value, str) or not value.startswith("tasks/") or "\\" in value:
+        return False
+    path = PurePosixPath(value)
+    return (
+        not path.is_absolute()
+        and path.as_posix() == value
+        and all(part not in {"", ".", ".."} for part in path.parts)
+    )
+
+
 def validate_event_attribution_rows(
     rows: object,
     *,
@@ -116,6 +150,21 @@ def validate_event_attribution_rows(
             or basis not in _EVENT_BASES
             or (basis == "explicit_uuid" and stored_task_uuid != resolved_task_uuid)
             or (basis != "explicit_uuid" and stored_task_uuid is not None)
+            or (
+                basis == "operator_reviewed_mapping"
+                and (
+                    set(row) != _REVIEWED_ATTRIBUTION_KEYS
+                    or not _is_source_path(row.get("source_path"))
+                    or not is_sha256(row.get("source_fingerprint"))
+                    or not is_sha256(row.get("event_map_sha256"))
+                    or row.get("event_map_schema_version") != 1
+                    or isinstance(row.get("event_map_schema_version"), bool)
+                )
+            )
+            or (
+                basis != "operator_reviewed_mapping"
+                and set(row) != _EVENT_ATTRIBUTION_KEYS
+            )
         ):
             raise _history_error(
                 "Mixed-recovery event attribution is invalid.",
@@ -129,14 +178,23 @@ def validate_event_attribution_rows(
         seen_event_ids.add(event_id)
 
 
-def _validate_history_mapping(mapping: object) -> dict[str, str]:
-    if not isinstance(mapping, dict) or set(mapping) != _MAPPING_KEYS:
+def _validate_history_mapping(
+    mapping: object, *, schema_version: int
+) -> dict[str, object]:
+    if not isinstance(mapping, dict):
+        raise _history_error("Event identity history mapping is invalid.")
+    basis = mapping.get("basis")
+    expected_keys = (
+        _REVIEWED_MAPPING_KEYS
+        if basis == "operator_reviewed_mapping"
+        else _MAPPING_KEYS
+    )
+    if set(mapping) != expected_keys:
         raise _history_error("Event identity history mapping is invalid.")
     event_id = mapping.get("event_id")
     task_uuid = mapping.get("task_uuid")
     task_id = mapping.get("task_id_at_recovery")
     source_legacy_task_id = mapping.get("source_legacy_task_id")
-    basis = mapping.get("basis")
     if (
         not isinstance(event_id, str)
         or not event_id.strip()
@@ -145,18 +203,45 @@ def _validate_history_mapping(mapping: object) -> dict[str, str]:
         or not _is_task_id(source_legacy_task_id)
         or not isinstance(basis, str)
         or basis not in _EVENT_BASES
+        or (basis == "operator_reviewed_mapping" and schema_version != 2)
     ):
         raise _history_error(
             "Event identity history mapping is invalid.",
             event_id=event_id if isinstance(event_id, str) else None,
         )
-    return {
+    result: dict[str, object] = {
         "event_id": event_id,
         "task_uuid": str(task_uuid),
         "task_id_at_recovery": str(task_id),
         "source_legacy_task_id": str(source_legacy_task_id),
         "basis": str(basis),
     }
+    if basis == "operator_reviewed_mapping":
+        source_path = mapping.get("source_path")
+        source_fingerprint = mapping.get("source_fingerprint")
+        event_map_sha256 = mapping.get("event_map_sha256")
+        event_map_schema_version = mapping.get("event_map_schema_version")
+        if (
+            not _is_source_path(source_path)
+            or not is_sha256(source_fingerprint)
+            or not is_sha256(event_map_sha256)
+            or not isinstance(event_map_schema_version, int)
+            or isinstance(event_map_schema_version, bool)
+            or event_map_schema_version != 1
+        ):
+            raise _history_error(
+                "Reviewed event identity history provenance is invalid.",
+                event_id=event_id,
+            )
+        result.update(
+            {
+                "source_path": source_path,
+                "source_fingerprint": source_fingerprint,
+                "event_map_sha256": event_map_sha256,
+                "event_map_schema_version": event_map_schema_version,
+            }
+        )
+    return result
 
 
 def _validate_history_payload(
@@ -164,9 +249,11 @@ def _validate_history_payload(
 ) -> dict[str, object]:
     if not isinstance(payload, dict) or set(payload) != _HISTORY_KEYS:
         raise _history_error("Event identity history record is invalid.")
+    schema_version = payload.get("schema_version")
     if (
-        payload.get("schema_version") != 1
-        or isinstance(payload.get("schema_version"), bool)
+        not isinstance(schema_version, int)
+        or isinstance(schema_version, bool)
+        or schema_version not in {1, 2}
         or payload.get("object_type") != "task_event_identity_attribution"
         or payload.get("status") != "complete"
         or payload.get("transaction_id") != transaction_id
@@ -177,17 +264,25 @@ def _validate_history_payload(
         or not isinstance(payload.get("mappings"), list)
     ):
         raise _history_error("Event identity history metadata is invalid.")
-    mappings: list[dict[str, str]] = []
+    mappings: list[dict[str, object]] = []
     seen_event_ids: set[str] = set()
     for item in payload["mappings"]:
-        mapping = _validate_history_mapping(item)
-        if mapping["event_id"] in seen_event_ids:
+        mapping = _validate_history_mapping(item, schema_version=schema_version)
+        event_id = str(mapping["event_id"])
+        if event_id in seen_event_ids:
             raise _history_error(
                 "Event identity history contains a duplicate event ID.",
-                event_id=mapping["event_id"],
+                event_id=event_id,
             )
-        seen_event_ids.add(mapping["event_id"])
+        seen_event_ids.add(event_id)
         mappings.append(mapping)
+    has_reviewed_mapping = any(
+        item["basis"] == "operator_reviewed_mapping" for item in mappings
+    )
+    if (schema_version == 2) != has_reviewed_mapping:
+        raise _history_error(
+            "Event identity history schema version does not match its mappings."
+        )
     return {**payload, "mappings": mappings}
 
 
@@ -219,21 +314,31 @@ def _history_payload(journal: dict[str, object]) -> dict[str, object] | None:
         or not isinstance(receipt_sha256, str)
     ):
         raise _history_error("Mixed-recovery event history metadata is incomplete.")
-    mappings = []
+    mappings: list[dict[str, object]] = []
+    has_reviewed_mapping = False
     for row in rows:
         if not isinstance(row, dict):
             raise _history_error("Mixed-recovery event attribution is invalid.")
-        mappings.append(
-            {
-                "event_id": row.get("event_id"),
-                "task_uuid": row.get("resolved_task_uuid"),
-                "task_id_at_recovery": row.get("resolved_task_id"),
-                "source_legacy_task_id": row.get("source_legacy_task_id"),
-                "basis": row.get("basis"),
-            }
-        )
+        mapping: dict[str, object] = {
+            "event_id": row.get("event_id"),
+            "task_uuid": row.get("resolved_task_uuid"),
+            "task_id_at_recovery": row.get("resolved_task_id"),
+            "source_legacy_task_id": row.get("source_legacy_task_id"),
+            "basis": row.get("basis"),
+        }
+        if row.get("basis") == "operator_reviewed_mapping":
+            has_reviewed_mapping = True
+            mapping.update(
+                {
+                    "source_path": row.get("source_path"),
+                    "source_fingerprint": row.get("source_fingerprint"),
+                    "event_map_sha256": row.get("event_map_sha256"),
+                    "event_map_schema_version": row.get("event_map_schema_version"),
+                }
+            )
+        mappings.append(mapping)
     payload = {
-        "schema_version": 1,
+        "schema_version": 2 if has_reviewed_mapping else 1,
         "object_type": "task_event_identity_attribution",
         "status": "complete",
         "transaction_id": transaction_id,
@@ -366,11 +471,11 @@ def _transaction_status(paths: TaskledgerStoragePaths, transaction_id: str) -> s
 
 def load_event_identity_attributions(
     paths: TaskledgerStoragePaths,
-) -> dict[str, dict[str, str]]:
+) -> dict[str, dict[str, object]]:
     directory = _safe_history_directory(paths, create=False)
     if not directory.exists():
         return {}
-    attributions: dict[str, dict[str, str]] = {}
+    attributions: dict[str, dict[str, object]] = {}
     for path in sorted(directory.glob("*.json")):
         if path.is_symlink() or not path.is_file():
             raise _history_error(f"Unsafe event identity history file: {path}.")

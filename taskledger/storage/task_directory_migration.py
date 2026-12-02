@@ -31,6 +31,9 @@ from taskledger.storage.task_directory_journal import (
     _read_journal,
     _write_journal,
 )
+from taskledger.storage.task_directory_provenance import (
+    _validate_completed_receipt_header,
+)
 from taskledger.storage.task_identity import (
     LEGACY_GAP_CREATED_AT,
     LEGACY_GAP_REASON,
@@ -869,20 +872,6 @@ def _validate_completed_migration(
         require_relation_uuids=journal.get("relation_backfill_version") == 1,
         allow_legacy_tombstones=True,
     )
-
-
-def _validate_completed_receipt_header(journal: dict[str, object]) -> None:
-    if (
-        journal.get("schema_version") != 1
-        or journal.get("object_type") != "task_directory_migration"
-        or journal.get("from_layout") != 5
-        or journal.get("to_layout") != 6
-        or journal.get("status") != "complete"
-    ):
-        raise LaunchError(
-            "Completed-receipt provenance requires a complete schema-1 "
-            "v5-to-v6 receipt."
-        )
 
 
 def _validate_receipt_task_row(

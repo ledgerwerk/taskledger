@@ -67,3 +67,11 @@ def write_yaml_object(
         _write_yaml(path, payload, atomic=True, sort_keys=sort_keys)
     except YamlStoreError as exc:
         raise LaunchError(f"Failed to write {path}: {exc}") from exc
+
+
+def dump_yaml_object_text(
+    payload: Mapping[str, object], *, sort_keys: bool = False
+) -> str:
+    import yaml
+
+    return yaml.safe_dump(payload, sort_keys=sort_keys, allow_unicode=True)

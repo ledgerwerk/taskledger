@@ -272,11 +272,35 @@ def storage_migration_recover(journal_path: Path) -> dict[str, object]:
 
 
 def task_directory_recovery_plan(
-    workspace_root: Path, *, ledger_ref: str | None = None
+    workspace_root: Path,
+    *,
+    ledger_ref: str | None = None,
+    event_map: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
     from taskledger.storage.migrations import plan_task_directory_recovery
 
-    return plan_task_directory_recovery(workspace_root, ledger_ref=ledger_ref)
+    return plan_task_directory_recovery(
+        workspace_root,
+        ledger_ref=ledger_ref,
+        event_map=event_map,
+        active_task=active_task,
+        active_task_rebind_uuid=active_task_rebind_uuid,
+    )
+
+
+def task_directory_recovery_event_map_template(
+    workspace_root: Path,
+    output_path: Path,
+    *,
+    ledger_ref: str | None = None,
+) -> dict[str, object]:
+    from taskledger.storage.migrations import write_task_directory_event_map_template
+
+    return write_task_directory_event_map_template(
+        workspace_root, output_path, ledger_ref=ledger_ref
+    )
 
 
 def task_directory_recovery(
@@ -286,6 +310,9 @@ def task_directory_recovery(
     plan_id: str,
     reason: str,
     ledger_ref: str | None = None,
+    event_map: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
     from taskledger.storage.migrations import recover_task_directory_layout
 
@@ -295,6 +322,9 @@ def task_directory_recovery(
         plan_id=plan_id,
         reason=reason,
         ledger_ref=ledger_ref,
+        event_map=event_map,
+        active_task=active_task,
+        active_task_rebind_uuid=active_task_rebind_uuid,
     )
 
 

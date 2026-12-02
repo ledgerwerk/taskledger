@@ -330,7 +330,7 @@ def normalize_task_event_identity(
     paths: TaskledgerStoragePaths,
     event: TaskEvent,
     *,
-    attributions: dict[str, dict[str, str]] | None = None,
+    attributions: dict[str, dict[str, object]] | None = None,
 ) -> TaskEvent:
     from taskledger.storage.task_identity import (
         AMBIGUOUS_LEGACY_TASK_REF,
@@ -348,17 +348,29 @@ def normalize_task_event_identity(
 
     mapping = attributions.get(event.event_id)
     if event.task_uuid is None and mapping is not None:
-        if mapping["source_legacy_task_id"] != event.task_id:
+        source_legacy_task_id = mapping.get("source_legacy_task_id")
+        task_uuid = mapping.get("task_uuid")
+        task_id_at_recovery = mapping.get("task_id_at_recovery")
+        if (
+            not isinstance(source_legacy_task_id, str)
+            or not isinstance(task_uuid, str)
+            or not isinstance(task_id_at_recovery, str)
+        ):
+            raise LaunchError(
+                f"Event identity history is invalid for event {event.event_id}.",
+                code="TASKLEDGER_EVENT_IDENTITY_HISTORY_INVALID",
+                details={"event_id": event.event_id},
+            )
+        if source_legacy_task_id != event.task_id:
             raise LaunchError(
                 f"Event identity history disagrees with event {event.event_id}.",
                 code="TASKLEDGER_EVENT_IDENTITY_HISTORY_INVALID",
                 details={"event_id": event.event_id},
             )
-        task_uuid = mapping["task_uuid"]
         try:
             identity = task_identity_for_stored_ref(
                 paths,
-                task_id=mapping["task_id_at_recovery"],
+                task_id=task_id_at_recovery,
                 task_uuid=task_uuid,
             )
         except LaunchError as exc:

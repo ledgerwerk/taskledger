@@ -567,9 +567,16 @@ and `taskledger migrate apply`.
 
 For proof-backed mixed numeric/UUID layouts and validated schema-1 tombstone drift
 under layout 6, `taskledger migrate recover --ledger-ref main` prints a read-only
-plan. Review its plan ID, then apply with `--action apply --plan-id PLAN_ID` and a
-reason. Changed sources invalidate the plan; rerun recovery planning before applying.
+plan. For unresolved historical events, generate a read-only template with
+`--write-event-map-template PATH`, review every generation decision, and pass the
+completed file with `--event-map PATH`. Resolve an ambiguous active pointer only
+with `--active-task clear` or `--active-task-rebind UUID`.
 
+Use the same reviewed inputs with `--action apply --plan-id PLAN_ID --reason ...`.
+Taskledger recomputes the plan, creates and verifies a scoped tar backup before
+mutation, and preserves original event bytes while recording reviewed attribution.
+Changed sources invalidate the plan; inspect and review a regenerated plan before
+applying. Active journals expose explicit `resume` and `rollback` actions.
 Migration discovery is independent of the current manifest registrations. When a canonical
 `.ledger/ledger.toml` already contains another ledger, Taskledger adopts its project UUID
 and records the legacy UUID as the source identity. Use the same options for inspection

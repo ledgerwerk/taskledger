@@ -113,6 +113,11 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
             "Validate persisted event attributions against the final task inventory."
         ),
     },
+    "storage.task_identity": {
+        "storage.task_identity_recovery": (
+            "Apply completed receipt claims only during recovery inventory simulation."
+        ),
+    },
     "storage.task_directory_migration": {
         "migrations.legacy_project_context": "Read legacy context during conversion.",
         "storage.indexes": "Rebuild indexes after conversion.",

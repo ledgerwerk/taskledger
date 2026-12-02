@@ -21,6 +21,7 @@ from taskledger.cli_common import (
 from taskledger.errors import LaunchError
 from taskledger.services.storage_commands import (
     task_directory_recovery,
+    task_directory_recovery_event_map_template,
     task_directory_recovery_plan,
 )
 from taskledger.services.storage_migration import (
@@ -426,6 +427,111 @@ def migrate_apply_command(
     emit_payload(ctx, payload, human=human_text)
 
 
+def _active_task_blocker_lines(blocker: dict[str, object]) -> list[str]:
+    code = blocker.get("code")
+    details = blocker.get("details")
+    if code == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS":
+        return [
+            (
+                "  Remediation: explicitly choose `--active-task clear` or review "
+                "`--active-task-rebind <proposed-UUIDv7>`."
+            )
+        ]
+    if code == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_RUN" and isinstance(details, dict):
+        runs = details.get("runs")
+        run_ids = (
+            [str(item.get("run_id")) for item in runs if isinstance(item, dict)]
+            if isinstance(runs, list)
+            else []
+        )
+        suffix = ": " + ", ".join(run_ids[:5]) if run_ids else ""
+        return [f"  Running runs prevent pointer recovery{suffix}."]
+    return []
+
+
+def _active_task_decision_human_lines(payload: dict[str, object]) -> list[str]:
+    decision = payload.get("active_task_decision")
+    if not isinstance(decision, dict):
+        return []
+    action = decision.get("decision")
+    if action == "clear":
+        return ["", "Active task", "  Decision: explicitly clear the pointer"]
+    if action == "rebind":
+        return [
+            "",
+            "Active task",
+            (
+                f"  Decision: rebind to {decision.get('target_task_id')} "
+                f"({decision.get('target_task_uuid')})"
+            ),
+        ]
+    return []
+
+
+def _event_attribution_blocker_lines(blocker: dict[str, object]) -> list[str]:
+    if blocker.get("code") != "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS":
+        return []
+    details = blocker.get("details")
+    if not isinstance(details, dict):
+        return []
+    raw_event_ids = details.get("event_ids")
+    if not isinstance(raw_event_ids, list):
+        return []
+
+    event_ids = [str(event_id) for event_id in raw_event_ids]
+    aliases = details.get("aliases")
+    ledger_ref = str(details.get("ledger_ref", "REF"))
+    lines = [f"  Unresolved events: {len(event_ids)}"]
+    if isinstance(aliases, list):
+        lines.append(
+            "  Affected aliases: " + ", ".join(str(alias) for alias in aliases)
+        )
+    preview = event_ids[:5]
+    remaining = len(event_ids) - len(preview)
+    suffix = f" (+{remaining} more; use --json for all IDs)" if remaining else ""
+    lines.append(f"  Event IDs: {', '.join(preview)}{suffix}")
+    lines.append(
+        "  Remediation: `taskledger migrate recover "
+        f"--ledger-ref {ledger_ref} "
+        "--write-event-map-template ./taskledger-event-map.yaml`"
+    )
+    lines.append(
+        "  Review the map and re-run with `--event-map ./taskledger-event-map.yaml`."
+    )
+    lines.append(
+        "  Use `taskledger --json migrate recover "
+        f"--ledger-ref {ledger_ref}` for full event details."
+    )
+    return lines
+
+
+def _event_attribution_human_lines(payload: dict[str, object]) -> list[str]:
+    event_mapping = payload.get("event_mapping")
+    attributions = payload.get("event_attributions")
+    if not isinstance(event_mapping, dict) or not isinstance(attributions, list):
+        return []
+    rows = [item for item in attributions if isinstance(item, dict)]
+    reviewed = [
+        item for item in rows if item.get("basis") == "operator_reviewed_mapping"
+    ]
+    lines = [
+        "",
+        "Event attributions",
+        f"  Total: {len(rows)}",
+        f"  Operator-reviewed: {len(reviewed)}",
+        f"  Event map SHA256: {event_mapping.get('content_sha256')}",
+    ]
+    for item in reviewed[:8]:
+        lines.append(
+            f"  {item.get('event_id')} -> {item.get('resolved_task_id')} "
+            f"({item.get('source_path')})"
+        )
+    remaining = len(reviewed) - min(len(reviewed), 8)
+    if remaining:
+        lines.append(f"  +{remaining} more reviewed attributions; use --json for all")
+    return lines
+
+
 def _task_directory_recovery_human(payload: dict[str, object]) -> str:
     lines = [
         "TASK DIRECTORY RECOVERY",
@@ -437,6 +543,7 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
         value = payload.get(key)
         if value is not None:
             lines.append(f"  {label}: {value}")
+    lines.extend(_active_task_decision_human_lines(payload))
     actions = payload.get("actions")
     if isinstance(actions, list):
         lines.extend(["", "Actions"])
@@ -467,12 +574,19 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
         for item in blockers:
             if isinstance(item, dict):
                 lines.append(f"  [{item.get('code')}] {item.get('message')}")
+                lines.extend(_event_attribution_blocker_lines(item))
+                lines.extend(_active_task_blocker_lines(item))
+    lines.extend(_event_attribution_human_lines(payload))
     result = payload.get("result")
     if isinstance(result, dict):
         lines.extend(["", "Result", f"  status: {result.get('status', 'unknown')}"])
         for key in ("transaction_id", "journal_path"):
             if result.get(key) is not None:
                 lines.append(f"  {key}: {result[key]}")
+        backup = result.get("backup")
+        if isinstance(backup, dict):
+            lines.append(f"  backup: {backup.get('path')}")
+            lines.append(f"  backup SHA256: {backup.get('sha256')}")
     return "\n".join(lines)
 
 
@@ -510,6 +624,37 @@ def migrate_recover_command(
     ] = None,
     plan_id: Annotated[str | None, typer.Option("--plan-id")] = None,
     reason: Annotated[str | None, typer.Option("--reason")] = None,
+    event_map: Annotated[
+        Path | None,
+        typer.Option(
+            "--event-map",
+            help="Reviewed event-to-source-generation map for mixed recovery.",
+        ),
+    ] = None,
+    active_task: Annotated[
+        Literal["clear"] | None,
+        typer.Option(
+            "--active-task",
+            help="Explicitly clear an ambiguous active-task pointer during recovery.",
+        ),
+    ] = None,
+    active_task_rebind_uuid: Annotated[
+        str | None,
+        typer.Option(
+            "--active-task-rebind",
+            help=(
+                "Rebind an ambiguous primary active-task pointer to a proposed "
+                "live UUIDv7."
+            ),
+        ),
+    ] = None,
+    write_event_map_template: Annotated[
+        Path | None,
+        typer.Option(
+            "--write-event-map-template",
+            help="Write a read-only event map template to PATH.",
+        ),
+    ] = None,
 ) -> None:
     """Inspect or recover migration state.
 
@@ -525,10 +670,50 @@ def migrate_recover_command(
                 raise LaunchError("--policy requires --journal.")
             if action is not None and dry_run:
                 raise LaunchError("--dry-run cannot be combined with --action.")
+            if write_event_map_template is not None:
+                if (
+                    action is not None
+                    or plan_id is not None
+                    or reason is not None
+                    or event_map is not None
+                    or active_task is not None
+                    or active_task_rebind_uuid is not None
+                    or dry_run
+                ):
+                    raise LaunchError(
+                        "--write-event-map-template cannot be combined with "
+                        "--event-map, --active-task options, --action, --plan-id, "
+                        "--reason, or --dry-run."
+                    )
+                payload = task_directory_recovery_event_map_template(
+                    state.cwd,
+                    write_event_map_template,
+                    ledger_ref=ledger_ref,
+                )
+                event_ids = payload.get("event_ids")
+                count = len(event_ids) if isinstance(event_ids, list) else 0
+                emit_payload(
+                    ctx,
+                    payload,
+                    result_type="task_event_map_template",
+                    human=(
+                        "TASK EVENT MAP TEMPLATE\n"
+                        f"  Ledger: {payload.get('ledger_ref')}\n"
+                        f"  Path: {payload.get('path')}\n"
+                        f"  Unresolved events: {count}"
+                    ),
+                )
+                return
             if action is None:
                 if plan_id is not None or reason is not None:
                     raise LaunchError("--plan-id and --reason require --action.")
-                payload = task_directory_recovery_plan(state.cwd, ledger_ref=ledger_ref)
+                payload = task_directory_recovery_plan(
+                    state.cwd,
+                    ledger_ref=ledger_ref,
+                    event_map=event_map,
+                    active_task=active_task,
+                    active_task_rebind_uuid=active_task_rebind_uuid,
+                )
                 emit_payload(
                     ctx,
                     payload,
@@ -546,6 +731,9 @@ def migrate_recover_command(
                 plan_id=plan_id,
                 reason=reason,
                 ledger_ref=ledger_ref,
+                event_map=event_map,
+                active_task=active_task,
+                active_task_rebind_uuid=active_task_rebind_uuid,
             )
             emit_payload(
                 ctx,
@@ -554,7 +742,19 @@ def migrate_recover_command(
                 human=_task_directory_recovery_human(payload),
             )
             return
-        if any(value is not None for value in (action, plan_id, reason, ledger_ref)):
+        if any(
+            value is not None
+            for value in (
+                action,
+                plan_id,
+                reason,
+                ledger_ref,
+                event_map,
+                write_event_map_template,
+                active_task,
+                active_task_rebind_uuid,
+            )
+        ):
             raise LaunchError(
                 "Task-directory options cannot be combined with --journal."
             )

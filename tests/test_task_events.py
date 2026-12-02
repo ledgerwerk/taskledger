@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from taskledger.cli import app
@@ -61,6 +62,30 @@ def _create_and_activate_task(tmp_path: Path, slug: str = "test-task") -> None:
         ).exit_code
         == 0
     )
+
+
+def test_current_layout_task_events_require_resolved_uuid(tmp_path: Path) -> None:
+    from taskledger.errors import LaunchError
+    from taskledger.services.task_events import append_task_event
+    from taskledger.storage.events import load_events
+    from taskledger.storage.task_store import resolve_taskledger_paths
+
+    _init_project(tmp_path)
+    _enable_event_logging(tmp_path)
+    _create_and_activate_task(tmp_path)
+    paths = resolve_taskledger_paths(tmp_path)
+    before = load_events(paths.events_dir)
+
+    with pytest.raises(LaunchError):
+        append_task_event(tmp_path, "task-9999", "test.unresolved", {})
+    assert load_events(paths.events_dir) == before
+
+    append_task_event(tmp_path, "*", "test.global", {})
+    events = load_events(paths.events_dir)
+    assert all(event.task_uuid is not None for event in events if event.task_id != "*")
+    global_event = next(event for event in events if event.event == "test.global")
+    assert global_event.task_id == "*"
+    assert global_event.task_uuid is None
 
 
 # specmason: req=REQ-0059 ac=AC-0633

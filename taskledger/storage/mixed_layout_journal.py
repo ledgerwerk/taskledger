@@ -11,6 +11,9 @@ from typing import TYPE_CHECKING
 
 from filelock import FileLock
 
+import taskledger.storage.mixed_layout_active_task as _active_task
+import taskledger.storage.mixed_layout_backup as _recovery_backup
+import taskledger.storage.mixed_layout_journal_paths as _journal_paths
 from taskledger.errors import LaunchError
 from taskledger.ids import uuid7
 from taskledger.storage.atomic import atomic_create_text, atomic_write_text
@@ -18,6 +21,7 @@ from taskledger.storage.frontmatter import (
     read_markdown_front_matter,
     write_markdown_front_matter,
 )
+from taskledger.storage.mixed_layout_journal_paths import _journal_path, _plan_changed
 from taskledger.storage.mixed_layout_recovery import (
     MixedLayoutRecoveryPlan,
     _path_fingerprint,
@@ -77,28 +81,6 @@ def _recovery_locks(paths: TaskledgerStoragePaths) -> Iterator[None]:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(lock_path)), identity_mutation_lock(paths):
         yield
-
-
-def _journal_path(paths: TaskledgerStoragePaths) -> Path:
-    from taskledger.storage.task_directory_migration import _JOURNAL_NAME
-
-    return paths.ledger_dir / _JOURNAL_NAME
-
-
-def _plan_changed(expected: str, actual: str | None) -> LaunchError:
-    return LaunchError(
-        "Mixed-layout recovery plan changed; inspect a fresh plan before applying.",
-        code="TASKLEDGER_REPAIR_PLAN_CHANGED",
-        details={"reviewed_plan_id": expected, "current_plan_id": actual},
-    )
-
-
-def _source_hash_matches(path: Path, expected: object) -> bool:
-    return (
-        path.is_file()
-        and isinstance(expected, str)
-        and file_fingerprint(path) == expected
-    )
 
 
 def _expected_relation_hash(original_bytes: bytes, values: dict[str, object]) -> str:
@@ -310,6 +292,9 @@ def _prepare_reallocation_journal(
 
     transaction_id = str(uuid7())
     archive_path = f"_recovery/predecessor-receipts/{transaction_id}.json"
+    active_references = _active_task._prepare_active_task_references(
+        paths, plan, _plan_changed
+    )
     reallocations: list[dict[str, object]] = []
     for action in plan.task_reallocations:
         old = action.get("old")
@@ -384,7 +369,8 @@ def _prepare_reallocation_journal(
         if (
             not isinstance(relative, str)
             or not isinstance(expected, str)
-            or _path_fingerprint(_path_for_fingerprint(paths, relative)) != expected
+            or _path_fingerprint(_journal_paths._path_for_fingerprint(paths, relative))
+            != expected
         ):
             raise _plan_changed(plan.plan_id, None)
     return {
@@ -414,11 +400,13 @@ def _prepare_reallocation_journal(
         "task_reallocations": reallocations,
         "preexisting_uuid_sources": list(plan.preexisting_uuid_sources),
         "tombstone_conversions": [],
-        "reservation_creates": [],
+        "reservation_creates": [
+            {**item, "status": "pending"} for item in plan.reservation_creates
+        ],
         "relation_backfills": [],
         "event_attributions": list(plan.event_attributions),
         "relationship_references": list(plan.relationship_references),
-        "active_references": list(plan.active_references),
+        "active_references": active_references,
         "rollback_errors": [],
     }
 
@@ -625,39 +613,6 @@ def _prepare_journal(
     }
 
 
-def _path_for_fingerprint(paths: TaskledgerStoragePaths, relative: str) -> Path:
-    if relative == "ledger_manifest":
-        return paths.workspace_root / ".ledger" / "ledger.toml"
-    if relative == "event_logs":
-        return paths.events_dir
-    if relative == "active_task":
-        return paths.active_task_path
-    if relative == "storage_meta":
-        return paths.taskledger_root / "storage.yaml"
-    return paths.ledger_dir / relative
-
-
-def _mutated_source_paths(journal: dict[str, object]) -> set[str]:
-    from taskledger.storage.task_directory_journal import _journal_list
-
-    paths = {"tasks", "tombstones"}
-    for item in _journal_list(journal, "task_renames"):
-        paths.update((str(item["old"]), str(item["new"])))
-    for item in _journal_list(journal, "tombstone_conversions"):
-        paths.update((str(item["old"]), str(item["new"])))
-    for item in _journal_list(journal, "reservation_creates"):
-        paths.add(str(item["new"]))
-    for item in _journal_list(journal, "relation_backfills"):
-        for key in ("path", "rollback_path"):
-            relative = Path(str(item[key]))
-            if len(relative.parts) >= 2:
-                paths.add(Path(*relative.parts[:2]).as_posix())
-    if journal.get("schema_version") == 3:
-        for item in _journal_list(journal, "task_reallocations"):
-            paths.update((str(item["old"]), str(item["new"])))
-    return paths
-
-
 def _verify_relation_owner(
     paths: TaskledgerStoragePaths,
     journal: dict[str, object],
@@ -768,7 +723,7 @@ def _verify_untouched_sources(
     fingerprints = journal.get("source_fingerprints")
     if not isinstance(fingerprints, list):
         raise LaunchError("Mixed-recovery journal source fingerprints are invalid.")
-    mutated = _mutated_source_paths(journal)
+    mutated = _journal_paths._mutated_source_paths(journal)
     for item in fingerprints:
         if not isinstance(item, dict):
             raise LaunchError("Mixed-recovery journal source fingerprint is invalid.")
@@ -783,7 +738,7 @@ def _verify_untouched_sources(
             "storage_meta",
         }:
             continue
-        path = _path_for_fingerprint(paths, relative)
+        path = _journal_paths._path_for_fingerprint(paths, relative)
         if _path_fingerprint(path) != expected:
             raise LaunchError(
                 f"Unchanged mixed-recovery source changed: {path}.",
@@ -1116,6 +1071,7 @@ def _apply_journal(
         _validate_migrated_storage,
     )
 
+    _recovery_backup.verify_journal_recovery_backup(paths, journal)
     _verify_untouched_sources(paths, journal)
     if journal.get("schema_version") == 3:
         for item in _journal_list(journal, "task_reallocations"):
@@ -1141,6 +1097,7 @@ def _apply_journal(
         _update_task_fingerprints(paths, journal, item)
         _write_journal(journal_path, journal)
 
+    _active_task._apply_active_task_decision(paths, journal_path, journal)
     _mark_and_rebuild_indexes(paths)
     _validate_migrated_storage(paths, require_relation_uuids=True)
     after = _inventory_snapshot(paths)
@@ -1323,6 +1280,7 @@ def _rollback_completed_receipt_reallocation(
     from taskledger.storage.task_identity import simulate_task_identity_inventory
 
     _verify_untouched_sources(paths, journal)
+    _active_task._restore_active_task_decision(paths, journal_path, journal)
     actions = _journal_list(journal, "task_reallocations")
     for item in reversed(actions):
         _rollback_reallocation(paths, item)
@@ -1368,6 +1326,7 @@ def _rollback_journal(
         _rollback_completed_receipt_reallocation(paths, journal_path, journal)
         return
     _verify_untouched_sources(paths, journal)
+    _active_task._restore_active_task_decision(paths, journal_path, journal)
     _restore_relations(paths, journal)
     for item in reversed(_journal_list(journal, "task_renames")):
         source = paths.ledger_dir / str(item["old"])
@@ -1492,7 +1451,13 @@ def _apply_with_rollback(
 
 
 def apply_mixed_layout_recovery(
-    paths: TaskledgerStoragePaths, *, plan_id: str, reason: str
+    paths: TaskledgerStoragePaths,
+    *,
+    plan_id: str,
+    reason: str,
+    event_map_path: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
     from taskledger.storage.task_directory_journal import _read_journal, _write_journal
 
@@ -1503,7 +1468,12 @@ def apply_mixed_layout_recovery(
         if journal_path.is_symlink():
             raise LaunchError(f"Mixed-recovery journal is a symlink: {journal_path}.")
         existing = _read_journal(journal_path)
-        plan = plan_mixed_layout_recovery(paths)
+        plan = plan_mixed_layout_recovery(
+            paths,
+            event_map_path=event_map_path,
+            active_task=active_task,
+            active_task_rebind_uuid=active_task_rebind_uuid,
+        )
         if existing is not None and existing.get("status") != "rolled_back":
             completed_receipt_reallocation = (
                 existing.get("schema_version") == 1
@@ -1524,6 +1494,14 @@ def apply_mixed_layout_recovery(
         if plan.plan_id != plan_id:
             raise _plan_changed(plan_id, plan.plan_id)
         journal = _prepare_journal(paths, plan, reason)
+        journal["backup_required"] = True
+        journal["backup"] = _recovery_backup.create_verified_recovery_backup(
+            paths,
+            journal,
+            path_fingerprint=_path_fingerprint,
+            path_for_fingerprint=_journal_paths._path_for_fingerprint,
+            plan_changed=_plan_changed,
+        )
         if journal.get("schema_version") == 3:
             _archive_predecessor_receipt(paths, journal)
         elif existing is not None:
@@ -1535,6 +1513,7 @@ def apply_mixed_layout_recovery(
             "plan_id": journal["plan_id"],
             "transaction_id": journal["transaction_id"],
             "journal_path": str(journal_path),
+            "backup": journal.get("backup"),
             "inventory_before": journal["inventory_before"],
         }
 
@@ -1548,6 +1527,7 @@ def resume_mixed_layout_recovery(
         raise LaunchError("Mixed-layout recovery resume requires a reason.")
     with _recovery_locks(paths):
         journal_path, journal = _load_journal(paths)
+        _recovery_backup.verify_journal_recovery_backup(paths, journal)
         if journal.get("plan_id") != plan_id:
             raise _plan_changed(plan_id, str(journal.get("plan_id")))
         if journal.get("status") != "prepared":
@@ -1631,7 +1611,9 @@ def _verify_completed_reallocations(
             raise LaunchError(f"Completed reallocation bundle differs: {destination}.")
         for edit in _reallocation_edits(item):
             path = destination / str(edit["path"])
-            if not _source_hash_matches(path, edit.get("expected_sha256")):
+            if not _journal_paths._source_hash_matches(
+                path, edit.get("expected_sha256")
+            ):
                 raise LaunchError(f"Completed reallocation metadata differs: {path}.")
         task_path = destination / "task.md"
         metadata, _ = read_markdown_front_matter(task_path)
@@ -1684,7 +1666,7 @@ def validate_completed_mixed_recovery(
             raise LaunchError(f"Completed mixed recovery disagrees with {destination}.")
     for item in _journal_list(journal, "relation_backfills"):
         path = paths.ledger_dir / str(item["path"])
-        if not _source_hash_matches(path, item.get("expected_sha256")):
+        if not _journal_paths._source_hash_matches(path, item.get("expected_sha256")):
             raise LaunchError(f"Completed mixed recovery relation differs: {path}.")
     _validate_migrated_storage(paths, require_relation_uuids=True)
     current_snapshot = _inventory_snapshot(paths)

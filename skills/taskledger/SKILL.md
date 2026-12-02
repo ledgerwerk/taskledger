@@ -62,10 +62,16 @@ bindings manually or copy task directories. `--create-sibling-store` initializes
 the sibling marker and does not repair target metadata.
 
 For layout-6 mixed numeric/UUID recovery or validated schema-1 tombstone drift, use
-`taskledger migrate recover --ledger-ref REF` to inspect a read-only plan. Apply only
-a reviewed plan with its `plan_id` and a reason. A changed plan ID means sources
-changed; inspect and review the regenerated plan. Use explicit `resume` or `rollback`
-for an active mixed-recovery journal. Do not use `migrate apply` to bypass review.
+`taskledger migrate recover --ledger-ref REF` to inspect a read-only plan. If event
+ownership is unresolved, generate a template with `--write-event-map-template PATH`,
+review its source generations, then pass the map with `--event-map PATH`. Resolve an
+ambiguous active pointer explicitly with `--active-task clear` or
+`--active-task-rebind UUID`. Use the same reviewed inputs for planning and apply,
+including the plan ID and a reason. Apply creates and verifies a scoped backup before
+mutation, preserves historical event bytes, and writes attribution receipts
+separately. A changed plan ID means sources or reviewed inputs changed. Inspect and
+review the regenerated plan. Use explicit `resume` or `rollback` for an active
+mixed-recovery journal. Do not use `migrate apply` to bypass review.
 
 ## Fresh context entry protocol
 

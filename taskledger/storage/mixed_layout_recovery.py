@@ -6,7 +6,7 @@ import hashlib
 import json
 import stat
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -16,6 +16,14 @@ from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
 from taskledger.ids import TASK_ID_FORMAT
 from taskledger.storage.frontmatter import read_markdown_front_matter
+from taskledger.storage.mixed_layout_active_task import (
+    _plan_active_references,
+    _plan_active_task_decision,
+)
+from taskledger.storage.mixed_layout_events import (
+    _parse_aware_datetime,
+    _plan_event_attributions,
+)
 from taskledger.storage.task_identity import (
     LEGACY_UUID7_EPOCH_MS,
     TASK_IDENTITY_CONFLICT,
@@ -49,9 +57,13 @@ class MixedLayoutRecoveryPlan:
 
     task_reallocations: tuple[dict[str, object], ...] = ()
     event_attributions: tuple[dict[str, object], ...] = ()
+    unresolved_event_attributions: tuple[dict[str, object], ...] = ()
+    event_mapping: dict[str, object] | None = None
+    active_task_decision: dict[str, object] | None = None
     active_references: tuple[dict[str, object], ...] = ()
     relationship_references: tuple[dict[str, object], ...] = ()
     inventory_after: tuple[tuple[str, str, str, str | None], ...] = ()
+    receipt_identity_claims: tuple[dict[str, object], ...] = ()
     prior_receipt: dict[str, object] | None = None
     recovery_mode: str | None = None
 
@@ -80,6 +92,13 @@ class MixedLayoutRecoveryPlan:
             {"action": "reallocate_task_identity", **item}
             for item in self.task_reallocations
         )
+        if self.active_task_decision is not None:
+            action = self.active_task_decision.get("decision")
+            action_name = {
+                "clear": "clear_active_task",
+                "rebind": "rebind_active_task",
+            }.get(str(action), "resolve_active_task")
+            actions.append({"action": action_name, **self.active_task_decision})
         return {
             "ledger_ref": self.ledger_ref,
             "recovery_kind": "mixed_journal_synthesis",
@@ -93,7 +112,11 @@ class MixedLayoutRecoveryPlan:
             "reservation_creates": list(self.reservation_creates),
             "relation_backfills": list(self.relation_backfills),
             "task_reallocations": list(self.task_reallocations),
+            "receipt_identity_claims": list(self.receipt_identity_claims),
             "event_attributions": list(self.event_attributions),
+            "unresolved_event_attributions": list(self.unresolved_event_attributions),
+            "event_mapping": self.event_mapping,
+            "active_task_decision": self.active_task_decision,
             "active_references": list(self.active_references),
             "relationship_references": list(self.relationship_references),
             "inventory_before": [list(row) for row in self.inventory_before],
@@ -240,27 +263,6 @@ def _relation_backfill_actions(
             }
         )
     return actions
-
-
-def _parse_aware_datetime(value: object, *, label: str, blocker_code: str) -> datetime:
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, str):
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise LaunchError(
-                f"{label} is not a valid ISO-8601 timestamp.",
-                code=blocker_code,
-            ) from exc
-    else:
-        parsed = None
-    if parsed is None or parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise LaunchError(
-            f"{label} must be a timezone-aware ISO-8601 timestamp.",
-            code=blocker_code,
-        )
-    return parsed.astimezone(timezone.utc)
 
 
 def _inventory_snapshot(
@@ -464,11 +466,14 @@ def _allocate_completed_reuse_identities(
     candidate_rows: list[dict[str, object]],
     receipt_sha256: str,
     completed_at: object,
+    receipt_identity_claims: list[dict[str, object]],
 ) -> tuple[
     TaskIdentityInventory,
     TaskIdentityInventory,
     tuple[tuple[str, str, str, str | None], ...],
     tuple[tuple[str, str, str, str | None], ...],
+    list[dict[str, object]],
+    list[dict[str, object]],
     list[dict[str, object]],
 ]:
     excluded_path_list: list[Path] = []
@@ -478,12 +483,80 @@ def _allocate_completed_reuse_identities(
             raise LaunchError("Completed-receipt candidate path is invalid.")
         excluded_path_list.append(candidate_path)
     excluded_paths = tuple(excluded_path_list)
+    receipt_claim_pairs = tuple(
+        (UUID(str(item["task_uuid"])), str(item["legacy_task_id"]))
+        for item in receipt_identity_claims
+    )
     base_inventory = simulate_task_identity_inventory(
-        paths, excluded_paths=excluded_paths, reallocated=()
+        paths,
+        excluded_paths=excluded_paths,
+        reallocated=(),
+        receipt_claims=receipt_claim_pairs,
     )
     stable_before = _inventory_snapshot(base_inventory)
+    if not isinstance(completed_at, str) or not completed_at.strip():
+        raise LaunchError(
+            "Completed migration receipt has an invalid completed_at boundary.",
+            code="TASKLEDGER_REUSED_TASK_ID_PROVENANCE_INCOMPLETE",
+        )
+    inventory_claims: list[dict[str, object]] = []
+    reservation_creates: list[dict[str, object]] = []
+    for claim in receipt_identity_claims:
+        task_uuid = UUID(str(claim["task_uuid"]))
+        identity = base_inventory.by_uuid.get(task_uuid)
+        if identity is None or identity.legacy_task_id != claim["legacy_task_id"]:
+            raise LaunchError(
+                "Completed migration receipt identity claim disagrees with the "
+                "recovery inventory.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+            )
+        present = identity.path.exists()
+        inventory_claims.append(
+            {
+                **claim,
+                "inventory_task_id": identity.task_id,
+                "inventory_path": identity.path.relative_to(
+                    paths.ledger_dir
+                ).as_posix(),
+                "inventory_state": identity.state,
+                "inventory_source_kind": identity.source_kind,
+                "source_present": present,
+            }
+        )
+        if present:
+            continue
+        if identity.source_kind != "tombstone" or identity.state != "reserved":
+            raise LaunchError(
+                "Missing completed-receipt identity claim cannot be reserved safely.",
+                code="TASKLEDGER_REUSED_TASK_ID_RECEIPT_MISMATCH",
+            )
+        reason = "preserved from completed migration receipt identity claim"
+        document = {
+            "schema_version": 2,
+            "object_type": "task_identity_tombstone",
+            "task_uuid": str(task_uuid),
+            "legacy_task_id": str(claim["legacy_task_id"]),
+            "reason": reason,
+            "created_at": completed_at,
+        }
+        reservation_creates.append(
+            {
+                "new": identity.path.relative_to(paths.ledger_dir).as_posix(),
+                "task_uuid": str(task_uuid),
+                "legacy_task_id": str(claim["legacy_task_id"]),
+                "reason": reason,
+                "created_at": completed_at,
+                "receipt_sha256": receipt_sha256,
+                "document": document,
+            }
+        )
+    receipt_timestamps = [
+        UUID(str(claim["task_uuid"])).int >> 80 for claim in receipt_identity_claims
+    ]
     max_timestamp_ms = max(
-        (entry.task_uuid.int >> 80 for entry in base_inventory.entries), default=0
+        [entry.task_uuid.int >> 80 for entry in base_inventory.entries]
+        + receipt_timestamps,
+        default=0,
     )
     ordered_candidates = sorted(
         candidate_rows,
@@ -513,7 +586,10 @@ def _allocate_completed_reuse_identities(
         allocated.append((task_uuid, paths.tasks_dir / str(task_uuid)))
 
     final_inventory = simulate_task_identity_inventory(
-        paths, excluded_paths=excluded_paths, reallocated=allocated
+        paths,
+        excluded_paths=excluded_paths,
+        reallocated=allocated,
+        receipt_claims=receipt_claim_pairs,
     )
     inventory_after = _inventory_snapshot(final_inventory)
     for entry in base_inventory.entries:
@@ -527,6 +603,9 @@ def _allocate_completed_reuse_identities(
     existing_ids = [
         TASK_ID_FORMAT.parse_parts(entry.task_id).number
         for entry in base_inventory.entries
+    ] + [
+        TASK_ID_FORMAT.parse_parts(str(claim["legacy_task_id"])).number
+        for claim in receipt_identity_claims
     ]
     highest_existing_id = max(existing_ids, default=0)
     actions: list[dict[str, object]] = []
@@ -574,7 +653,15 @@ def _allocate_completed_reuse_identities(
                 },
             }
         )
-    return base_inventory, final_inventory, stable_before, inventory_after, actions
+    return (
+        base_inventory,
+        final_inventory,
+        stable_before,
+        inventory_after,
+        actions,
+        inventory_claims,
+        reservation_creates,
+    )
 
 
 def _relationship_reference(
@@ -797,289 +884,15 @@ def _plan_proposed_relationship_references(
     return tuple(references), tuple(blockers)
 
 
-def _plan_active_references(
-    paths: TaskledgerStoragePaths,
-    final_inventory: TaskIdentityInventory,
-    reused_aliases: set[str],
-) -> tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
-    from taskledger.storage.bundle_reads import read_active_task_state_raw
-
-    try:
-        state = read_active_task_state_raw(paths)
-    except LaunchError as exc:
-        error_row: dict[str, object] = {
-            "path": "active-task",
-            "field": "state",
-            "decision": "blocked",
-            "reason": str(exc),
-            "code": exc.code,
-        }
-        blocker: dict[str, object] = {
-            "code": exc.code or "ACTIVE_TASK_STATE_UNREADABLE",
-            "message": str(exc),
-            "details": {"path": str(paths.active_task_path), "cause_code": exc.code},
-        }
-        return (error_row,), (blocker,)
-    if state is None:
-        return (), ()
-
-    source_sha256 = hashlib.sha256(paths.active_task_path.read_bytes()).hexdigest()
-    references: list[dict[str, object]] = []
-    blockers: list[dict[str, object]] = []
-    for field, task_id, task_uuid in (
-        ("task_id", state.task_id, state.task_uuid),
-        ("previous_task_id", state.previous_task_id, state.previous_task_uuid),
-    ):
-        if task_id is None and task_uuid is None:
-            continue
-        target: TaskIdentity | None = None
-        basis: str | None = None
-        reason: str | None = None
-        if task_uuid is not None:
-            try:
-                parsed_uuid = UUID(task_uuid)
-            except ValueError:
-                parsed_uuid = None
-            if parsed_uuid is not None and str(parsed_uuid) == task_uuid:
-                target = final_inventory.by_uuid.get(parsed_uuid)
-            if target is None or target.state != "live":
-                target = None
-                reason = "explicit task UUID does not identify a proposed live task"
-            else:
-                basis = "explicit_uuid"
-        elif task_id in reused_aliases:
-            reason = (
-                "ID-only active-task reference is ambiguous across reused identities"
-            )
-        else:
-            target = final_inventory.by_task_id.get(task_id or "")
-            if target is None or target.state != "live":
-                target = None
-                reason = "task ID does not identify a proposed live task"
-            else:
-                basis = "unique_legacy_claim"
-        decision = "stable" if target is not None else "blocked"
-        reference_row: dict[str, object] = {
-            "path": "active-task",
-            "field": field,
-            "stored_task_id": task_id,
-            "stored_task_uuid": task_uuid,
-            "resolved_task_id": target.task_id if target is not None else None,
-            "resolved_task_uuid": str(target.task_uuid) if target is not None else None,
-            "decision": decision,
-            "basis": basis,
-            "source_sha256": source_sha256,
-        }
-        if reason is not None:
-            reference_row["reason"] = reason
-        references.append(reference_row)
-        if decision == "blocked":
-            ambiguous = task_uuid is None and task_id in reused_aliases
-            code = (
-                "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS"
-                if ambiguous
-                else "TASKLEDGER_ACTIVE_TASK_REFERENCE_INVALID"
-            )
-            active_details: dict[str, object] = {
-                "path": str(paths.active_task_path),
-                "field": field,
-                "task_id": task_id,
-                "task_uuid": task_uuid,
-                "reason": reason,
-                "remediation": (
-                    "Review an explicit rebind with taskledger repair active-task."
-                ),
-            }
-            blockers.append(
-                {
-                    "code": code,
-                    "message": f"Cannot safely resolve active-task reference {field}.",
-                    "details": active_details,
-                }
-            )
-    return tuple(references), tuple(blockers)
-
-
-def _plan_event_attributions(
-    paths: TaskledgerStoragePaths,
-    base_inventory: TaskIdentityInventory,
-    reallocations: list[dict[str, object]],
-) -> tuple[dict[str, object], ...]:
-    from taskledger.storage.event_identity_history import (
-        load_event_identity_attributions,
-    )
-    from taskledger.storage.events import load_events
-
-    by_alias: dict[str, dict[str, object]] = {}
-    proposed_by_uuid: dict[str, tuple[str, str]] = {}
-    for action_row in reallocations:
-        alias = action_row.get("old_alias")
-        candidate_action = action_row.get("candidate")
-        historical_action = action_row.get("historical_owner")
-        proposed_action = action_row.get("proposed")
-        if (
-            not isinstance(alias, str)
-            or not isinstance(candidate_action, dict)
-            or not isinstance(historical_action, dict)
-            or not isinstance(proposed_action, dict)
-            or not isinstance(proposed_action.get("task_uuid"), str)
-            or not isinstance(proposed_action.get("task_id"), str)
-        ):
-            raise LaunchError("Completed-receipt event identity plan is invalid.")
-        by_alias[alias] = action_row
-        proposed_by_uuid[str(proposed_action["task_uuid"])] = (
-            str(proposed_action["task_uuid"]),
-            str(proposed_action["task_id"]),
-        )
-
-    existing_history = load_event_identity_attributions(paths)
-    attributions: list[dict[str, object]] = []
-    ambiguous: list[dict[str, str]] = []
-    for event in load_events(paths.events_dir):
-        event_action = by_alias.get(event.task_id)
-        if event_action is None:
-            continue
-        event_candidate = event_action.get("candidate")
-        event_historical = event_action.get("historical_owner")
-        event_proposed = event_action.get("proposed")
-        if (
-            not isinstance(event_candidate, dict)
-            or not isinstance(event_historical, dict)
-            or not isinstance(event_proposed, dict)
-        ):
-            raise LaunchError("Completed-receipt event identity plan is invalid.")
-        alias = str(event_action["old_alias"])
-        target: tuple[str, str] | None = None
-        basis: str | None = None
-
-        if event.task_uuid is not None:
-            try:
-                explicit_uuid = UUID(event.task_uuid)
-            except ValueError:
-                explicit_uuid = None
-            identity = (
-                base_inventory.by_uuid.get(explicit_uuid)
-                if explicit_uuid is not None and str(explicit_uuid) == event.task_uuid
-                else None
-            )
-            if identity is not None:
-                target = (str(identity.task_uuid), identity.task_id)
-            else:
-                target = proposed_by_uuid.get(event.task_uuid)
-            basis = "explicit_uuid"
-            if target is None or target[0] != event.task_uuid:
-                ambiguous.append(
-                    {
-                        "event_id": event.event_id,
-                        "reason": "explicit task UUID is missing",
-                    }
-                )
-                continue
-        else:
-            old_mapping = existing_history.get(event.event_id)
-            if old_mapping is not None:
-                target_uuid = old_mapping["task_uuid"]
-                target = (target_uuid, old_mapping["task_id_at_recovery"])
-                basis = "existing_durable_history"
-            else:
-                try:
-                    event_time = _parse_aware_datetime(
-                        event.ts,
-                        label=f"Event {event.event_id} timestamp",
-                        blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
-                    )
-                    candidate_time = _parse_aware_datetime(
-                        event_candidate.get("created_at"),
-                        label=f"Candidate {alias} created_at",
-                        blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
-                    )
-                except LaunchError as exc:
-                    ambiguous.append({"event_id": event.event_id, "reason": str(exc)})
-                    continue
-                if event_time < candidate_time:
-                    target = (
-                        str(event_historical["task_uuid"]),
-                        str(event_historical["task_id"]),
-                    )
-                    basis = "before_candidate_creation"
-                else:
-                    candidate_identity = (
-                        event_candidate.get("slug"),
-                        event_candidate.get("title"),
-                    )
-                    historical_identity = (
-                        event_historical.get("slug"),
-                        event_historical.get("title"),
-                    )
-                    event_identity = (
-                        event.data.get("slug"),
-                        event.data.get("title"),
-                    )
-                    if (
-                        event.event == "task.created"
-                        and candidate_identity != historical_identity
-                        and event_identity == candidate_identity
-                    ):
-                        target = (
-                            str(event_proposed["task_uuid"]),
-                            str(event_proposed["task_id"]),
-                        )
-                        basis = "reviewed_candidate_boundary"
-                    else:
-                        ambiguous.append(
-                            {
-                                "event_id": event.event_id,
-                                "reason": (
-                                    "event has no unique owner after candidate creation"
-                                ),
-                            }
-                        )
-                        continue
-
-        if event.event_id in existing_history:
-            if existing_history[event.event_id]["task_uuid"] != target[0]:
-                ambiguous.append(
-                    {
-                        "event_id": event.event_id,
-                        "reason": (
-                            "event conflicts with existing durable identity history"
-                        ),
-                    }
-                )
-            continue
-        attributions.append(
-            {
-                "event_id": event.event_id,
-                "event_ts": event.ts,
-                "stored_task_id": event.task_id,
-                "stored_task_uuid": event.task_uuid,
-                "resolved_task_uuid": target[0],
-                "resolved_task_id": target[1],
-                "source_legacy_task_id": alias,
-                "basis": basis,
-            }
-        )
-
-    if ambiguous:
-        ambiguous.sort(key=lambda item: item["event_id"])
-        raise LaunchError(
-            "Completed-receipt recovery cannot uniquely attribute "
-            "all reused-ID events.",
-            code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
-            details={
-                "events": ambiguous,
-                "event_ids": [item["event_id"] for item in ambiguous],
-            },
-        )
-    return tuple(attributions)
-
-
 def _plan_completed_receipt_reallocations(
     paths: TaskledgerStoragePaths,
     journal: dict[str, object],
     *,
     source_fingerprint: str,
     source_fingerprints: dict[str, str],
+    event_map_path: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> MixedLayoutRecoveryPlan:
     from taskledger.storage.task_directory_migration import (
         _JOURNAL_NAME,
@@ -1087,6 +900,9 @@ def _plan_completed_receipt_reallocations(
         _assert_no_unmerged_git_paths,
         _journal_list,
         inspect_completed_migration_provenance,
+    )
+    from taskledger.storage.task_directory_provenance import (
+        completed_migration_identity_claims,
     )
 
     candidates = list(inspect_completed_migration_provenance(paths, journal))
@@ -1106,6 +922,10 @@ def _plan_completed_receipt_reallocations(
         blocker_code="TASKLEDGER_REUSED_TASK_ID_PROVENANCE_INCOMPLETE",
     )
 
+    receipt_identity_claims: list[dict[str, object]] = [
+        {**claim.to_dict(), "receipt_sha256": receipt_sha256}
+        for claim in completed_migration_identity_claims(journal)
+    ]
     candidate_rows = _collect_completed_reuse_candidate_rows(
         paths, tuple(candidates), receipt_boundary, source_fingerprints
     )
@@ -1117,14 +937,23 @@ def _plan_completed_receipt_reallocations(
         stable_before,
         inventory_after,
         reallocation_actions,
+        inventory_claims,
+        reservation_creates,
     ) = _allocate_completed_reuse_identities(
-        paths, candidate_rows, receipt_sha256, completed_at
+        paths,
+        candidate_rows,
+        receipt_sha256,
+        completed_at,
+        receipt_identity_claims,
     )
 
     event_logs_fingerprint = _path_fingerprint(paths.events_dir)
     active_state_fingerprint = _path_fingerprint(paths.active_task_path)
-    event_attributions = _plan_event_attributions(
-        paths, base_inventory, reallocation_actions
+    event_assessment = _plan_event_attributions(
+        paths,
+        base_inventory,
+        reallocation_actions,
+        event_map_path=event_map_path,
     )
     relationship_references, relationship_blockers = (
         _plan_proposed_relationship_references(
@@ -1135,6 +964,19 @@ def _plan_completed_receipt_reallocations(
         paths,
         final_inventory,
         {str(action["old_alias"]) for action in reallocation_actions},
+    )
+    (
+        active_references,
+        active_blockers,
+        active_task_decision,
+    ) = _plan_active_task_decision(
+        paths,
+        final_inventory,
+        reallocation_actions,
+        active_references,
+        active_blockers,
+        active_task=active_task,
+        active_task_rebind_uuid=active_task_rebind_uuid,
     )
     if _path_fingerprint(paths.events_dir) != event_logs_fingerprint:
         raise LaunchError(
@@ -1166,7 +1008,6 @@ def _plan_completed_receipt_reallocations(
             code="TASKLEDGER_REPAIR_PLAN_CHANGED",
         )
     _assert_no_unmerged_git_paths(paths.workspace_root)
-    _assert_no_active_locks(paths)
     inventory_fingerprint = hashlib.sha256(
         json.dumps(stable_before, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -1199,14 +1040,54 @@ def _plan_completed_receipt_reallocations(
         if entry.source_kind == "uuid_task"
     )
     reference_blockers = (*relationship_blockers, *active_blockers)
+    blockers = list(reference_blockers)
+    if event_assessment.unresolved:
+        event_ids = [str(item["event_id"]) for item in event_assessment.unresolved]
+        aliases = sorted(
+            {
+                str(item["stored_task_id"])
+                for item in event_assessment.unresolved
+                if item.get("stored_task_id") is not None
+            }
+        )
+        blockers.append(
+            {
+                "code": "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
+                "message": (
+                    "Completed-receipt recovery cannot uniquely attribute all "
+                    "reused-ID events."
+                ),
+                "details": {
+                    "events": list(event_assessment.unresolved),
+                    "event_ids": event_ids,
+                    "ledger_ref": paths.ledger_ref,
+                    "aliases": aliases,
+                    "remediation": [
+                        (
+                            "Generate a reviewed event map with "
+                            "`taskledger migrate recover --ledger-ref REF "
+                            "--write-event-map-template PATH`."
+                        ),
+                        (
+                            "Review each source generation and re-run with "
+                            "`--event-map PATH`."
+                        ),
+                    ],
+                },
+            }
+        )
+    try:
+        _assert_no_active_locks(paths)
+    except LaunchError as exc:
+        blockers.append(_blocker(exc))
     return MixedLayoutRecoveryPlan(
         ledger_ref=paths.ledger_ref,
-        apply_safe=not reference_blockers,
-        blockers=reference_blockers,
+        apply_safe=not blockers,
+        blockers=tuple(blockers),
         task_renames=(),
         preexisting_uuid_sources=preexisting_uuid_sources,
         tombstone_conversions=(),
-        reservation_creates=(),
+        reservation_creates=tuple(reservation_creates),
         relation_backfills=(),
         inventory_before=stable_before,
         inventory_fingerprint=inventory_fingerprint,
@@ -1215,8 +1096,12 @@ def _plan_completed_receipt_reallocations(
             {"path": path, "sha256": fingerprint}
             for path, fingerprint in sorted(final_sources.items())
         ),
-        event_attributions=event_attributions,
+        event_attributions=event_assessment.resolved,
+        event_mapping=event_assessment.event_mapping,
+        active_task_decision=active_task_decision,
+        unresolved_event_attributions=event_assessment.unresolved,
         task_reallocations=tuple(reallocation_actions),
+        receipt_identity_claims=tuple(inventory_claims),
         active_references=active_references,
         relationship_references=relationship_references,
         inventory_after=inventory_after,
@@ -1225,8 +1110,17 @@ def _plan_completed_receipt_reallocations(
     )
 
 
+def _raise_if_event_map_error(exc: LaunchError) -> None:
+    if exc.code == "TASKLEDGER_EVENT_MAP_INVALID":
+        raise exc
+
+
 def plan_mixed_layout_recovery(
     paths: TaskledgerStoragePaths,
+    *,
+    event_map_path: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> MixedLayoutRecoveryPlan:
     """Prove whether an unjournaled mixed ledger can be renamed without collisions."""
     from taskledger.storage.meta import read_storage_meta
@@ -1302,7 +1196,6 @@ def plan_mixed_layout_recovery(
                 code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
             )
         _assert_no_unmerged_git_paths(paths.workspace_root)
-        _assert_no_active_locks(paths)
         if completed_receipt:
             recovery_mode = "completed_receipt_reallocation"
             assert journal is not None
@@ -1311,7 +1204,11 @@ def plan_mixed_layout_recovery(
                 journal,
                 source_fingerprint=source_fingerprint,
                 source_fingerprints=source_fingerprints,
+                event_map_path=event_map_path,
+                active_task=active_task,
+                active_task_rebind_uuid=active_task_rebind_uuid,
             )
+        _assert_no_active_locks(paths)
         conflicts = inspect_task_identity_conflicts(paths)
         if conflicts:
             raise LaunchError(
@@ -1435,6 +1332,7 @@ def plan_mixed_layout_recovery(
         _assert_no_unmerged_git_paths(paths.workspace_root)
         _assert_no_active_locks(paths)
     except LaunchError as exc:
+        _raise_if_event_map_error(exc)
         blockers.append(_blocker(exc))
     except OSError as exc:
         blockers.append(

@@ -810,10 +810,23 @@ taskledger migrate recover --ledger-ref main --action apply --plan-id PLAN_ID --
 
 For validated schema-1 tombstone drift and proof-backed mixed numeric/UUID task
 layouts under layout 6, `migrate recover` without `--action` is read-only and prints
-the ledger plan. Review it, then apply with its `plan_id` and a reason. If sources
-change after review, the plan is refused and must be regenerated. Active mixed-recovery
-journals expose explicit `resume` and `rollback` actions. `migrate apply` does not
-bypass this reviewed recovery flow.
+the ledger plan. Unresolved event ownership remains blocked until reviewed with an
+event map. Generate a read-only template, complete the source-generation decisions,
+and use the same map for planning and apply:
+
+```bash
+taskledger migrate recover --ledger-ref main --write-event-map-template event-map.yaml
+taskledger migrate recover --ledger-ref main --event-map event-map.yaml --active-task clear
+taskledger migrate recover --ledger-ref main --event-map event-map.yaml --active-task clear --action apply --plan-id PLAN_ID --reason "Reviewed mixed-layout recovery"
+```
+
+An ambiguous active pointer requires either `--active-task clear` or
+`--active-task-rebind UUID`; Taskledger never infers its generation from the display
+ID. Apply recomputes the reviewed plan and creates and verifies a scoped tar backup
+before mutation. Historical event files remain byte-identical; reviewed attribution
+is recorded separately. If sources change after review, the plan is refused and must
+be regenerated. Active mixed-recovery journals expose explicit `resume` and
+`rollback` actions. `migrate apply` does not bypass this reviewed recovery flow.
 
 After migration to layout 6, verify health with:
 

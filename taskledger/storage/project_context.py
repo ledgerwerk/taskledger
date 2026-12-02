@@ -377,10 +377,10 @@ def require_mutable_project_context(start: Path) -> TaskledgerProjectContext:
     """Require a valid canonical project before any command may write state."""
     context = load_project_context(start, require_initialized=False)
     if context.paths.storage_meta_path.exists():
-        from taskledger.storage.migrations import reconcile_storage_layout
+        from taskledger.storage.migrations import reconcile_storage_layout_for_mutation
 
-        reconciliation = reconcile_storage_layout(start)
-        if reconciliation.changed:
+        changed = reconcile_storage_layout_for_mutation(context)
+        if changed:
             context = load_project_context(start, require_initialized=False)
 
     from taskledger.storage.index_cache import ensure_indexes_cache_for_mutation

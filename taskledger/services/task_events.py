@@ -56,7 +56,16 @@ def append_task_event(
         try:
             identity = task_identity_for_ref(paths, task_id)
         except LaunchError:
-            pass
+            from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
+            from taskledger.storage.meta import read_storage_meta
+
+            storage_meta = read_storage_meta(workspace_root)
+            if (
+                storage_meta is not None
+                and storage_meta.storage_layout_version
+                >= TASKLEDGER_STORAGE_LAYOUT_VERSION
+            ):
+                raise
         else:
             event_task_id = identity.task_id
             event_task_uuid = str(identity.task_uuid)

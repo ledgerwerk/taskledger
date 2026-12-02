@@ -1701,7 +1701,9 @@ def test_recovery_repairs_dangling_active_task_orphan_lock_and_partial_allocatio
     assert load_active_task_state(workspace) is None
     events = load_events(paths.events_dir)
     assert any(
-        event.event == "repair.active_task_cleared" and event.task_id == task.id
+        event.event == "repair.active_task_cleared"
+        and event.task_id == "*"
+        and event.data.get("task_id") == task.id
         for event in events
     )
     assert read_lock(lock_path) is not None

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from taskledger.storage.paths import TaskledgerStoragePaths
+    from taskledger.storage.project_context import TaskledgerProjectContext
 
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
@@ -156,7 +157,12 @@ def _task_directory_recovery_context(
 
 
 def plan_task_directory_recovery(
-    workspace_root: Path, *, ledger_ref: str | None = None
+    workspace_root: Path,
+    *,
+    ledger_ref: str | None = None,
+    event_map: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
     """Return the read-only recovery plan for one canonical ledger."""
     from taskledger.storage.task_layout import inspect_ledger_task_directory_layout
@@ -165,9 +171,28 @@ def plan_task_directory_recovery(
         workspace_root, ledger_ref
     )
     inspection = inspect_ledger_task_directory_layout(
-        paths, declared_version=declared_version
+        paths,
+        declared_version=declared_version,
+        event_map_path=event_map,
+        active_task=active_task,
+        active_task_rebind_uuid=active_task_rebind_uuid,
     )
     plan = inspection.recovery_plan
+    if event_map is not None and (
+        plan is None or plan.get("recovery_mode") != "completed_receipt_reallocation"
+    ):
+        raise LaunchError(
+            "--event-map is supported only for completed-receipt mixed recovery.",
+            code="TASKLEDGER_EVENT_MAP_INVALID",
+        )
+    if (active_task is not None or active_task_rebind_uuid is not None) and (
+        plan is None or plan.get("recovery_mode") != "completed_receipt_reallocation"
+    ):
+        raise LaunchError(
+            "Active-task decisions are supported only for completed-receipt "
+            "mixed recovery.",
+            code="TASKLEDGER_ACTIVE_TASK_DECISION_INVALID",
+        )
     if plan is None:
         return {
             "kind": "task_directory_recovery_plan",
@@ -194,6 +219,55 @@ def plan_task_directory_recovery(
     }
 
 
+def write_task_directory_event_map_template(
+    workspace_root: Path,
+    output_path: Path,
+    *,
+    ledger_ref: str | None = None,
+) -> dict[str, object]:
+    from taskledger.storage.event_map import (
+        render_event_map_template,
+        write_event_map_template,
+    )
+
+    paths, _declared_version = _task_directory_recovery_context(
+        workspace_root, ledger_ref
+    )
+    plan = plan_task_directory_recovery(workspace_root, ledger_ref=paths.ledger_ref)
+    if plan.get("recovery_mode") != "completed_receipt_reallocation":
+        raise LaunchError(
+            "An event-map template requires completed-receipt mixed recovery.",
+            code="TASKLEDGER_EVENT_MAP_INVALID",
+        )
+    unresolved = plan.get("unresolved_event_attributions")
+    if not isinstance(unresolved, list) or not all(
+        isinstance(item, dict) for item in unresolved
+    ):
+        raise LaunchError("Recovery plan has invalid unresolved event details.")
+    ledger_root = paths.ledger_dir.resolve()
+    template_path = output_path.resolve(strict=False)
+    if template_path == ledger_root or ledger_root in template_path.parents:
+        raise LaunchError(
+            "Event-map templates must be written outside the selected ledger data."
+        )
+    contents = render_event_map_template(
+        paths.ledger_ref,
+        [item for item in unresolved if isinstance(item, dict)],
+    )
+    write_event_map_template(output_path, contents)
+    return {
+        "kind": "task_event_map_template",
+        "ledger_ref": paths.ledger_ref,
+        "plan_id": plan.get("plan_id"),
+        "path": str(output_path),
+        "event_ids": [
+            str(item["event_id"])
+            for item in unresolved
+            if isinstance(item, dict) and item.get("event_id") is not None
+        ],
+    }
+
+
 def recover_task_directory_layout(
     workspace_root: Path,
     *,
@@ -201,17 +275,39 @@ def recover_task_directory_layout(
     plan_id: str,
     reason: str,
     ledger_ref: str | None = None,
+    event_map: Path | None = None,
+    active_task: str | None = None,
+    active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
     """Apply, resume, or roll back one reviewed task-directory recovery plan."""
     if action not in {"apply", "resume", "rollback"}:
         raise LaunchError(f"Unsupported task-directory recovery action: {action}.")
     if not reason.strip():
         raise LaunchError("Task-directory recovery requires a non-empty reason.")
+    if event_map is not None and action != "apply":
+        raise LaunchError(
+            "--event-map may only be used while planning or applying recovery.",
+            code="TASKLEDGER_EVENT_MAP_INVALID",
+        )
+    if (active_task is not None or active_task_rebind_uuid is not None) and (
+        action != "apply"
+    ):
+        raise LaunchError(
+            "Active-task decisions may only be used while planning or applying "
+            "recovery.",
+            code="TASKLEDGER_ACTIVE_TASK_DECISION_INVALID",
+        )
 
     paths, _declared_version = _task_directory_recovery_context(
         workspace_root, ledger_ref
     )
-    plan = plan_task_directory_recovery(workspace_root, ledger_ref=paths.ledger_ref)
+    plan = plan_task_directory_recovery(
+        workspace_root,
+        ledger_ref=paths.ledger_ref,
+        event_map=event_map,
+        active_task=active_task,
+        active_task_rebind_uuid=active_task_rebind_uuid,
+    )
     current_plan_id = plan.get("plan_id")
     if current_plan_id != plan_id:
         raise LaunchError(
@@ -246,12 +342,21 @@ def recover_task_directory_layout(
             rollback_mixed_layout_recovery,
         )
 
-        recover = {
-            "apply": apply_mixed_layout_recovery,
-            "resume": resume_mixed_layout_recovery,
-            "rollback": rollback_mixed_layout_recovery,
-        }[action]
-        result = recover(paths, plan_id=plan_id, reason=reason)
+        if action == "apply":
+            result = apply_mixed_layout_recovery(
+                paths,
+                plan_id=plan_id,
+                reason=reason,
+                event_map_path=event_map,
+                active_task=active_task,
+                active_task_rebind_uuid=active_task_rebind_uuid,
+            )
+        else:
+            recover = {
+                "resume": resume_mixed_layout_recovery,
+                "rollback": rollback_mixed_layout_recovery,
+            }[action]
+            result = recover(paths, plan_id=plan_id, reason=reason)
     elif recovery_kind == "legacy_tombstone_canonicalization" and action == "apply":
         from taskledger.storage.task_identity import canonicalize_legacy_tombstones
 
@@ -311,6 +416,115 @@ def _write_migration_metadata(
     )
     write_storage_meta(workspace_root, updated)
     return updated
+
+
+def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> bool:
+    """Reconcile global upgrades or only the selected current-layout ledger."""
+    from taskledger.storage.meta import read_storage_meta
+
+    meta = read_storage_meta(context.project_root)
+    if meta is None:
+        raise LaunchError(
+            "Missing storage metadata; cannot reconcile Taskledger layout.",
+            code="TASKLEDGER_STORAGE_MIGRATION_INCOMPLETE",
+        )
+    if meta.storage_layout_version != TASKLEDGER_STORAGE_LAYOUT_VERSION:
+        return reconcile_storage_layout(context.project_root).changed
+
+    from taskledger.storage.task_layout import inspect_ledger_task_directory_layout
+    from taskledger.storage.workspace_paths import taskledger_paths_from_context
+
+    paths = taskledger_paths_from_context(context)
+    before = inspect_ledger_task_directory_layout(
+        paths, declared_version=meta.storage_layout_version
+    )
+    if not before.repairable:
+        raise LaunchError(
+            f"Taskledger storage layout for selected ledger {paths.ledger_ref!r} "
+            "requires explicit recovery.",
+            code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+            details={
+                "ledger_ref": paths.ledger_ref,
+                "internal_layout": before.to_dict(),
+            },
+        )
+    if before.is_current:
+        return False
+
+    if before.kind == "mixed":
+        recovery_plan = before.recovery_plan
+        if (
+            not isinstance(recovery_plan, dict)
+            or recovery_plan.get("apply_safe") is not True
+        ):
+            raise LaunchError(
+                f"Taskledger storage layout for selected ledger {paths.ledger_ref!r} "
+                "requires explicit recovery.",
+                code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                details={
+                    "ledger_ref": paths.ledger_ref,
+                    "internal_layout": before.to_dict(),
+                },
+            )
+        if recovery_plan.get("recovery_mode") == "completed_receipt_reallocation":
+            raise LaunchError(
+                "Completed-receipt identity reallocation requires explicit reviewed "
+                "recovery.",
+                code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                details={
+                    "ledger_ref": paths.ledger_ref,
+                    "plan_id": recovery_plan.get("plan_id"),
+                    "internal_layout": before.to_dict(),
+                },
+                remediation=[
+                    "Run `taskledger migrate recover` and review the plan",
+                    "Apply only the reviewed plan ID with an explicit reason",
+                ],
+            )
+        plan_id = recovery_plan.get("plan_id")
+        if not isinstance(plan_id, str):
+            raise LaunchError(
+                f"Taskledger storage layout for selected ledger {paths.ledger_ref!r} "
+                "has no valid recovery plan.",
+                code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
+                details={"ledger_ref": paths.ledger_ref},
+            )
+        from taskledger.storage.mixed_layout_journal import (
+            apply_mixed_layout_recovery,
+        )
+
+        apply_mixed_layout_recovery(
+            paths,
+            plan_id=plan_id,
+            reason="Automatic selected-ledger storage layout reconciliation.",
+        )
+    else:
+        from taskledger.storage.task_directory_migration import (
+            _migrate_v5_task_directories_for_paths,
+        )
+
+        _migrate_v5_task_directories_for_paths(paths)
+
+    after = inspect_ledger_task_directory_layout(
+        paths, declared_version=meta.storage_layout_version
+    )
+    if not after.is_current:
+        code = (
+            "TASKLEDGER_STORAGE_MIGRATION_INCOMPLETE"
+            if after.repairable
+            else "TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED"
+        )
+        raise LaunchError(
+            f"Storage layout reconciliation did not converge for selected ledger "
+            f"{paths.ledger_ref!r}.",
+            code=code,
+            details={
+                "ledger_ref": paths.ledger_ref,
+                "internal_layout": after.to_dict(),
+            },
+        )
+    _write_migration_metadata(context.project_root, meta, meta.storage_layout_version)
+    return True
 
 
 def reconcile_storage_layout(
