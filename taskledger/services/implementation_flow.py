@@ -28,6 +28,8 @@ from taskledger.services.run_store import (
 )
 from taskledger.services.task_collections import (
     _require_todos_complete_for_implementation_finish,
+    append_todo_evidence_ref,
+    resolve_evidence_todo,
 )
 from taskledger.services.task_events import append_task_event as _append_event
 from taskledger.services.task_policy import cli_error as _cli_error
@@ -419,6 +421,7 @@ def run_implementation_command(
     *,
     argv: tuple[str, ...],
     command_cwd: Path | None = None,
+    todo_id: str | None = None,
 ) -> dict[str, object]:
     from taskledger.services.agent_logging import record_managed_shell_command
 
@@ -432,6 +435,8 @@ def run_implementation_command(
         task_ref,
         action="record implementation commands",
     )
+
+    focused_todo = resolve_evidence_todo(workspace_root, task.id, todo_id)
     execution_cwd = (command_cwd or workspace_root).expanduser().resolve()
     completed = command_runner.run_managed_command(
         argv,
@@ -488,6 +493,10 @@ def run_implementation_command(
         workspace_snapshot_format=SNAPSHOT_FORMAT,
         artifact_refs=((artifact_ref,) if artifact_ref else ()),
     )
+    if focused_todo is not None:
+        append_todo_evidence_ref(
+            workspace_root, task.id, focused_todo.id, check_id=check.check_id
+        )
     return {
         "kind": "implementation_check",
         "task_id": check.task_id,

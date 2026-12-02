@@ -93,6 +93,7 @@ from taskledger.errors import (
 - `list_file_links`
 - `refresh_file_baseline`
 - `add_todo`
+- `start_todo`
 - `set_todo_done`
 - `show_todo`
 - `todo_status`

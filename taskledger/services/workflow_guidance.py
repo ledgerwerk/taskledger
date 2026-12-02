@@ -92,6 +92,10 @@ Use this editable plan-input contract:
 - Acceptance criteria use `text`, not `description`.
   `description` is only a compatibility alias.
 - Todos use `text` plus optional `mandatory`, `validation_hint`, and `worker_step`.
+- Each todo should name one independently completable outcome, not a feature list.
+- Give each todo an executable validation command or a precise inspection statement.
+- Map todos to acceptance criteria with `criterion_refs` where useful.
+- Reserve broad suite, lint, and manual smoke checks for a final integration todo.
 - Put file references in plan-level `files:` or in todo text.
   Todo-level `files:` is not captured.
 - Keep enough Markdown body content for the implementer handoff.

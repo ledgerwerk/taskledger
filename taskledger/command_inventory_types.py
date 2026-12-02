@@ -74,6 +74,7 @@ AGENT_GOLDEN_PATH_COMMANDS: tuple[str, ...] = (
     "question answers",
     "todo next",
     "todo show",
+    "todo start",
     "todo done",
     "todo status",
     "implement start",

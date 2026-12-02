@@ -99,6 +99,8 @@ def _todo_payload(todo: object) -> dict[str, object]:
     }
     if todo.validation_hint:
         payload["validation_hint"] = todo.validation_hint
+    if todo.criterion_refs:
+        payload["criterion_refs"] = list(todo.criterion_refs)
     if todo.worker_step_id:
         payload["worker_step"] = todo.worker_step_id
     return payload

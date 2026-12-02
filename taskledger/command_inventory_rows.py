@@ -192,6 +192,8 @@ COMMAND_ROWS = (
     _row("implement deviation", AGENT, WRITE, SUPPORT, IMPLEMENTATION),
     _row("implement artifact", AGENT, WRITE, SUPPORT, IMPLEMENTATION),
     _row("todo add", AGENT, WRITE, PRIMARY, IMPLEMENTATION),
+    _row("todo start", AGENT, WRITE, PRIMARY, IMPLEMENTATION,
+         tier=CRITICAL, target=RESOURCE),
     _row("todo done", AGENT, WRITE, PRIMARY, IMPLEMENTATION,
          tier=CRITICAL, target=RESOURCE),
     _row("todo undone", AGENT, WRITE, SUPPORT, IMPLEMENTATION),

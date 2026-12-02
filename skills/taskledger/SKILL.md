@@ -38,7 +38,7 @@ next-action | context | can
 config list | config get | config set
 plan start -> plan guidance -> plan template -> plan check -> plan upsert -> plan lint -> plan accept
 question add | question add-many | question answer | question answer-many | question status | question answers
-todo next | todo show | todo done | todo status
+todo next | todo show | todo start | todo done | todo status
 implement start | implement resume | implement change | implement scan-changes | implement finish
 validate start | validate resume | validate status | validate command | validate check | validate finish
 review record
@@ -323,6 +323,20 @@ taskledger task follow-up PARENT_REF "Short delta title" --description "..." --a
 
 Then run the normal compact lifecycle on the follow-up task. Keep the plan small, but preserve approval, implementation evidence, and validation evidence.
 
+### Whole-task continuation rule
+
+When the user requests completion of the whole approved task, treat actionable
+`next-action` steps as non-terminal. Do not return a final response merely because
+a patch or test batch succeeded. Work on one focused todo at a time, record its
+changes and checks, and explicitly mark it done with evidence only when fully
+satisfied. Otherwise continue the same todo. After completion, inspect
+`taskledger --json next-action` and continue while `execution.continuation_required`
+is true. Do not switch to a different active todo without an explicit transition.
+
+Stop for a terminal task, required user input or approval, an external or manual
+blocker, another actor's lock, an unrecoverable tool or environment failure, or an
+explicit user stop request. Focus on one todo is not one todo per chat response.
+
 ## Compact implementation loop
 
 For routine same-session implementation, prefer the next action and the single
@@ -332,8 +346,9 @@ next todo over a broad generated context read:
 taskledger --json next-action
 taskledger --json todo next
 taskledger todo show todo-0003
+taskledger todo start todo-0003
 # implement only that todo
-pytest tests/...
+taskledger implement command -- pytest tests/...
 taskledger todo done todo-0003 --evidence "pytest tests/... passed"
 taskledger --json next-action
 ```

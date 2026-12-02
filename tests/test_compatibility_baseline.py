@@ -17,10 +17,11 @@ def test_v0_7_8_commands_are_partitioned_by_v0_8_disposition() -> None:
         "migrate journal",
         "migrate journal status",
         "migrate journal recover",
+        "todo start",
     }
     historical_paths = (set(COMMAND_METADATA) - new_paths) | set(COMMAND_DISPOSITIONS)
 
-    assert len(COMMAND_METADATA) == 201
+    assert len(COMMAND_METADATA) == 202
     assert len(historical_paths) == 207
     assert len({command.split()[0] for command in historical_paths}) == 47
     assert _digest(list(historical_paths)) == (
@@ -54,6 +55,8 @@ def test_v0_8_public_api_exports_are_frozen_after_removal() -> None:
             importlib.import_module(f"taskledger.api.{module_name}"), "__all__", []
         )
     ]
+    assert "tasks.start_todo" in exports
+    exports.remove("tasks.start_todo")
 
     assert len(api.__all__) == 14
     assert len(exports) == 151

@@ -199,6 +199,38 @@ def _run_lint_rules(plan: PlanRecord, strict: bool) -> list[PlanLintIssue]:
                 )
             )
 
+    for index, todo in enumerate(plan.todos):
+        text = todo.text.strip()
+        if (
+            len(text) > 180
+            or text.count(",") >= 3
+            or len(re.findall(r"\band\b", text, re.IGNORECASE)) >= 3
+        ):
+            issues.append(
+                PlanLintIssue(
+                    severity="warning",
+                    code="todo_too_broad",
+                    location=f"plan.todos[{index}]",
+                    message="Todo may combine independent outcomes.",
+                    hint="Split independent behaviors into separate todos.",
+                )
+            )
+        hint = (todo.validation_hint or "").strip()
+        if hint and re.fullmatch(
+            r"(?:run|check|verify)\s+[\w\s,/-]+(?:tests?|checks?)\.?",
+            hint,
+            re.IGNORECASE,
+        ):
+            issues.append(
+                PlanLintIssue(
+                    severity="warning",
+                    code="todo_validation_hint_vague",
+                    location=f"plan.todos[{index}].validation_hint",
+                    message="Validation hint lacks a specific command or inspection.",
+                    hint="Use an executable command or precise inspection.",
+                )
+            )
+
     # 5. placeholder checks
     issues.extend(_placeholder_issues("plan.goal", goal, strict))
     issues.extend(_placeholder_issues("plan.body", plan.body, strict))

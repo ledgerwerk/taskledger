@@ -147,6 +147,7 @@ class TaskTodo:
     source_question_ids: tuple[str, ...] = field(default_factory=tuple)
     validation_hint: str | None = None
     worker_step_id: str | None = None
+    criterion_refs: tuple[str, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -179,6 +180,8 @@ class TaskTodo:
         }
         if self.worker_step_id is not None:
             payload["worker_step_id"] = self.worker_step_id
+        if self.criterion_refs:
+            payload["criterion_refs"] = list(self.criterion_refs)
         return payload
 
     @classmethod
@@ -246,6 +249,7 @@ class TaskTodo:
             source_question_ids=_string_tuple(data.get("source_question_ids")),
             validation_hint=_optional_string(data.get("validation_hint")),
             worker_step_id=_optional_string(data.get("worker_step_id")),
+            criterion_refs=_string_tuple(data.get("criterion_refs")),
         )
 
 

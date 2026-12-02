@@ -37,7 +37,7 @@ from taskledger.command_inventory_rows import build_command_metadata
 def test_registry_preserves_all_command_spec_values_and_order() -> None:
     encoded = json.dumps(COMMAND_METADATA, separators=(",", ":")).encode()
     assert hashlib.sha256(encoded).hexdigest() == (
-        "d5dfdb6526d76727a18f2728afc9b367a4e3e8bb89b81e483a512d5b44460eb5"
+        "4fd75e1d539905d7750fb3f320e7771d5567fd0aba8a3de5dc3dcdd0707ec152"
     )
 
 
@@ -162,12 +162,12 @@ def test_all_commands_have_ledger_effect() -> None:
 
 def test_critical_tier_count_under_26() -> None:
     critical = [k for k, v in COMMAND_METADATA.items() if v.tier == TIER_CRITICAL]
-    assert len(critical) <= 29, f"Too many critical: {len(critical)}"
+    assert len(critical) <= 30, f"Too many critical: {len(critical)}"
 
 
 def test_agent_golden_path_is_explicit_and_budgeted() -> None:
     """The normal agent path should stay much smaller than all stable commands."""
-    assert len(AGENT_GOLDEN_PATH_COMMANDS) <= 46
+    assert len(AGENT_GOLDEN_PATH_COMMANDS) <= 47
     assert len(AGENT_GOLDEN_PATH_COMMANDS) == len(set(AGENT_GOLDEN_PATH_COMMANDS))
     assert set(AGENT_GOLDEN_PATH_COMMANDS) <= set(COMMAND_METADATA)
 

@@ -159,6 +159,14 @@ def test_docs_define_agent_golden_path_and_advanced_surfaces() -> None:
     assert "`search`, `grep`, `symbols`, `deps`" in compatibility
 
 
+def test_skill_requires_whole_task_continuation() -> None:
+    skill = (ROOT / "skills" / "taskledger" / "SKILL.md").read_text(encoding="utf-8")
+    assert "Whole-task continuation rule" in skill
+    assert "execution.continuation_required" in skill
+    assert "taskledger todo start todo-0003" in skill
+    assert "not one todo per chat response" in skill
+
+
 def test_skill_has_single_repair_warning() -> None:
     skill = (ROOT / "skills" / "taskledger" / "SKILL.md").read_text(encoding="utf-8")
     assert skill.count("Do not use repair commands") == 1

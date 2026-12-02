@@ -34,6 +34,10 @@ from taskledger.services.run_store import (
     _require_run,
     _require_running_run,
 )
+from taskledger.services.task_collections import (
+    append_todo_evidence_ref,
+    resolve_evidence_todo,
+)
 from taskledger.services.task_events import append_task_event as _append_event
 from taskledger.services.task_policy import cli_error as _cli_error
 from taskledger.services.task_policy import enforce_decision as _enforce_decision
@@ -108,6 +112,7 @@ def add_change(
     after_hash: str | None = None,
     exit_code: int | None = None,
     artifact_refs: tuple[str, ...] = (),
+    todo_id: str | None = None,
 ) -> CodeChangeRecord:
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="record changes on")
@@ -125,6 +130,8 @@ def add_change(
             action="record code changes",
         )
     )
+
+    focused_todo = resolve_evidence_todo(workspace_root, task.id, todo_id)
     change = CodeChangeRecord(
         change_id=next_project_id(
             "change",
@@ -160,6 +167,10 @@ def add_change(
             updated_at=utc_now_iso(),
         ),
     )
+    if focused_todo is not None:
+        append_todo_evidence_ref(
+            workspace_root, task.id, focused_todo.id, change_id=change.change_id
+        )
     _append_event(
         workspace_root,
         task.id,

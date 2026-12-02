@@ -6,9 +6,11 @@ import typer
 
 from taskledger.api.tasks import (
     add_todo,
+    next_action,
     next_todo,
     set_todo_done,
     show_todo,
+    start_todo,
     todo_status,
 )
 from taskledger.cli_common import (
@@ -22,6 +24,7 @@ from taskledger.cli_common import (
 from taskledger.errors import LaunchError
 from taskledger.services.actors import resolve_effective_identity
 from taskledger.storage.task_store import (
+    list_checks,
     load_active_locks,
     load_todos,
 )
@@ -97,7 +100,51 @@ def _next_todo_or_finish_command(progress: dict[str, object]) -> str:
     return "taskledger implement finish --summary SUMMARY"
 
 
+def _evidence_lines(todo: Any, checks: dict[str, Any]) -> list[str]:
+    if not todo.change_refs and not todo.command_refs:
+        return []
+    passing = sum(
+        checks[ref].status == "passed" for ref in todo.command_refs if ref in checks
+    )
+    return [
+        (
+            f"    changes={len(todo.change_refs)} "
+            f"checks={len(todo.command_refs)} passing={passing}"
+        )
+    ]
+
+
+def _start_command(
+    ctx: typer.Context,
+    todo_id: Annotated[str, typer.Argument(...)],
+    task_ref: TaskOption = None,
+) -> None:
+    state = cli_state_from_context(ctx)
+    try:
+        task = resolve_cli_task(state.cwd, task_ref)
+        task = start_todo(state.cwd, task.id, todo_id)
+    except LaunchError as exc:
+        emit_error(ctx, exc)
+        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+    todo = next(
+        item for item in task.todos if item.status == "active" and not item.done
+    )
+    command = f"taskledger context --for implementer --todo {todo.id} --format markdown"
+    emit_payload(
+        ctx,
+        {
+            "kind": "todo_started",
+            "task_id": task.id,
+            "todo": todo.to_dict(),
+            "context_command": command,
+        },
+        human=f"started {todo.id} on {task.id}\nContext: {command}",
+    )
+
+
 def register_todo_commands(app: typer.Typer) -> None:
+    app.command("start")(_start_command)
+
     @app.command("add")
     def add_command(
         ctx: typer.Context,
@@ -182,6 +229,7 @@ def register_todo_commands(app: typer.Typer) -> None:
         ctx: typer.Context,
         todo_id: Annotated[str, typer.Argument(...)],
         evidence: Annotated[str | None, typer.Option("--evidence")] = None,
+        from_check: Annotated[str | None, typer.Option("--from-check")] = None,
         artifact: Annotated[list[str] | None, typer.Option("--artifact")] = None,
         change: Annotated[list[str] | None, typer.Option("--change")] = None,
         task_ref: TaskOption = None,
@@ -192,6 +240,7 @@ def register_todo_commands(app: typer.Typer) -> None:
             todo_id,
             done=True,
             evidence=evidence,
+            from_check=from_check,
             artifacts=tuple(artifact or ()),
             changes=tuple(change or ()),
         )
@@ -220,6 +269,22 @@ def register_todo_commands(app: typer.Typer) -> None:
         todo = payload["todo"]
         assert isinstance(todo, dict)
         lines = [f"{todo['id']}  {_todo_status_label(todo)}", *_todo_detail_lines(todo)]
+        evidence_summary = cast(dict[str, object], payload["evidence_summary"])
+        latest = evidence_summary["latest_check"]
+        lines.extend(
+            [
+                "",
+                "Evidence readiness:",
+                f"  changes: {evidence_summary['changes']}",
+                (
+                    f"  checks: {evidence_summary['checks']} "
+                    f"({evidence_summary['passing_checks']} passing)"
+                ),
+                f"  artifacts: {evidence_summary['artifacts']}",
+            ]
+        )
+        if isinstance(latest, dict):
+            lines.append(f"  latest: {latest['check_id']} ({latest['status']})")
         emit_payload(ctx, payload, human="\n".join(lines))
 
     @app.command("status")
@@ -242,9 +307,11 @@ def register_todo_commands(app: typer.Typer) -> None:
         lines = [f"TODOS {payload['task_id']}  {done}/{total} done"]
 
         todos = load_todos(state.cwd, task.id).todos
+        checks = {check.check_id: check for check in list_checks(state.cwd, task.id)}
         for todo in todos:
             status_mark = "[x]" if todo.done else "[ ]"
             lines.append(f"{status_mark} {todo.id}  {todo.text}")
+            lines.extend(_evidence_lines(todo, checks))
 
         if can_finish:
             lines.append("\nFinish: Ready to implement finish.")
@@ -288,6 +355,7 @@ def _emit_todo_update(
     *,
     done: bool,
     evidence: str | None = None,
+    from_check: str | None = None,
     artifacts: tuple[str, ...] = (),
     changes: tuple[str, ...] = (),
 ) -> None:
@@ -302,11 +370,18 @@ def _emit_todo_update(
             task.id,
             todo_id,
             done=done,
+            from_check=from_check,
             evidence=evidence,
             artifacts=artifacts,
             changes=changes,
             actor=current_actor,
             harness=current_harness,
+        )
+        next_step = next_action(
+            state.cwd,
+            task.id,
+            current_actor=current_actor,
+            current_harness=current_harness,
         )
     except LaunchError as exc:
         emit_error(ctx, exc)
@@ -314,6 +389,12 @@ def _emit_todo_update(
     updated_todo = next((t for t in task.todos if t.id == todo_id), None)
     progress = _todo_progress_from_task(task)
     next_command = _next_todo_or_finish_command(progress)
+    item = next_step.get("next_item")
+    if done and next_step.get("action") == "todo-work" and isinstance(item, dict):
+        next_id = item.get("id")
+        if isinstance(next_id, str):
+            operation = "show" if item.get("status") == "active" else "start"
+            next_command = f"taskledger todo {operation} {next_id}"
     compact: dict[str, object] = {
         "kind": "todo_update",
         "todo_id": todo_id,
@@ -324,6 +405,8 @@ def _emit_todo_update(
         "artifact_refs_added": len(artifacts or ()),
         "change_refs_added": len(changes or ()),
         "progress": progress,
+        "execution": next_step.get("execution"),
+        "next_item": next_step.get("next_item"),
         "next_command": next_command,
     }
     label = "done" if done else "undone"

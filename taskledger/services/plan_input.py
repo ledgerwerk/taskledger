@@ -41,7 +41,15 @@ __all__ = [
 
 CRITERION_KEYS = frozenset({"id", "text", "description", "mandatory"})
 TODO_KEYS = frozenset(
-    {"id", "id_hint", "text", "mandatory", "validation_hint", "worker_step"}
+    {
+        "id",
+        "id_hint",
+        "text",
+        "mandatory",
+        "validation_hint",
+        "worker_step",
+        "criterion_refs",
+    }
 )
 
 Severity = Literal["error", "warning"]
@@ -148,6 +156,18 @@ def parse_plan_input(
     parsed_criteria = _criteria_from_input(front_matter, criteria, strict, issues)
     pipeline = load_worker_pipeline_config(workspace_root)
     parsed_todos = _todos_from_input(front_matter, pipeline, strict, issues)
+    criterion_ids = {criterion.id for criterion in parsed_criteria}
+    for index, todo in enumerate(parsed_todos):
+        unknown = set(todo.criterion_refs) - criterion_ids
+        if unknown:
+            issues.append(
+                _field_error(
+                    "unknown_todo_criterion_ref",
+                    f"todos[{index}].criterion_refs",
+                    f"Unknown criterion refs: {', '.join(sorted(unknown))}.",
+                    "Use IDs from acceptance_criteria.",
+                )
+            )
     return ParsedPlanInput(
         front_matter=front_matter,
         body=plan_body,
@@ -527,6 +547,14 @@ def _todos_from_input(
                 )
             )
             continue
+        refs = item.get("criterion_refs", [])
+        if not isinstance(refs, list) or not all(
+            isinstance(ref, str) and ref.strip() for ref in refs
+        ):
+            raise PlanInputError(
+                f"Plan todos[{index - 1}].criterion_refs must be a list of "
+                "non-empty strings."
+            )
         worker_step_id = _todo_worker_step_id(item, index, pipeline, strict, issues)
         items.append(
             TaskTodo(
@@ -538,6 +566,7 @@ def _todos_from_input(
                 source="plan",
                 validation_hint=_optional_value(item.get("validation_hint")),
                 worker_step_id=worker_step_id,
+                criterion_refs=tuple(ref.strip() for ref in refs),
             )
         )
     return tuple(items)

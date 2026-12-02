@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, cast
 
 import typer
@@ -32,8 +33,9 @@ from taskledger.cli_common import (
     resolve_cli_actor_harness,
     resolve_cli_task,
 )
+from taskledger.cli_todo import _evidence_lines
 from taskledger.errors import LaunchError
-from taskledger.storage.task_store import load_todos
+from taskledger.storage.task_store import list_checks, load_todos
 
 
 def start_command(
@@ -246,6 +248,25 @@ def log_command(
     emit_payload(ctx, run.to_dict(), human=f"logged implementation {run.run_id}")
 
 
+def _inferred_focus_warning(
+    root: Path, task_id: str, todo_id: str | None
+) -> str | None:
+    if todo_id is not None:
+        return None
+    todos = load_todos(root, task_id).todos
+    if any(todo.status == "active" and not todo.done for todo in todos):
+        return None
+    todo = next(
+        (todo for todo in todos if todo.status == "open" and not todo.done), None
+    )
+    if todo is None:
+        return None
+    return (
+        f"Evidence attributed to inferred todo {todo.id}; "
+        "use todo start for durable focus."
+    )
+
+
 def _emit_change_command(
     ctx: typer.Context,
     path: Annotated[str, typer.Option("--path")],
@@ -253,6 +274,7 @@ def _emit_change_command(
     summary: Annotated[str, typer.Option("--summary")] = "",
     command: Annotated[str | None, typer.Option("--command")] = None,
     git_diff_stat: Annotated[str | None, typer.Option("--git-diff-stat")] = None,
+    todo_id: str | None = None,
     task_ref: str | None = None,
 ) -> None:
     state = cli_state_from_context(ctx)
@@ -266,11 +288,18 @@ def _emit_change_command(
             summary=summary,
             command=command,
             git_diff_stat=git_diff_stat,
+            todo_id=todo_id,
         )
     except LaunchError as exc:
         emit_error(ctx, exc)
         raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    emit_payload(ctx, change.to_dict(), human=f"logged change {change.change_id}")
+    warning = _inferred_focus_warning(state.cwd, task.id, todo_id)
+    human = f"logged change {change.change_id}"
+    if warning:
+        human += f"\nWarning: {warning}"
+    emit_payload(
+        ctx, change.to_dict(), human=human, warnings=[warning] if warning else None
+    )
 
 
 def change_command(
@@ -280,9 +309,12 @@ def change_command(
     summary: Annotated[str, typer.Option("--summary")] = "",
     command: Annotated[str | None, typer.Option("--command")] = None,
     git_diff_stat: Annotated[str | None, typer.Option("--git-diff-stat")] = None,
+    todo_id: Annotated[str | None, typer.Option("--todo")] = None,
     task_ref: TaskOption = None,
 ) -> None:
-    _emit_change_command(ctx, path, kind, summary, command, git_diff_stat, task_ref)
+    _emit_change_command(
+        ctx, path, kind, summary, command, git_diff_stat, todo_id, task_ref
+    )
 
 
 def scan_changes_command(
@@ -309,6 +341,7 @@ def scan_changes_command(
 def command_command(
     ctx: typer.Context,
     allow_failure: Annotated[bool, typer.Option("--allow-failure")] = False,
+    todo_id: Annotated[str | None, typer.Option("--todo")] = None,
     task_ref: TaskOption = None,
 ) -> None:
     state = cli_state_from_context(ctx)
@@ -320,17 +353,21 @@ def command_command(
             resolve_cli_task(state.cwd, task_ref).id,
             argv=argv,
             command_cwd=state.managed_command_cwd,
+            todo_id=todo_id,
         ),
     )
     emit_managed_command_streams(ctx, payload)
     check_data: dict[str, object] = payload.get("check") or {}  # type: ignore[assignment]
+    warning = _inferred_focus_warning(state.cwd, str(payload["task_id"]), todo_id)
     emit_payload(
         ctx,
         payload,
         human=(
             f"recorded check {check_data.get('check_id', '?')}"
             f" exit={payload['exit_code']}"
+            + (f"\nWarning: {warning}" if warning else "")
         ),
+        warnings=[warning] if warning else None,
     )
     raw_exit_code = payload.get("exit_code", 0)
     if isinstance(raw_exit_code, int):
@@ -492,9 +529,11 @@ def checklist_command(
     lines = [f"TODO CHECKLIST: {done}/{total} done"]
 
     todos = load_todos(state.cwd, task.id).todos
+    checks = {check.check_id: check for check in list_checks(state.cwd, task.id)}
     for todo in todos:
         status_mark = "[x]" if todo.done else "[ ]"
         lines.append(f"{status_mark} {todo.id}  {todo.text}")
+        lines.extend(_evidence_lines(todo, checks))
 
     if can_finish:
         lines.append("\n✓ All todos done!")

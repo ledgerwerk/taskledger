@@ -298,6 +298,20 @@ def build_handoff_payload(
         )
 
     focus = _resolve_focus(workspace_root, task.id, request, todos, runs, changes)
+    if (
+        request.context_for == "implementer"
+        and request.scope == "task"
+        and task.status_stage == "implementing"
+    ):
+        focused = next(
+            (todo for todo in todos if todo.status == "active" and not todo.done), None
+        )
+        if focused is None:
+            focused = next((todo for todo in todos if not todo.done), None)
+        if focused is not None:
+            focus["todo_id"] = focused.id
+            focus["todo"] = focused.to_dict()
+            focus["source"] = "active" if focused.status == "active" else "inferred"
     open_questions = [item.to_dict() for item in questions if item.status == "open"]
     answered_questions = [
         item.to_dict() for item in questions if item.status == "answered"
@@ -424,6 +438,9 @@ def render_markdown_handoff(payload: dict[str, object]) -> str:
             _append_focused_todo(lines, payload.get("focus"))
             _append_other_todo_summary(lines, payload.get("todo_summary"))
         else:
+            focus = payload.get("focus")
+            if isinstance(focus, dict) and focus.get("todo"):
+                _append_focused_todo(lines, focus)
             _append_todos(lines, payload["todos"])
         _append_lock_and_runs(lines, payload)
         _append_required_commands(lines, payload.get("accepted_plan"))
@@ -676,6 +693,8 @@ def _append_focused_todo(lines: list[str], focus: object) -> None:
     lines.append(f"- id: {todo['id']}")
     lines.append(f"- text: {todo['text']}")
     lines.append(f"- status: {todo['status']}")
+    if focus.get("source"):
+        lines.append(f"- focus: {focus['source']}")
     if todo.get("validation_hint"):
         lines.append(f"- validation_hint: {todo['validation_hint']}")
     lines.append("")

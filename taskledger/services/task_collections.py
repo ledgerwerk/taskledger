@@ -53,6 +53,7 @@ from taskledger.services.task_policy import ensure_not_archived as _ensure_not_a
 from taskledger.services.task_queries import optional_run as _optional_run
 from taskledger.services.task_views import _task_with_sidecars
 from taskledger.storage.task_store import (
+    list_checks,
     list_introductions,
     load_requirements,
     resolve_introduction,
@@ -447,9 +448,6 @@ def add_todo(
         text=text.strip(),
         source=resolved_source,
         mandatory=mandatory,
-        active_at=utc_now_iso()
-        if lock is not None and lock.stage == "implementing"
-        else None,
     )
     updated = replace(
         task,
@@ -467,6 +465,103 @@ def add_todo(
     return updated
 
 
+def resolve_evidence_todo(
+    workspace_root: Path, task_ref: str, todo_id: str | None
+) -> TaskTodo | None:
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    active = next(
+        (todo for todo in task.todos if todo.status == "active" and not todo.done), None
+    )
+    if todo_id is not None:
+        normalized = _normalize_local_id(workspace_root, todo_id, "todo")
+        selected = next((todo for todo in task.todos if todo.id == normalized), None)
+        if selected is None:
+            raise _cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
+        if selected.done or selected.status not in {"open", "active"}:
+            raise _cli_error(f"Todo is not open: {todo_id}", EXIT_CODE_BAD_INPUT)
+        if active is not None and active.id != selected.id:
+            error = _cli_error(
+                "Another todo is active; complete it before switching focus.",
+                EXIT_CODE_BAD_INPUT,
+            )
+            error.taskledger_error_code = "TODO_FOCUS_MISMATCH"
+            raise error
+        return selected
+    return active or next(
+        (todo for todo in task.todos if todo.status == "open" and not todo.done), None
+    )
+
+
+def append_todo_evidence_ref(
+    workspace_root: Path,
+    task_ref: str,
+    todo_id: str,
+    *,
+    change_id: str | None = None,
+    check_id: str | None = None,
+) -> None:
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    todos = tuple(
+        replace(
+            todo,
+            change_refs=(*todo.change_refs, change_id)
+            if change_id
+            else todo.change_refs,
+            command_refs=(*todo.command_refs, check_id)
+            if check_id
+            else todo.command_refs,
+            updated_at=utc_now_iso(),
+        )
+        if todo.id == todo_id
+        else todo
+        for todo in task.todos
+    )
+    save_todos(workspace_root, TodoCollection(task_id=task.id, todos=todos))
+
+
+def start_todo(workspace_root: Path, task_ref: str, todo_id: str) -> TaskRecord:
+    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
+    _ensure_not_archived(task, operation="start todo on")
+    lock = _lock_for_mutation(workspace_root, task.id)
+    run = _optional_run(workspace_root, task, lock.run_id) if lock else None
+    if (
+        task.status_stage != "implementing"
+        or lock is None
+        or lock.stage != "implementing"
+        or task.latest_implementation_run != lock.run_id
+        or run is None
+        or run.run_type != "implementation"
+        or run.status != "running"
+    ):
+        raise _cli_error(
+            "Starting a todo requires an active implementation run.",
+            EXIT_CODE_BAD_INPUT,
+        )
+    normalized = _normalize_local_id(workspace_root, todo_id, "todo")
+    todo = next((item for item in task.todos if item.id == normalized), None)
+    if todo is None:
+        raise _cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
+    if todo.done or todo.status != "open":
+        raise _cli_error(f"Todo is not open: {todo.id}", EXIT_CODE_BAD_INPUT)
+    if any(item.status == "active" and not item.done for item in task.todos):
+        raise _cli_error("Another todo is already active.", EXIT_CODE_BAD_INPUT)
+    now = utc_now_iso()
+    updated = replace(
+        task,
+        todos=tuple(
+            replace(item, status="active", active_at=now, updated_at=now)
+            if item.id == todo.id
+            else item
+            for item in task.todos
+        ),
+        updated_at=now,
+    )
+    save_todos(workspace_root, TodoCollection(task_id=updated.id, todos=updated.todos))
+    save_task(workspace_root, updated)
+    _append_event(workspace_root, updated.id, "todo.started", {"todo_id": todo.id})
+    return updated
+
+
 def set_todo_done(
     workspace_root: Path,
     task_ref: str,
@@ -474,6 +569,7 @@ def set_todo_done(
     *,
     done: bool,
     evidence: str | None = None,
+    from_check: str | None = None,
     artifacts: tuple[str, ...] = (),
     changes: tuple[str, ...] = (),
     actor: ActorRef | None = None,
@@ -485,6 +581,24 @@ def set_todo_done(
     lock = _lock_for_mutation(workspace_root, task.id)
     resolved_actor = actor or _default_actor()
     _enforce_decision(todo_toggle_decision(task, lock, actor_role="user"))
+    if from_check is not None:
+        if not done:
+            raise _cli_error(
+                "A check can only be used when completing a todo.", EXIT_CODE_BAD_INPUT
+            )
+        check = next(
+            (
+                item
+                for item in list_checks(workspace_root, task.id)
+                if item.check_id == from_check
+            ),
+            None,
+        )
+        if check is None or check.status != "passed":
+            raise _cli_error(
+                "Completion check must be a passing check for this task.",
+                EXIT_CODE_BAD_INPUT,
+            )
     renew_implementation_lock = False
     if done and lock is not None and lock.stage == "implementing":
         from taskledger.services.lock_diagnostics import (
@@ -521,6 +635,9 @@ def set_todo_done(
             artifact_refs=(*todo.artifact_refs, *artifacts)
             if done
             else todo.artifact_refs,
+            command_refs=(*todo.command_refs, from_check)
+            if done and from_check and from_check not in todo.command_refs
+            else todo.command_refs,
             change_refs=(*todo.change_refs, *changes) if done else todo.change_refs,
         )
         if todo.id in {todo_id, normalized_todo_id}
@@ -540,6 +657,7 @@ def set_todo_done(
             "todo_id": todo_id,
             "done": done,
             "evidence": evidence,
+            "from_check": from_check,
             "artifacts": list(artifacts),
             "changes": list(changes),
         },
@@ -559,8 +677,21 @@ def show_todo(workspace_root: Path, task_ref: str, todo_id: str) -> dict[str, ob
     normalized_todo_id = _normalize_local_id(workspace_root, todo_id, "todo")
     for todo in task.todos:
         if todo.id == todo_id or todo.id == normalized_todo_id:
+            checks = [
+                check
+                for check in list_checks(workspace_root, task.id)
+                if check.check_id in todo.command_refs
+            ]
+            evidence_summary = {
+                "changes": len(todo.change_refs),
+                "checks": len(checks),
+                "passing_checks": sum(check.status == "passed" for check in checks),
+                "latest_check": checks[-1].to_dict() if checks else None,
+                "artifacts": len(todo.artifact_refs),
+            }
             return {
                 "kind": "task_todo",
+                "evidence_summary": evidence_summary,
                 "task_id": task.id,
                 "task_ref": global_ref_for_local_id(workspace_root, task.id),
                 "todo": {
@@ -618,6 +749,7 @@ def _build_todo_gate_report(
         and (
             not todo.mandatory
             or todo.active_at is not None
+            or todo.source == "implementer"
             or todo.source == "plan"
             or todo.source_plan_id is not None
         )

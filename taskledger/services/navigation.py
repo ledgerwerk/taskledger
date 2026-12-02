@@ -839,7 +839,73 @@ def _inactive_status_next_action(
     return "none", "The task is cancelled.", None, blockers, progress
 
 
+def _execution_disposition(payload: dict[str, object]) -> dict[str, object]:
+    action = str(payload.get("action", ""))
+    status = payload.get("status_stage")
+    lock = payload.get("lock_status")
+    classification = lock.get("classification") if isinstance(lock, dict) else None
+    terminal = action == "archived" or status in {"done", "cancelled"}
+    user_input = action in {"plan-approve", "question-answer", "validate-reconcile"}
+    foreign_lock = (
+        classification
+        in {
+            "active_other_actor",
+            "active_live_local_process",
+            "active_unverifiable_remote_or_unknown_process",
+        }
+        and action != "review-work"
+    )
+    actionable = action in {
+        "plan",
+        "plan-propose",
+        "plan-regenerate",
+        "implement",
+        "implement-restart",
+        "implement-resume",
+        "expired-lock-resume",
+        "todo-work",
+        "implement-finish",
+        "validate",
+        "validate-resume",
+        "expired-validation-lock-resume",
+        "validate-check",
+        "validate-finish",
+        "review-work",
+    }
+    blockers = payload.get("blocking")
+    if isinstance(blockers, list) and action in {
+        "implement",
+        "implement-restart",
+        "validate",
+    }:
+        actionable = actionable and not blockers
+    if action == "validate-check":
+        item = payload.get("next_item")
+        actionable = isinstance(item, dict) and item.get("kind") in {
+            "criterion",
+            "todo",
+        }
+    blocked = not terminal and not user_input and (foreign_lock or not actionable)
+    halt_reason = (
+        "terminal"
+        if terminal
+        else "user_input"
+        if user_input
+        else "external_blocker"
+        if blocked
+        else None
+    )
+    return {
+        "terminal": terminal,
+        "continuation_required": not terminal and not user_input and not blocked,
+        "requires_user_input": user_input and not terminal,
+        "blocked_external": blocked,
+        "halt_reason": halt_reason,
+    }
+
+
 def _finalize_next_action_payload(payload: dict[str, object]) -> dict[str, object]:
+    payload["execution"] = _execution_disposition(payload)
     if payload.get("action") == "plan-regenerate":
         payload.update(_planning_template_hints(from_answers=True))
     return payload

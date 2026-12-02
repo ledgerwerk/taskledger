@@ -18,6 +18,7 @@ from taskledger.services.task_collections import (
     remove_requirement,
     set_todo_done,
     show_todo,
+    start_todo,
     todo_status,
     waive_requirement,
 )
@@ -91,6 +92,7 @@ __all__ = [
     "show_active_task",
     "show_task",
     "show_todo",
+    "start_todo",
     "task_dossier",
     "todo_status",
     "unarchive_task",

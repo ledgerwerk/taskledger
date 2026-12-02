@@ -430,6 +430,7 @@ For an approved task with a non-implementation run still marked running,
 It should report a repair-oriented action and point to `taskledger doctor`.
 Truly cancelled tasks recover through
 `taskledger task uncancel --task TASK_REF --reason "..."`
+to a durable non-active stage rather than directly re-entering an active stage.
 
 ### Compact mutation output
 
@@ -462,7 +463,26 @@ For full task, run, or todo details after a mutation, use:
 - `taskledger next-action` for the next concrete step.
 - `taskledger todo next` for the next open todo.
 
-to a durable non-active stage rather than directly re-entering an active stage.
+Use `todo start TODO_ID` during implementation to establish a single durable
+focus. `implement change --todo TODO_ID` and `implement command --todo TODO_ID -- ...`
+accept an explicit focus; when omitted, they attach evidence to the active todo or
+the next open todo. A conflicting explicit todo is rejected. `todo show` reports
+owned evidence, and `todo done TODO_ID --from-check CHECK_ID` accepts a passing
+check as completion evidence. Completion remains explicit and never follows merely
+from a passing check.
+
+The `next-action` result includes an additive `execution` object with `terminal`,
+`continuation_required`, `requires_user_input`, `blocked_external`, and
+`halt_reason`. These are advisory signals and do not replace lifecycle gates.
+
+For Pi launchers that can provide stable execution identity, export
+`TASKLEDGER_HARNESS=pi`, `TASKLEDGER_SESSION_ID` with the Pi session ID, and
+`TASKLEDGER_OWNER_PID` with the long-lived harness process PID. The owner PID
+must identify the harness, not a short-lived shell or Taskledger command. When
+that PID is unavailable, omit it; Taskledger must not infer ownership from a
+command PID or claim `active_current_execution` without proof. Identity inputs
+apply when acquiring a lock and cannot retroactively prove ownership of an older
+lock.
 
 ## Run and lock repair
 
