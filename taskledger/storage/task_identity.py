@@ -80,8 +80,6 @@ class _IdentitySource:
     legacy_task_id: str | None = None
 
 
-
-
 def _legacy_id_for_source(source: _IdentitySource) -> str | None:
     return source.legacy_task_id
 
