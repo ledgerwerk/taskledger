@@ -4588,6 +4588,144 @@ def test_task_create_reconciles_valid_legacy_tombstone_drift(
     )
 
 
+@pytest.mark.parametrize("field", ["parent_task_uuid", "required_task_uuid"])
+@pytest.mark.parametrize("case", ["complete", "missing_uuid", "wrong_id"])
+def test_relationship_reference_stable_requires_complete_pair(
+    tmp_path: Path, field: str, case: str
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import _relationship_reference
+
+    root, paths = _legacy_project(tmp_path / "project")
+    _add_task(paths, "task-0001", "2025-01-01T10:00:00+00:00")
+    _migrate(root)
+    inventory = scan_task_identity_inventory(paths)
+    target = inventory.entries[0]
+    task_id = "task-0099" if case == "wrong_id" else target.task_id
+    task_uuid = None if case == "missing_uuid" else str(target.task_uuid)
+    row, blocker = _relationship_reference(
+        paths,
+        inventory,
+        set(),
+        source_path=target.path / "task.md",
+        field=field,
+        task_id=task_id,
+        task_uuid=task_uuid,
+        bundle_owner=target,
+        bundle_alias=target.task_id,
+    )
+    assert blocker is None
+    assert row["decision"] == ("stable" if case == "complete" else "backfill")
+
+
+def test_ttsforge_external_relation_repair_then_reviewed_recovery(
+    tmp_path: Path,
+) -> None:
+    from taskledger.services.task_relation_repair import repair_task_relation
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.migrations import recover_task_directory_layout
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_identity import inspect_legacy_identity_claims
+
+    root, paths, _, candidates = _ttsforge_recovery_fixture(tmp_path)
+    switched = _invoke_cli(root, "ledger", "switch", "main")
+    assert switched.exit_code == 0, switched.output
+    parent = inspect_legacy_identity_claims(paths, "task-0011")[0]
+    child = inspect_legacy_identity_claims(paths, "task-0012")[0]
+    task_path = child.path / "task.md"
+    metadata, body = read_markdown_front_matter(task_path)
+    metadata["parent_task_id"] = "task-0011"
+    metadata.pop("parent_task_uuid", None)
+    metadata["parent_relation"] = "follow_up"
+    write_markdown_front_matter(task_path, metadata, body)
+    initial = plan_mixed_layout_recovery(paths)
+    map_path = tmp_path / "reviewed-event-map.yaml"
+    _write_event_map(
+        map_path,
+        paths.ledger_ref,
+        _event_map_entries(initial.unresolved_event_attributions),
+    )
+    blocked = plan_mixed_layout_recovery(
+        paths, event_map_path=map_path, active_task="clear"
+    )
+    assert not blocked.apply_safe
+    relation = next(
+        row
+        for row in blocked.relationship_references
+        if row["source_task_uuid"] == str(child.task_uuid)
+        and row["field"] == "parent_task_uuid"
+    )
+    assert relation["decision"] == "blocked"
+    assert relation["stored_task_uuid"] is None
+    assert relation["stored_task_id"] == "task-0011"
+    blocker = next(
+        b
+        for b in blocked.blockers
+        if b["code"] == "TASKLEDGER_REUSED_TASK_ID_RELATION_EDIT_UNSUPPORTED"
+    )
+    assert blocker["details"]["source_task_uuid"] == str(child.task_uuid)
+    assert blocker["details"]["resolved_task_uuid"] == str(parent.task_uuid)
+    assert blocker["details"]["field"] == "parent_task_uuid"
+    cli = _invoke_cli(
+        root,
+        "migrate",
+        "recover",
+        "--ledger-ref",
+        paths.ledger_ref,
+        "--event-map",
+        str(map_path),
+        "--active-task",
+        "clear",
+    )
+    assert f"taskledger repair relation --task-uuid {child.task_uuid}" in cli.output
+    plan = repair_task_relation(
+        root, task_uuid=str(child.task_uuid), field="parent_task_uuid"
+    )
+    assert plan["target_task_uuid"] == str(parent.task_uuid)
+    repair_task_relation(
+        root,
+        task_uuid=str(child.task_uuid),
+        field="parent_task_uuid",
+        apply=True,
+        plan_id=str(plan["plan_id"]),
+        reason="Restore historical relation",
+    )
+    assert len(inspect_legacy_identity_claims(paths, "task-0001")) == 2
+    fresh = plan_mixed_layout_recovery(
+        paths, event_map_path=map_path, active_task="clear"
+    )
+    assert fresh.plan_id != blocked.plan_id
+    assert fresh.apply_safe, fresh.blockers
+    with pytest.raises(LaunchError):
+        recover_task_directory_layout(
+            root,
+            action="apply",
+            plan_id=blocked.plan_id,
+            reason="stale plan",
+            ledger_ref=paths.ledger_ref,
+            event_map=map_path,
+            active_task="clear",
+        )
+    result = recover_task_directory_layout(
+        root,
+        action="apply",
+        plan_id=fresh.plan_id,
+        reason="reviewed recovery",
+        ledger_ref=paths.ledger_ref,
+        event_map=map_path,
+        active_task="clear",
+    )
+    assert result["result"]["status"] == "complete"
+    repaired, _ = read_markdown_front_matter(task_path)
+    assert repaired["parent_task_id"] == "task-0011"
+    assert repaired["parent_task_uuid"] == str(parent.task_uuid)
+    assert repaired["parent_relation"] == "follow_up"
+    assert all(not path.exists() for path in candidates.values())
+    assert len(scan_task_identity_inventory(paths).entries) >= 59
+
+
 @pytest.mark.parametrize("decision", ["clear", "rebind"])
 def test_reviewed_event_map_applies_active_task_decisions_and_preserves_events(
     tmp_path: Path, decision: str

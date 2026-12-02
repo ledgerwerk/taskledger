@@ -576,6 +576,9 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
                 lines.append(f"  [{item.get('code')}] {item.get('message')}")
                 lines.extend(_event_attribution_blocker_lines(item))
                 lines.extend(_active_task_blocker_lines(item))
+                remediation = item.get("remediation")
+                if isinstance(remediation, list):
+                    lines.extend(f"    {entry}" for entry in remediation)
     lines.extend(_event_attribution_human_lines(payload))
     result = payload.get("result")
     if isinstance(result, dict):

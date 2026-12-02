@@ -2657,6 +2657,10 @@ def test_relation_repair_requires_reviewed_plan_and_audits_parent_and_requiremen
     child_uuid = child.task_uuid
     parent_uuid = parent.task_uuid
     assert child_uuid and parent_uuid
+    parent_path = paths.tasks_dir / parent_uuid / "task.md"
+    parent_metadata, parent_body = read_markdown_front_matter(parent_path)
+    parent_metadata["legacy_task_id"] = parent.id
+    write_markdown_front_matter(parent_path, parent_metadata, parent_body)
 
     task_path = paths.tasks_dir / child_uuid / "task.md"
     task_metadata, task_body = read_markdown_front_matter(task_path)
@@ -2673,6 +2677,29 @@ def test_relation_repair_requires_reviewed_plan_and_audits_parent_and_requiremen
     assert parent_plan["status"] == "dry_run"
     assert parent_plan["target_task_uuid"] == parent_uuid
     assert task_path.read_bytes() == task_source_before
+    original_parent = parent_path.read_bytes()
+    parent_path.write_bytes(original_parent + b"\n")
+    with pytest.raises(LaunchError) as changed_target:
+        repair_task_relation(
+            workspace,
+            task_uuid=child_uuid,
+            field="parent_task_uuid",
+            apply=True,
+            plan_id=str(parent_plan["plan_id"]),
+            reason="Review changed target",
+        )
+    assert changed_target.value.code == "TASKLEDGER_REPAIR_PLAN_CHANGED"
+    parent_path.write_bytes(original_parent)
+    with pytest.raises(LaunchError) as stale:
+        repair_task_relation(
+            workspace,
+            task_uuid=child_uuid,
+            field="parent_task_uuid",
+            apply=True,
+            plan_id="stale",
+            reason="Reject stale plan",
+        )
+    assert stale.value.code == "TASKLEDGER_REPAIR_PLAN_CHANGED"
 
     import json
 
@@ -2775,6 +2802,97 @@ def test_relation_repair_requires_reviewed_plan_and_audits_parent_and_requiremen
     assert all(event.task_uuid == child_uuid for event in repair_events)
 
 
+def test_scoped_relation_repair_rejects_missing_and_ambiguous_claims(
+    tmp_path: Path,
+) -> None:
+    workspace = _workspace(tmp_path)
+    target = create_task(workspace, title="Target", description="", slug="target")
+    other = create_task(workspace, title="Other", description="", slug="other")
+    child = create_task(workspace, title="Child", description="", slug="child")
+    paths = resolve_taskledger_paths(workspace)
+    source = paths.tasks_dir / str(child.task_uuid) / "task.md"
+    data, body = read_markdown_front_matter(source)
+    data["parent_task_id"] = target.id
+    data.pop("parent_task_uuid", None)
+    write_markdown_front_matter(source, data, body)
+    before = source.read_bytes()
+    with pytest.raises(LaunchError) as missing:
+        repair_task_relation(
+            workspace, task_uuid=str(child.task_uuid), field="parent_task_uuid"
+        )
+    assert missing.value.code == "TASKLEDGER_RELATION_RESOLUTION_FAILED"
+    assert missing.value.details["candidates"] == []
+    for task in (target, other):
+        path = paths.tasks_dir / str(task.task_uuid) / "task.md"
+        metadata, task_body = read_markdown_front_matter(path)
+        metadata["legacy_task_id"] = target.id
+        write_markdown_front_matter(path, metadata, task_body)
+    with pytest.raises(LaunchError) as ambiguous:
+        repair_task_relation(
+            workspace, task_uuid=str(child.task_uuid), field="parent_task_uuid"
+        )
+    assert ambiguous.value.code == "TASKLEDGER_RELATION_RESOLUTION_FAILED"
+    assert len(ambiguous.value.details["candidates"]) == 2
+    assert source.read_bytes() == before
+
+
+def test_scoped_explicit_uuid_ignores_unrelated_collision(tmp_path: Path) -> None:
+    from taskledger.storage.task_identity import resolve_physical_relation_target
+
+    workspace = _workspace(tmp_path)
+    target = create_task(workspace, title="Target", description="", slug="target")
+    a = create_task(workspace, title="A", description="", slug="a")
+    b = create_task(workspace, title="B", description="", slug="b")
+    paths = resolve_taskledger_paths(workspace)
+    for task in (a, b):
+        path = paths.tasks_dir / str(task.task_uuid) / "task.md"
+        data, body = read_markdown_front_matter(path)
+        data["legacy_task_id"] = "task-0099"
+        write_markdown_front_matter(path, data, body)
+    result = resolve_physical_relation_target(
+        paths, task_id=target.id, task_uuid=str(target.task_uuid)
+    )
+    assert str(result.task_uuid) == target.task_uuid
+
+
+def test_scoped_relation_target_rejects_symlink_record(tmp_path: Path) -> None:
+    from taskledger.storage.task_identity import resolve_physical_relation_target
+
+    workspace = _workspace(tmp_path)
+    target = create_task(workspace, title="Target", description="", slug="target")
+    paths = resolve_taskledger_paths(workspace)
+    task_path = paths.tasks_dir / str(target.task_uuid) / "task.md"
+    backup = task_path.with_name("task-original.md")
+    task_path.rename(backup)
+    task_path.symlink_to(backup.name)
+    with pytest.raises(LaunchError) as caught:
+        resolve_physical_relation_target(
+            paths, task_id=target.id, task_uuid=str(target.task_uuid)
+        )
+    assert caught.value.code == "TASKLEDGER_RELATION_RESOLUTION_FAILED"
+
+
+def test_scoped_explicit_uuid_rejects_duplicate_physical_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import taskledger.storage.task_identity as identity
+
+    workspace = _workspace(tmp_path)
+    target = create_task(workspace, title="Target", description="", slug="target")
+    paths = resolve_taskledger_paths(workspace)
+    sources = identity.inspect_task_identity_sources(paths)
+    assert len(sources) == 1
+    monkeypatch.setattr(
+        identity, "inspect_task_identity_sources", lambda _: sources * 2
+    )
+    with pytest.raises(LaunchError) as caught:
+        identity.resolve_physical_relation_target(
+            paths, task_id=target.id, task_uuid=str(target.task_uuid)
+        )
+    assert caught.value.code == "TASKLEDGER_RELATION_RESOLUTION_FAILED"
+    assert len(caught.value.details["candidates"]) == 2
+
+
 def test_relation_repair_refuses_ambiguous_identity_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2798,7 +2916,7 @@ def test_relation_repair_refuses_ambiguous_identity_evidence(
             code="TASKLEDGER_AMBIGUOUS_LEGACY_TASK_REF",
         )
 
-    monkeypatch.setattr(identity_module, "task_identity_for_stored_ref", ambiguous)
+    monkeypatch.setattr(identity_module, "inspect_legacy_identity_claims", ambiguous)
     with pytest.raises(LaunchError) as caught:
         repair_task_relation(
             workspace,

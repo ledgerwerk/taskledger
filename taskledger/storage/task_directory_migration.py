@@ -41,6 +41,7 @@ from taskledger.storage.task_identity import (
     deterministic_legacy_task_uuid,
     invalidate_task_identity_inventory,
     missing_legacy_task_ids,
+    relation_identity_complete,
     scan_task_identity_inventory,
     task_identity_for_stored_ref,
 )
@@ -683,7 +684,9 @@ def _prepare_task_relation_backfills(
             updated = dict(metadata)
             updated["parent_task_id"] = parent.task_id
             updated["parent_task_uuid"] = str(parent.task_uuid)
-            if updated != metadata:
+            if not relation_identity_complete(
+                metadata.get("parent_task_id"), metadata.get("parent_task_uuid"), parent
+            ):
                 updates.append(
                     {
                         "path": task_path,

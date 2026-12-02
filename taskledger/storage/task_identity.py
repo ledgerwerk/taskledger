@@ -45,6 +45,13 @@ class TaskIdentity:
     legacy_task_id: str | None = None
 
 
+def relation_identity_complete(
+    task_id: object, task_uuid: object, target: TaskIdentity
+) -> bool:
+    """Return whether persisted relation fields match the target's canonical pair."""
+    return task_id == target.task_id and task_uuid == str(target.task_uuid)
+
+
 @dataclass(frozen=True, slots=True)
 class TaskIdentityInventory:
     entries: tuple[TaskIdentity, ...]
@@ -234,6 +241,87 @@ def inspect_legacy_identity_claims(
         source
         for source in inspect_task_identity_sources(paths)
         if source.legacy_task_id == legacy_task_id
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PhysicalRelationTarget:
+    task_uuid: UUID
+    task_id: str
+    path: Path
+    state: IdentityState
+    source_kind: IdentitySourceKind
+    legacy_task_id: str | None
+    resolution_basis: str
+
+
+def resolve_physical_relation_target(
+    paths: TaskledgerStoragePaths, *, task_id: str, task_uuid: str | None
+) -> PhysicalRelationTarget:
+    """Resolve only the persisted relation identity, without global alias inference."""
+    basis = (
+        "explicit_uuid_physical_claim"
+        if task_uuid
+        else "authoritative_physical_legacy_claim"
+    )
+    if task_uuid is not None:
+        try:
+            parsed = parse_uuid7(task_uuid)
+        except ValueError as exc:
+            raise LaunchError(f"Invalid relation UUID {task_uuid!r}.") from exc
+        matches = tuple(
+            s for s in inspect_task_identity_sources(paths) if s.task_uuid == parsed
+        )
+    else:
+        matches = inspect_legacy_identity_claims(paths, task_id)
+    candidates = [
+        {
+            "task_uuid": str(s.task_uuid),
+            "legacy_task_id": s.legacy_task_id,
+            "source_kind": s.source_kind,
+            "state": s.state,
+            "path": str(s.path),
+        }
+        for s in matches
+    ]
+    details = {
+        "task_id": task_id,
+        "task_uuid": task_uuid,
+        "resolution_basis": basis,
+        "candidates": candidates,
+    }
+    if len(matches) != 1:
+        raise LaunchError(
+            "Relation target must have exactly one authoritative physical claimant.",
+            code="TASKLEDGER_RELATION_RESOLUTION_FAILED",
+            details=details,
+        )
+    source = matches[0]
+    if (
+        source.state != "live"
+        or source.path.is_symlink()
+        or (source.path / "task.md").is_symlink()
+        or not (source.path / "task.md").is_file()
+        or (
+            task_uuid is not None
+            and task_id
+            and source.legacy_task_id is not None
+            and task_id != source.legacy_task_id
+        )
+    ):
+        raise LaunchError(
+            "Relation target is not live or its authoritative identity conflicts.",
+            code="TASKLEDGER_RELATION_RESOLUTION_FAILED",
+            details=details,
+        )
+    return PhysicalRelationTarget(
+        source.task_uuid,
+        task_id,
+        source.path,
+        source.state,
+        source.source_kind,
+        source.legacy_task_id,
+        basis,
     )
 
 

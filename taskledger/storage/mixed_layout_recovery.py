@@ -32,6 +32,7 @@ from taskledger.storage.task_identity import (
     deterministic_reallocated_task_uuid,
     inspect_legacy_tombstone_drift,
     inspect_task_identity_conflicts,
+    relation_identity_complete,
     scan_task_identity_inventory,
     simulate_task_identity_inventory,
 )
@@ -707,13 +708,18 @@ def _relationship_reference(
 
     decision = "blocked"
     if target is not None and target.state == "live":
-        decision = "stable" if task_id == target.task_id else "backfill"
+        decision = (
+            "stable"
+            if relation_identity_complete(task_id, task_uuid, target)
+            else "backfill"
+        )
     elif target is not None:
         reason = f"relation target is not live ({target.state})"
         target = None
 
     row: dict[str, object] = {
         "path": source_path.relative_to(paths.ledger_dir).as_posix(),
+        "source_task_uuid": str(bundle_owner.task_uuid),
         "field": field,
         "stored_task_id": task_id,
         "stored_task_uuid": task_uuid,
@@ -721,11 +727,36 @@ def _relationship_reference(
         "resolved_task_id": target.task_id if target is not None else None,
         "decision": decision,
         "basis": basis,
+        "candidates": (
+            [
+                {
+                    "task_uuid": str(target.task_uuid),
+                    "legacy_task_id": target.legacy_task_id,
+                    "path": str(target.path),
+                    "state": target.state,
+                }
+            ]
+            if target is not None
+            else []
+        ),
     }
     blocker: dict[str, object] | None = None
     if decision == "blocked":
         row["reason"] = reason or "relationship could not be resolved"
+        if task_id in reused_aliases:
+            from taskledger.storage.task_identity import inspect_legacy_identity_claims
+
+            row["candidates"] = [
+                {
+                    "task_uuid": str(source.task_uuid),
+                    "legacy_task_id": source.legacy_task_id,
+                    "path": str(source.path),
+                    "state": source.state,
+                }
+                for source in inspect_legacy_identity_claims(paths, task_id)
+            ]
         details: dict[str, object] = {
+            **row,
             "path": row["path"],
             "field": field,
             "task_id": task_id,
@@ -741,6 +772,16 @@ def _relationship_reference(
             "details": details,
         }
     return row, blocker
+
+
+def _relation_repair_command(row: dict[str, object]) -> str:
+    command = (
+        f"taskledger repair relation --task-uuid {row['source_task_uuid']} "
+        f"--field {row['field']}"
+    )
+    if row.get("requirement_id"):
+        command += f" --requirement-id {row['requirement_id']}"
+    return command
 
 
 def _plan_proposed_relationship_references(
@@ -824,8 +865,14 @@ def _plan_proposed_relationship_references(
                     bundle_alias=bundle_alias,
                     owner_relation=True,
                 )
+                owner_relation_row["requirement_id"] = requirement.id
                 references.append(owner_relation_row)
                 if owner_blocker is not None:
+                    owner_blocker["details"] = {
+                        **owner_relation_row,
+                        "task_id": owner_relation_row["stored_task_id"],
+                        "task_uuid": owner_relation_row["stored_task_uuid"],
+                    }
                     blockers.append(owner_blocker)
             required_task_id = requirement.required_task_id or requirement.task_id
             required_relation, required_blocker = _relationship_reference(
@@ -839,8 +886,14 @@ def _plan_proposed_relationship_references(
                 bundle_owner=owner,
                 bundle_alias=bundle_alias,
             )
+            required_relation["requirement_id"] = requirement.id
             references.append(required_relation)
             if required_blocker is not None:
+                required_blocker["details"] = {
+                    **required_relation,
+                    "task_id": required_relation["stored_task_id"],
+                    "task_uuid": required_relation["stored_task_uuid"],
+                }
                 blockers.append(required_blocker)
 
     for row in references:
@@ -853,6 +906,8 @@ def _plan_proposed_relationship_references(
         row["reason"] = (
             "relationship backfill would edit a bundle outside the reallocation"
         )
+        repair_command = _relation_repair_command(row)
+        row["remediation_command"] = repair_command
         blockers.append(
             {
                 "code": "TASKLEDGER_REUSED_TASK_ID_RELATION_EDIT_UNSUPPORTED",
@@ -861,11 +916,15 @@ def _plan_proposed_relationship_references(
                     "external bundle edit."
                 ),
                 "details": {
-                    "path": relative,
-                    "field": row["field"],
+                    **row,
+                    "source": relative,
                     "task_id": row.get("stored_task_id"),
                     "task_uuid": row.get("stored_task_uuid"),
                 },
+                "remediation": [
+                    f"Run a reviewed relation repair: {repair_command}",
+                    "Generate a new recovery plan after the relation repair.",
+                ],
             }
         )
     references.sort(key=lambda item: (str(item["path"]), str(item["field"])))

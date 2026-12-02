@@ -15,7 +15,7 @@ from taskledger.storage.recovery_transaction import (
 
 if TYPE_CHECKING:
     from taskledger.domain.models import TaskRecord
-    from taskledger.storage.task_identity import TaskIdentity
+    from taskledger.storage.task_identity import PhysicalRelationTarget
     from taskledger.storage.task_store import TaskledgerStoragePaths
 
 
@@ -101,16 +101,11 @@ def _resolve_relation_repair_target(
     field: str,
     target_id: str,
     target_uuid: str | None,
-) -> TaskIdentity:
-    from taskledger.storage.task_identity import (
-        invalidate_task_identity_inventory,
-        task_identity_for_stored_ref,
-    )
-
-    invalidate_task_identity_inventory()
+) -> PhysicalRelationTarget:
+    from taskledger.storage.task_identity import resolve_physical_relation_target
 
     try:
-        identity = task_identity_for_stored_ref(
+        identity = resolve_physical_relation_target(
             paths, task_id=target_id, task_uuid=target_uuid
         )
     except LaunchError as exc:
@@ -118,6 +113,7 @@ def _resolve_relation_repair_target(
             f"Cannot safely resolve {field} in {source_path}: {exc}",
             code="TASKLEDGER_RELATION_RESOLUTION_FAILED",
             details={
+                **dict(exc.details or {}),
                 "source": str(source_path),
                 "field": field,
                 "task_id": target_id,
@@ -151,7 +147,7 @@ def _task_relation_repair_plan(
     requirement_id: str | None,
     current_uuid: str | None,
     target_id: str,
-    identity: TaskIdentity,
+    identity: PhysicalRelationTarget,
 ) -> dict[str, object]:
     plan: dict[str, object] = {
         "task_id": source_task.id,
@@ -188,7 +184,7 @@ def _apply_task_relation_repair(
     body: str,
     source_bytes: bytes,
     field: str,
-    identity: TaskIdentity,
+    identity: PhysicalRelationTarget,
     plan: dict[str, object],
     reason: str,
 ) -> dict[str, object]:
@@ -376,6 +372,13 @@ def repair_task_relation(
         target_id=target_id,
         identity=identity,
     )
+    if apply and plan_id != plan["plan_id"]:
+        raise LaunchError(
+            "Relation repair source or mapping changed since dry-run; "
+            "inspect a fresh plan.",
+            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+            details={"expected_plan_id": plan_id, "current_plan_id": plan["plan_id"]},
+        )
     if current_uuid is not None:
         return {
             "kind": "task_relation_repair",
@@ -398,13 +401,6 @@ def repair_task_relation(
                 + f' --apply --plan-id {plan["plan_id"]} --reason "..."'
             ),
         }
-    if plan_id != plan["plan_id"]:
-        raise LaunchError(
-            "Relation repair source or mapping changed since dry-run; "
-            "inspect a fresh plan.",
-            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
-            details={"expected_plan_id": plan_id, "current_plan_id": plan["plan_id"]},
-        )
     return _apply_task_relation_repair(
         workspace_root,
         paths,
