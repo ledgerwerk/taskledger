@@ -1151,6 +1151,25 @@ def _write_event_map(path: Path, ledger_ref: str, entries: list[dict[str, str]])
     return contents
 
 
+def test_recovery_backup_excludes_only_held_coordination_locks(tmp_path: Path) -> None:
+    from taskledger.storage.mixed_layout_backup import _recovery_backup_sources
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    lock_names = (
+        ".task-directory-uuidv7-migration.lock",
+        ".task-identity-allocation.lock",
+    )
+    for name in lock_names:
+        (paths.ledger_dir / name).write_bytes(b"")
+    other = paths.ledger_dir / "other.lock"
+    other.write_bytes(b"data")
+
+    _, _, files, _ = _recovery_backup_sources(paths)
+    sources = {item["source"] for item in files}
+    assert str(other) in sources
+    assert all(str(paths.ledger_dir / name) not in sources for name in lock_names)
+
+
 def test_reviewed_event_map_resolves_unresolved_events_and_hashes_decisions(
     tmp_path: Path,
 ) -> None:
@@ -1175,7 +1194,7 @@ def test_reviewed_event_map_resolves_unresolved_events_and_hashes_decisions(
     assert reviewed.event_mapping["schema_version"] == 1
     assert (
         reviewed.event_mapping["content_sha256"]
-        == hashlib.sha256(contents.encode("utf-8")).hexdigest()
+        == hashlib.sha256(map_path.read_bytes()).hexdigest()
     )
     assert len(reviewed.event_mapping["normalized_mappings"]) == 6
     assert reviewed.unresolved_event_attributions == ()

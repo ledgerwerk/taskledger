@@ -57,6 +57,11 @@ def _recovery_backup_sources(
         for path, archive_path in nodes:
             if path.is_symlink():
                 raise LaunchError(f"Recovery backup refuses symlink source: {path}.")
+            if path in {
+                paths.ledger_dir / ".task-directory-uuidv7-migration.lock",
+                paths.ledger_dir / ".task-identity-allocation.lock",
+            }:
+                continue
             if path.is_dir():
                 directories.append({"archive_path": archive_path, "source": str(path)})
             elif path.is_file():

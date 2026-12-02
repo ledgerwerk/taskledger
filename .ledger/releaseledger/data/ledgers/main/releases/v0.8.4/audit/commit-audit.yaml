@@ -1,0 +1,240 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 3
+release_version: v0.8.4
+git_base_ref: v0.8.3
+git_base_sha: 4cd2f9517cffdaf36c3625f300723558f2feafc5
+git_head_ref: HEAD
+git_head_sha: 53e5598a0ff80caedd9bd4ea80576eef7f42f6e5
+git_range: 4cd2f9517cffdaf36c3625f300723558f2feafc5..53e5598a0ff80caedd9bd4ea80576eef7f42f6e5
+commit_count: 2
+rows:
+- sha: bd46c0d38ee18740a5d0a275b87ec629fee8ccce
+  source_ref: git:bd46c0d38ee18740a5d0a275b87ec629fee8ccce
+  short_sha: bd46c0d
+  changed_paths:
+  - .ledger/archledger/data/document-state.json
+  - .ledger/archledger/data/records/requirements/content-0014.md
+  - .ledger/archledger/data/records/runtime/runtime-0035.md
+  - README.md
+  - docs/architecture.md
+  - docs/service_boundary_whitelist.md
+  - docs/storage_support.md
+  - scripts/check_architecture.py
+  - scripts/code_size.py
+  - taskledger/api/sync.py
+  - taskledger/cli_common.py
+  - taskledger/cli_config.py
+  - taskledger/cli_implement.py
+  - taskledger/cli_migrate.py
+  - taskledger/cli_pipeline.py
+  - taskledger/cli_plan.py
+  - taskledger/cli_repair.py
+  - taskledger/cli_storage.py
+  - taskledger/cli_validate.py
+  - taskledger/command_inventory.py
+  - taskledger/command_inventory_core.py
+  - taskledger/command_inventory_rows.py
+  - taskledger/command_inventory_tail.py
+  - taskledger/compat/__init__.py
+  - taskledger/domain/policies.py
+  - taskledger/domain/states.py
+  - taskledger/ids.py
+  - taskledger/ledgercore_adapter/__init__.py
+  - taskledger/ledgercore_adapter/runtime.py
+  - taskledger/ledgercore_adapter/storage.py
+  - taskledger/migrations/hooks.py
+  - taskledger/migrations/legacy_project_context.py
+  - taskledger/services/active_task_recovery.py
+  - taskledger/services/allocation_recovery.py
+  - taskledger/services/doctor.py
+  - taskledger/services/doctor_checks/project_inspection.py
+  - taskledger/services/doctor_checks/schema_inspection.py
+  - taskledger/services/doctor_checks/task_checks.py
+  - taskledger/services/git_utils.py
+  - taskledger/services/project_config.py
+  - taskledger/services/runtime_info.py
+  - taskledger/services/storage_commands.py
+  - taskledger/services/task_collections.py
+  - taskledger/services/task_lifecycle.py
+  - taskledger/services/task_relation_repair.py
+  - taskledger/services/workspace_snapshot.py
+  - taskledger/storage/agent_logs.py
+  - taskledger/storage/bundle_reads.py
+  - taskledger/storage/common.py
+  - taskledger/storage/event_identity_history.py
+  - taskledger/storage/index_cache.py
+  - taskledger/storage/indexes.py
+  - taskledger/storage/init.py
+  - taskledger/storage/layout.py
+  - taskledger/storage/layout_migration_apply.py
+  - taskledger/storage/layout_migration_common.py
+  - taskledger/storage/ledger_config.py
+  - taskledger/storage/ledger_manifest.py
+  - taskledger/storage/local_state.py
+  - taskledger/storage/lock_records.py
+  - taskledger/storage/meta.py
+  - taskledger/storage/migration_quiescence.py
+  - taskledger/storage/migrations.py
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/paths.py
+  - taskledger/storage/project_config.py
+  - taskledger/storage/project_config_schema.py
+  - taskledger/storage/project_context.py
+  - taskledger/storage/project_identity.py
+  - taskledger/storage/recovery_transaction.py
+  - taskledger/storage/sidecar_index.py
+  - taskledger/storage/task_directory_journal.py
+  - taskledger/storage/task_directory_migration.py
+  - taskledger/storage/task_index.py
+  - taskledger/storage/task_layout.py
+  - taskledger/storage/task_paths.py
+  - taskledger/storage/task_records.py
+  - taskledger/storage/task_repository.py
+  - taskledger/storage/task_sidecars.py
+  - taskledger/storage/task_store.py
+  - taskledger/storage/taskledger_migration.py
+  - taskledger/storage/workspace_paths.py
+  - tests/support/cli.py
+  - tests/support/legacy_layout.py
+  - tests/test_active_task.py
+  - tests/test_actor_harness_state.py
+  - tests/test_agent_command_logging.py
+  - tests/test_agent_session_protocol.py
+  - tests/test_architecture_check.py
+  - tests/test_cli_command_contract.py
+  - tests/test_cli_import_resilience.py
+  - tests/test_code_reviews.py
+  - tests/test_command_inventory.py
+  - tests/test_compact_mutation_output.py
+  - tests/test_config_cli.py
+  - tests/test_delta_remaining_contracts.py
+  - tests/test_domain_policies.py
+  - tests/test_event_logging_config.py
+  - tests/test_file_link_snapshots.py
+  - tests/test_implementation_change_scan.py
+  - tests/test_import_boundaries.py
+  - tests/test_indexes.py
+  - tests/test_json_contracts.py
+  - tests/test_ledgercore_compat.py
+  - tests/test_ledgercore_dependency.py
+  - tests/test_locks_audit.py
+  - tests/test_monitor.py
+  - tests/test_no_log_feature.py
+  - tests/test_performance_caching.py
+  - tests/test_plan_approval_contract.py
+  - tests/test_plan_input_cli.py
+  - tests/test_plan_lint.py
+  - tests/test_plan_review.py
+  - tests/test_plan_revision_workflow.py
+  - tests/test_plan_todo_materialization.py
+  - tests/test_project_root_config.py
+  - tests/test_question_add_many.py
+  - tests/test_question_filter_answers.py
+  - tests/test_question_plan_regeneration.py
+  - tests/test_recovery_transaction.py
+  - tests/test_release_changelog.py
+  - tests/test_runtime_info.py
+  - tests/test_service_boundaries.py
+  - tests/test_sidecar_collections.py
+  - tests/test_storage_bundle_layout.py
+  - tests/test_storage_init.py
+  - tests/test_storage_migration.py
+  - tests/test_storage_repos.py
+  - tests/test_storage_sync.py
+  - tests/test_storage_where_repair.py
+  - tests/test_sync_api_contract.py
+  - tests/test_sync_git.py
+  - tests/test_task_directory_migration.py
+  - tests/test_task_events.py
+  - tests/test_taskledger_cli_api_parity.py
+  - tests/test_taskledger_ledgercore_050_adapter.py
+  - tests/test_taskledger_ledgercore_050_context.py
+  - tests/test_taskledger_ledgercore_050_sync.py
+  - tests/test_taskledger_migration_v3.py
+  - tests/test_taskledger_sibling_migration.py
+  - tests/test_taskledger_v2_cli.py
+  - tests/test_taskledger_v2_exchange.py
+  - tests/test_todo_implementation_gate.py
+  - tests/test_tree_command.py
+  - tests/test_usage_cli.py
+  - tests/test_uuid_relationships.py
+  - tests/test_worker_pipeline_cli.py
+  - tests/test_worker_pipeline_config.py
+  - tests/test_worker_pipeline_context.py
+  - tests/test_worker_pipeline_handoff.py
+  - tests/test_worker_pipeline_plan_template.py
+  - tests/test_worker_pipeline_todos.py
+  stats:
+    files_changed: 153
+    insertions: 3360
+    deletions: 5852
+  inspected: true
+  inspected_paths:
+  - docs/storage_support.md
+  - README.md
+  - taskledger/storage/migration_quiescence.py
+  observed_behavior: Documents supported legacy storage layouts and their migration
+    and retirement policy.
+  public_impact: docs
+  decision: accepted
+  stale: false
+  evidence_subject: 'feat: remove unused code and compress code'
+  target_entry_key: storage-support
+  target_entry_id: entry-0001
+  notes: Storage support documentation is the user-facing change reviewed.
+- sha: 53e5598a0ff80caedd9bd4ea80576eef7f42f6e5
+  source_ref: git:53e5598a0ff80caedd9bd4ea80576eef7f42f6e5
+  short_sha: 53e5598
+  changed_paths:
+  - README.md
+  - docs/command_contract.md
+  - scripts/check_architecture.py
+  - skills/taskledger/SKILL.md
+  - taskledger/cli_migrate.py
+  - taskledger/services/active_task_recovery.py
+  - taskledger/services/change_tracking.py
+  - taskledger/services/storage_commands.py
+  - taskledger/services/task_events.py
+  - taskledger/services/task_lifecycle.py
+  - taskledger/storage/event_identity_history.py
+  - taskledger/storage/event_map.py
+  - taskledger/storage/migrations.py
+  - taskledger/storage/mixed_layout_active_task.py
+  - taskledger/storage/mixed_layout_backup.py
+  - taskledger/storage/mixed_layout_events.py
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_journal_paths.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/project_context.py
+  - taskledger/storage/task_directory_journal.py
+  - taskledger/storage/task_directory_migration.py
+  - taskledger/storage/task_directory_provenance.py
+  - taskledger/storage/task_identity.py
+  - taskledger/storage/task_identity_recovery.py
+  - taskledger/storage/task_layout.py
+  - taskledger/storage/yaml_store.py
+  - tests/test_recovery_repairs.py
+  - tests/test_task_directory_migration.py
+  - tests/test_task_events.py
+  stats:
+    files_changed: 30
+    insertions: 3783
+    deletions: 464
+  inspected: true
+  inspected_paths:
+  - README.md
+  - docs/command_contract.md
+  observed_behavior: Mixed-layout recovery accepts reviewed event ownership maps and
+    explicit active-task decisions, verifies backups, and preserves historical event
+    bytes.
+  public_impact: public
+  decision: accepted
+  stale: false
+  evidence_subject: 'feat: better recover'
+  target_entry_key: mixed-recovery
+  target_entry_id: entry-0002
+  notes: Recovery behavior and CLI inputs are documented in the command contract.
