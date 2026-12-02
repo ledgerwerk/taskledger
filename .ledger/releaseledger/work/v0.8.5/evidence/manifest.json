@@ -1,0 +1,31 @@
+{
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "additions": 428,
+      "deletions": 23,
+      "patch_file": "28ecb02.patch",
+      "patch_sha256": "3f3980eec4b3a1a4b9ce3cefd69b826ccc1b83634ddcf500e52375160324c7f0",
+      "paths": [
+        "taskledger/cli_migrate.py",
+        "taskledger/services/task_relation_repair.py",
+        "taskledger/storage/mixed_layout_recovery.py",
+        "taskledger/storage/task_directory_migration.py",
+        "taskledger/storage/task_identity.py",
+        "tests/test_recovery_repairs.py",
+        "tests/test_task_directory_migration.py"
+      ],
+      "sha": "28ecb02ec7f5d3c67b3716795582ddeb97759c43",
+      "short_sha": "28ecb02",
+      "source_ref": "git:28ecb02ec7f5d3c67b3716795582ddeb97759c43"
+    }
+  ],
+  "git_base_ref": "64b090ef9a26420e8c9635c42fe063c4a3c8bae7",
+  "git_base_sha": "64b090ef9a26420e8c9635c42fe063c4a3c8bae7",
+  "git_head_ref": "28ecb02ec7f5d3c67b3716795582ddeb97759c43",
+  "git_head_sha": "28ecb02ec7f5d3c67b3716795582ddeb97759c43",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "v0.8.5",
+  "schema_version": 1
+}

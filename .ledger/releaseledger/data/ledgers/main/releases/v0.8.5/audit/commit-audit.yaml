@@ -1,0 +1,46 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 3
+release_version: v0.8.5
+git_base_ref: v0.8.4
+git_base_sha: 64b090ef9a26420e8c9635c42fe063c4a3c8bae7
+git_head_ref: HEAD
+git_head_sha: 28ecb02ec7f5d3c67b3716795582ddeb97759c43
+git_range: 64b090ef9a26420e8c9635c42fe063c4a3c8bae7..28ecb02ec7f5d3c67b3716795582ddeb97759c43
+commit_count: 1
+rows:
+- sha: 28ecb02ec7f5d3c67b3716795582ddeb97759c43
+  source_ref: git:28ecb02ec7f5d3c67b3716795582ddeb97759c43
+  short_sha: 28ecb02
+  changed_paths:
+  - taskledger/cli_migrate.py
+  - taskledger/services/task_relation_repair.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/task_directory_migration.py
+  - taskledger/storage/task_identity.py
+  - tests/test_recovery_repairs.py
+  - tests/test_task_directory_migration.py
+  stats:
+    files_changed: 7
+    insertions: 428
+    deletions: 23
+  inspected: true
+  inspected_paths:
+  - taskledger/cli_migrate.py
+  - taskledger/services/task_relation_repair.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - taskledger/storage/task_directory_migration.py
+  - taskledger/storage/task_identity.py
+  - tests/test_recovery_repairs.py
+  - tests/test_task_directory_migration.py
+  observed_behavior: Relation repair resolves physical task identity claims and rejects
+    stale plans; migration recovery identifies incomplete relationship identities
+    and provides repair guidance.
+  public_impact: public
+  decision: accepted
+  stale: false
+  evidence_subject: 'feat: improve repair'
+  target_entry_id: entry-0001
+  notes: ''
