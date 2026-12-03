@@ -1,0 +1,184 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 3
+release_version: v0.8.6
+git_base_ref: v0.8.5
+git_base_sha: 4d026526409646a44c5a806f8a657dbe3ad4459e
+git_head_ref: HEAD
+git_head_sha: 976e66be171fff30dcd3b8ca64f344260d3acf35
+git_range: 4d026526409646a44c5a806f8a657dbe3ad4459e..976e66be171fff30dcd3b8ca64f344260d3acf35
+commit_count: 3
+rows:
+- sha: c77b22213d59ceeca3d825e61e980616d25d0518
+  source_ref: git:c77b22213d59ceeca3d825e61e980616d25d0518
+  short_sha: c77b222
+  changed_paths:
+  - docs/api.md
+  - docs/command_contract.md
+  - skills/taskledger/SKILL.md
+  - taskledger/api/tasks.py
+  - taskledger/cli_implement.py
+  - taskledger/cli_todo.py
+  - taskledger/command_inventory_rows.py
+  - taskledger/command_inventory_types.py
+  - taskledger/domain/sidecars.py
+  - taskledger/services/change_tracking.py
+  - taskledger/services/handoff.py
+  - taskledger/services/implementation_flow.py
+  - taskledger/services/navigation.py
+  - taskledger/services/plan_editing.py
+  - taskledger/services/plan_input.py
+  - taskledger/services/plan_lint.py
+  - taskledger/services/plan_template.py
+  - taskledger/services/task_collections.py
+  - taskledger/services/workflow_guidance.py
+  - tests/test_command_inventory.py
+  - tests/test_compatibility_baseline.py
+  - tests/test_docs_and_skill.py
+  - tests/test_execution_disposition.py
+  - tests/test_plan_todo_granularity.py
+  - tests/test_todo_focus.py
+  stats:
+    files_changed: 25
+    insertions: 791
+    deletions: 15
+  inspected: true
+  inspected_paths:
+  - docs/api.md
+  - docs/command_contract.md
+  - skills/taskledger/SKILL.md
+  - taskledger/api/tasks.py
+  - taskledger/cli_implement.py
+  - taskledger/cli_todo.py
+  - taskledger/command_inventory_rows.py
+  - taskledger/command_inventory_types.py
+  - taskledger/domain/sidecars.py
+  - taskledger/services/change_tracking.py
+  - taskledger/services/handoff.py
+  - taskledger/services/implementation_flow.py
+  - taskledger/services/navigation.py
+  - taskledger/services/plan_editing.py
+  - taskledger/services/plan_input.py
+  - taskledger/services/plan_lint.py
+  - taskledger/services/plan_template.py
+  - taskledger/services/task_collections.py
+  - taskledger/services/workflow_guidance.py
+  - tests/test_command_inventory.py
+  - tests/test_compatibility_baseline.py
+  - tests/test_docs_and_skill.py
+  - tests/test_execution_disposition.py
+  - tests/test_plan_todo_granularity.py
+  - tests/test_todo_focus.py
+  observed_behavior: Todo focus attaches implementation evidence, passing checks can
+    support completion, and next-action exposes execution guidance
+  public_impact: public
+  decision: accepted
+  stale: false
+  evidence_subject: 'feat: better implementation flow'
+  target_entry_id: entry-0001
+  notes: ''
+- sha: de07d247ee037ff7fb03605d862766120ee1b94f
+  source_ref: git:de07d247ee037ff7fb03605d862766120ee1b94f
+  short_sha: de07d24
+  changed_paths:
+  - docs/api.md
+  - docs/command_contract.md
+  - skills/taskledger/SKILL.md
+  - taskledger/api/tasks.py
+  - taskledger/cli_lock.py
+  - taskledger/cli_migrate.py
+  - taskledger/cli_navigation.py
+  - taskledger/cli_repair.py
+  - taskledger/command_inventory_rows.py
+  - taskledger/services/doctor_checks/task_checks.py
+  - taskledger/services/navigation.py
+  - taskledger/services/task_capabilities.py
+  - taskledger/services/task_repair.py
+  - taskledger/storage/event_identity_history.py
+  - taskledger/storage/event_map.py
+  - taskledger/storage/migrations.py
+  - taskledger/storage/mixed_layout_active_task.py
+  - taskledger/storage/mixed_layout_events.py
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - tests/test_command_inventory.py
+  - tests/test_docs_and_skill.py
+  - tests/test_doctor.py
+  - tests/test_execution_disposition.py
+  - tests/test_task_directory_migration.py
+  - tests/test_taskledger_cli_api_parity.py
+  - tests/test_taskledger_v2_cli.py
+  stats:
+    files_changed: 27
+    insertions: 2642
+    deletions: 251
+  inspected: true
+  inspected_paths:
+  - docs/api.md
+  - docs/command_contract.md
+  - skills/taskledger/SKILL.md
+  - taskledger/api/tasks.py
+  - taskledger/cli_lock.py
+  - taskledger/cli_migrate.py
+  - taskledger/cli_navigation.py
+  - taskledger/cli_repair.py
+  - taskledger/command_inventory_rows.py
+  - taskledger/services/doctor_checks/task_checks.py
+  - taskledger/services/navigation.py
+  - taskledger/services/task_capabilities.py
+  - taskledger/services/task_repair.py
+  - taskledger/storage/event_identity_history.py
+  - taskledger/storage/event_map.py
+  - taskledger/storage/migrations.py
+  - taskledger/storage/mixed_layout_active_task.py
+  - taskledger/storage/mixed_layout_events.py
+  - taskledger/storage/mixed_layout_journal.py
+  - taskledger/storage/mixed_layout_recovery.py
+  - tests/test_command_inventory.py
+  - tests/test_docs_and_skill.py
+  - tests/test_doctor.py
+  - tests/test_execution_disposition.py
+  - tests/test_task_directory_migration.py
+  - tests/test_taskledger_cli_api_parity.py
+  - tests/test_taskledger_v2_cli.py
+  observed_behavior: Reviewed repair preserves misattributed change records in audit
+    events and doctor checks active run consistency
+  public_impact: public
+  decision: accepted
+  stale: false
+  evidence_subject: 'feat: repair change-runs'
+  target_entry_id: entry-0002
+  notes: ''
+- sha: 976e66be171fff30dcd3b8ca64f344260d3acf35
+  source_ref: git:976e66be171fff30dcd3b8ca64f344260d3acf35
+  short_sha: 976e66b
+  changed_paths:
+  - taskledger/api/repair.py
+  - taskledger/api/tasks.py
+  - taskledger/cli_repair.py
+  - taskledger/cli_repair_changes.py
+  - taskledger/services/navigation.py
+  - taskledger/services/repair.py
+  - tests/test_compatibility_baseline.py
+  stats:
+    files_changed: 7
+    insertions: 132
+    deletions: 126
+  inspected: true
+  inspected_paths:
+  - taskledger/api/repair.py
+  - taskledger/api/tasks.py
+  - taskledger/cli_repair.py
+  - taskledger/cli_repair_changes.py
+  - taskledger/services/navigation.py
+  - taskledger/services/repair.py
+  - tests/test_compatibility_baseline.py
+  observed_behavior: Repair function is exposed from the repair API and CLI implementation
+    is reorganized without changing the repair command
+  public_impact: internal
+  decision: internal
+  stale: false
+  evidence_subject: 'refactor: repair changes'
+  notes: ''

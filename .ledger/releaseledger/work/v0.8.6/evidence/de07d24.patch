@@ -1,0 +1,3761 @@
+ docs/api.md                                      |   1 +
+ docs/command_contract.md                         |   9 +
+ skills/taskledger/SKILL.md                       |   5 +-
+ taskledger/api/tasks.py                          |   2 +
+ taskledger/cli_lock.py                           |  15 +
+ taskledger/cli_migrate.py                        | 155 ++++-
+ taskledger/cli_navigation.py                     |  34 +
+ taskledger/cli_repair.py                         |  53 ++
+ taskledger/command_inventory_rows.py             |   2 +
+ taskledger/services/doctor_checks/task_checks.py |  51 +-
+ taskledger/services/navigation.py                |  23 +
+ taskledger/services/task_capabilities.py         |  36 +-
+ taskledger/services/task_repair.py               | 180 ++++-
+ taskledger/storage/event_identity_history.py     |   5 +-
+ taskledger/storage/event_map.py                  | 161 ++++-
+ taskledger/storage/migrations.py                 |  11 +
+ taskledger/storage/mixed_layout_active_task.py   |  48 ++
+ taskledger/storage/mixed_layout_events.py        | 835 ++++++++++++++++++-----
+ taskledger/storage/mixed_layout_journal.py       |  36 +-
+ taskledger/storage/mixed_layout_recovery.py      |  11 +
+ tests/test_command_inventory.py                  |   2 +-
+ tests/test_docs_and_skill.py                     |  17 +
+ tests/test_doctor.py                             | 101 +++
+ tests/test_execution_disposition.py              |  21 +
+ tests/test_task_directory_migration.py           | 784 ++++++++++++++++++++-
+ tests/test_taskledger_cli_api_parity.py          |   1 +
+ tests/test_taskledger_v2_cli.py                  | 294 ++++++++
+ 27 files changed, 2642 insertions(+), 251 deletions(-)
+
+diff --git a/docs/api.md b/docs/api.md
+index 635be06..7c1c321 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -109,6 +109,7 @@ from taskledger.errors import (
+ - `repair_task_record`
+ - `repair_orphaned_planning_run`
+ - `repair_planning_command_changes`
++- `repair_non_implementation_changes`
+ 
+ ### `taskledger.api.plans`
+ 
+diff --git a/docs/command_contract.md b/docs/command_contract.md
+index 0642015..96804d6 100644
+--- a/docs/command_contract.md
++++ b/docs/command_contract.md
+@@ -498,6 +498,15 @@ taskledger repair locks --apply --reason "Preserve and remove the orphaned runti
+ 
+ `repair task-dirs` removes only empty slug directories backed by valid physical task records. It does not remove task-ID directories or incomplete allocations and does not require global identity uniqueness.
+ 
++`repair change-runs` handles change records whose referenced run is missing or is not an implementation run. It is dry-run by default. Review the exact records and plan ID, then apply only that plan with a reason:
++
++```bash
++taskledger repair change-runs --task TASK_REF
++taskledger repair change-runs --task TASK_REF --apply --plan-id PLAN_ID --reason "Preserve changes with no verified implementation-run owner."
++```
++
++Apply requires no active lock or running run. It removes the misattributed records from the code-change collection without assigning them to another run. Before removal, it appends the complete record data and exact original Markdown bytes to a task audit event. Doctor can then distinguish unresolved historical records from active implementation changes without inventing provenance.
++
+ Doctor also reports nonempty task allocation directories that lack `task.md`. If identity scans are skipped, Doctor still inspects runs and locks in known physical bundles. Allocation repair is dry-run by default; apply only with an explicit `--task-id` physical source or deliberate `--all` scope, the exact reviewed plan ID, and a reason. Review the physical source path separately from any display alias:
+ 
+ ```bash
+diff --git a/skills/taskledger/SKILL.md b/skills/taskledger/SKILL.md
+index 76777a5..cec3219 100644
+--- a/skills/taskledger/SKILL.md
++++ b/skills/taskledger/SKILL.md
+@@ -16,7 +16,7 @@ Use taskledger for staged coding work that needs a durable task record, reviewab
+ 
+ - Do not implement before a plan approval has been recorded. Prefer `plan accept` for explicit chat approval.
+ - Do not validate before implementation has been finished.
+-- Do not use repair commands (`repair lock`, `repair run`, `repair task`, `repair allocations`, `repair active-task`, `repair relation`, `repair index`) in the normal lifecycle. Use them only for diagnosed corruption, after backing up the canonical configuration and resolved data mount and reviewing a dry-run plan. Allocation transaction recovery (`repair allocations --recover`) is also exceptional; inspect its journal-backed plan first. For a normal expired implementation lock, use `implement resume --repair-expired-lock` instead.
++- Do not use repair commands (`repair lock`, `repair run`, `repair task`, `repair allocations`, `repair active-task`, `repair relation`, `repair index`, `repair change-runs`) in the normal lifecycle. Use them only for diagnosed corruption, after backing up the canonical configuration and resolved data mount and reviewing a dry-run plan. `repair change-runs` preserves the full original record and bytes in a task audit event, then removes only change records whose run is missing or is not an implementation run. Allocation transaction recovery (`repair allocations --recover`) is also exceptional; inspect its journal-backed plan first. For a normal expired implementation lock, use `implement resume --repair-expired-lock` instead.
+ - Do not break locks without a reason.
+ - Do not break locks for normal actor or harness transfer; use durable handoffs.
+ - Do not mark validation passed without checking every mandatory acceptance criterion.
+@@ -332,6 +332,9 @@ changes and checks, and explicitly mark it done with evidence only when fully
+ satisfied. Otherwise continue the same todo. After completion, inspect
+ `taskledger --json next-action` and continue while `execution.continuation_required`
+ is true. Do not switch to a different active todo without an explicit transition.
++If `next-action` reports `action=todo-work` and `execution.continuation_required=true`, an `active_same_actor` lock is not by itself a stop condition. Do not call `implement resume`, `can implement-resume`, `doctor`, or `handoff` solely because that classification is present. Continue the existing todo with the active run. A successful baseline test run is evidence, not task completion. Do not end the response after baseline tests if the current todo requires source changes and no source changes have been recorded. Before returning a final response during implementation, run `taskledger --json next-action`; if `execution.continuation_required=true`, continue work in the same response unless an external tool/runtime limit prevents further execution.
++
++Do not voluntarily stop an implementation turn with all of these conditions: `continuation_required=true`, an active todo remains incomplete, no user input is required, no external blocker exists, and no source change/evidence satisfies the todo. In that state, continue implementing.
+ 
+ Stop for a terminal task, required user input or approval, an external or manual
+ blocker, another actor's lock, an unrecoverable tool or environment failure, or an
+diff --git a/taskledger/api/tasks.py b/taskledger/api/tasks.py
+index d7bd1b9..e071c85 100644
+--- a/taskledger/api/tasks.py
++++ b/taskledger/api/tasks.py
+@@ -40,6 +40,7 @@ from taskledger.services.task_lifecycle import (
+ )
+ from taskledger.services.task_repair import (
+     reindex,
++    repair_non_implementation_changes,
+     repair_orphaned_planning_run,
+     repair_planning_command_changes,
+     repair_task_record,
+@@ -84,6 +85,7 @@ __all__ = [
+     "remove_file_link",
+     "remove_requirement",
+     "render_task_report",
++    "repair_non_implementation_changes",
+     "repair_orphaned_planning_run",
+     "repair_planning_command_changes",
+     "repair_task_record",
+diff --git a/taskledger/cli_lock.py b/taskledger/cli_lock.py
+index 28afec3..203f1a0 100644
+--- a/taskledger/cli_lock.py
++++ b/taskledger/cli_lock.py
+@@ -85,6 +85,21 @@ def _render_lock_show(payload: dict[str, object]) -> str:
+         lines.append("Assessment:")
+         lines.append(str(summary))
+ 
++    if diagnostics.get("classification") == "active_same_actor":
++        lines.extend(
++            [
++                "",
++                "Guidance:",
++                "This classification alone does not require resume or repair.",
++                f"Run `taskledger next-action --task {task_id}`.",
++                (
++                    "If it reports execution.disposition=continue or "
++                    "continuation_required=true, continue the existing run and todo "
++                    "using the current lock."
++                ),
++            ]
++        )
++
+     remediation = diagnostics.get("remediation") or []
+     if isinstance(remediation, list | tuple) and remediation:
+         lines.append("")
+diff --git a/taskledger/cli_migrate.py b/taskledger/cli_migrate.py
+index 9963024..172aa55 100644
+--- a/taskledger/cli_migrate.py
++++ b/taskledger/cli_migrate.py
+@@ -427,16 +427,46 @@ def migrate_apply_command(
+     emit_payload(ctx, payload, human=human_text)
+ 
+ 
++def _active_task_candidate_lines(details: dict[str, object]) -> list[str]:
++    candidates = details.get("candidates")
++    if not isinstance(candidates, list):
++        return []
++    lines = ["  Active task candidates:"]
++    for candidate in candidates:
++        if not isinstance(candidate, dict):
++            continue
++        generation = candidate.get("generation")
++        label = (
++            "Historical candidate" if generation == "historical" else "Later candidate"
++        )
++        lines.append(f"    {label}:")
++        fields = (
++            ("UUID", candidate.get("task_uuid")),
++            ("Task ID", candidate.get("task_id")),
++            ("Title", candidate.get("title")),
++            ("Stage", candidate.get("status_stage")),
++            ("Created", candidate.get("created_at")),
++            ("Updated/terminal", candidate.get("updated_at")),
++            ("Path", candidate.get("path")),
++        )
++        lines.extend(
++            f"      {field}: {value}" for field, value in fields if value is not None
++        )
++    return lines
++
++
+ def _active_task_blocker_lines(blocker: dict[str, object]) -> list[str]:
+     code = blocker.get("code")
+     details = blocker.get("details")
+     if code == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS":
+-        return [
+-            (
+-                "  Remediation: explicitly choose `--active-task clear` or review "
+-                "`--active-task-rebind <proposed-UUIDv7>`."
+-            )
+-        ]
++        lines = (
++            _active_task_candidate_lines(details) if isinstance(details, dict) else []
++        )
++        lines.append(
++            "  Remediation: explicitly choose `--active-task clear` or review "
++            "`--active-task-rebind <proposed-UUIDv7>`."
++        )
++        return lines
+     if code == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_RUN" and isinstance(details, dict):
+         runs = details.get("runs")
+         run_ids = (
+@@ -468,6 +498,40 @@ def _active_task_decision_human_lines(payload: dict[str, object]) -> list[str]:
+     return []
+ 
+ 
++def _unresolved_event_group_lines(groups: list[object]) -> list[str]:
++    total_events = sum(
++        int(group["event_count"])
++        for group in groups
++        if isinstance(group, dict) and isinstance(group.get("event_count"), int)
++    )
++    lines = [
++        f"  Unresolved event groups: {len(groups)}",
++        f"  Unresolved events: {total_events}",
++    ]
++    for group in groups[:5]:
++        if not isinstance(group, dict):
++            continue
++        lines.append(
++            f"  {group.get('stored_task_id')}: {group.get('event_count')} events, "
++            f"{group.get('first_timestamp')} .. {group.get('last_timestamp')}"
++        )
++        lines.append(f"    group: {group.get('group_id')}")
++        candidates = group.get("candidates")
++        if isinstance(candidates, list):
++            for candidate in candidates:
++                if not isinstance(candidate, dict):
++                    continue
++                lines.append(
++                    f"    {candidate.get('generation')}: {candidate.get('title')} "
++                    f"({candidate.get('task_uuid')})"
++                )
++        lines.append(f"    reason: {group.get('reason')}")
++    remaining = len(groups) - min(len(groups), 5)
++    if remaining:
++        lines.append(f"  +{remaining} more groups; use --json for all details")
++    return lines
++
++
+ def _event_attribution_blocker_lines(blocker: dict[str, object]) -> list[str]:
+     if blocker.get("code") != "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS":
+         return []
+@@ -477,19 +541,22 @@ def _event_attribution_blocker_lines(blocker: dict[str, object]) -> list[str]:
+     raw_event_ids = details.get("event_ids")
+     if not isinstance(raw_event_ids, list):
+         return []
+-
+     event_ids = [str(event_id) for event_id in raw_event_ids]
++    groups = details.get("event_groups")
++    if isinstance(groups, list):
++        lines = _unresolved_event_group_lines(groups)
++    else:
++        lines = [f"  Unresolved events: {len(event_ids)}"]
++        preview = event_ids[:5]
++        remaining = len(event_ids) - len(preview)
++        suffix = f" (+{remaining} more; use --json for all IDs)" if remaining else ""
++        lines.append(f"  Event IDs: {', '.join(preview)}{suffix}")
+     aliases = details.get("aliases")
+-    ledger_ref = str(details.get("ledger_ref", "REF"))
+-    lines = [f"  Unresolved events: {len(event_ids)}"]
+     if isinstance(aliases, list):
+         lines.append(
+             "  Affected aliases: " + ", ".join(str(alias) for alias in aliases)
+         )
+-    preview = event_ids[:5]
+-    remaining = len(event_ids) - len(preview)
+-    suffix = f" (+{remaining} more; use --json for all IDs)" if remaining else ""
+-    lines.append(f"  Event IDs: {', '.join(preview)}{suffix}")
++    ledger_ref = str(details.get("ledger_ref", "REF"))
+     lines.append(
+         "  Remediation: `taskledger migrate recover "
+         f"--ledger-ref {ledger_ref} "
+@@ -508,7 +575,7 @@ def _event_attribution_blocker_lines(blocker: dict[str, object]) -> list[str]:
+ def _event_attribution_human_lines(payload: dict[str, object]) -> list[str]:
+     event_mapping = payload.get("event_mapping")
+     attributions = payload.get("event_attributions")
+-    if not isinstance(event_mapping, dict) or not isinstance(attributions, list):
++    if not isinstance(attributions, list):
+         return []
+     rows = [item for item in attributions if isinstance(item, dict)]
+     reviewed = [
+@@ -518,9 +585,11 @@ def _event_attribution_human_lines(payload: dict[str, object]) -> list[str]:
+         "",
+         "Event attributions",
+         f"  Total: {len(rows)}",
++        f"  Automatic: {len(rows) - len(reviewed)}",
+         f"  Operator-reviewed: {len(reviewed)}",
+-        f"  Event map SHA256: {event_mapping.get('content_sha256')}",
+     ]
++    if isinstance(event_mapping, dict):
++        lines.append(f"  Event map SHA256: {event_mapping.get('content_sha256')}")
+     for item in reviewed[:8]:
+         lines.append(
+             f"  {item.get('event_id')} -> {item.get('resolved_task_id')} "
+@@ -532,6 +601,30 @@ def _event_attribution_human_lines(payload: dict[str, object]) -> list[str]:
+     return lines
+ 
+ 
++def _prerequisite_repair_human_lines(payload: dict[str, object]) -> list[str]:
++    blockers = payload.get("blockers")
++    if not isinstance(blockers, list):
++        return []
++    relation_blockers = [
++        blocker
++        for blocker in blockers
++        if isinstance(blocker, dict)
++        and blocker.get("code") == "TASKLEDGER_REUSED_TASK_ID_RELATION_EDIT_UNSUPPORTED"
++    ]
++    if not relation_blockers:
++        return []
++    lines = ["", "Prerequisite repairs"]
++    for blocker in relation_blockers:
++        details = blocker.get("details")
++        lines.append(f"  {blocker.get('message')}")
++        if isinstance(details, dict) and isinstance(
++            details.get("remediation_command"), str
++        ):
++            lines.append(f"  Run: {details['remediation_command']}")
++        lines.append("  Regenerate the recovery plan after repair.")
++    return lines
++
++
+ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
+     lines = [
+         "TASK DIRECTORY RECOVERY",
+@@ -543,6 +636,7 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
+         value = payload.get(key)
+         if value is not None:
+             lines.append(f"  {label}: {value}")
++    lines.extend(_prerequisite_repair_human_lines(payload))
+     lines.extend(_active_task_decision_human_lines(payload))
+     actions = payload.get("actions")
+     if isinstance(actions, list):
+@@ -568,17 +662,27 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
+                     if isinstance(proposed_id, str):
+                         destination = f"{destination} ({proposed_id})"
+             lines.append(f"  {action}: {source} -> {destination}")
+-    blockers = payload.get("blockers")
+-    if isinstance(blockers, list) and blockers:
++    raw_blockers = payload.get("blockers")
++    blockers = (
++        [
++            item
++            for item in raw_blockers
++            if isinstance(item, dict)
++            and item.get("code")
++            != "TASKLEDGER_REUSED_TASK_ID_RELATION_EDIT_UNSUPPORTED"
++        ]
++        if isinstance(raw_blockers, list)
++        else []
++    )
++    if blockers:
+         lines.extend(["", "Blockers"])
+         for item in blockers:
+-            if isinstance(item, dict):
+-                lines.append(f"  [{item.get('code')}] {item.get('message')}")
+-                lines.extend(_event_attribution_blocker_lines(item))
+-                lines.extend(_active_task_blocker_lines(item))
+-                remediation = item.get("remediation")
+-                if isinstance(remediation, list):
+-                    lines.extend(f"    {entry}" for entry in remediation)
++            lines.append(f"  [{item.get('code')}] {item.get('message')}")
++            lines.extend(_event_attribution_blocker_lines(item))
++            lines.extend(_active_task_blocker_lines(item))
++            remediation = item.get("remediation")
++            if isinstance(remediation, list):
++                lines.extend(f"    {entry}" for entry in remediation)
+     lines.extend(_event_attribution_human_lines(payload))
+     result = payload.get("result")
+     if isinstance(result, dict):
+@@ -695,6 +799,8 @@ def migrate_recover_command(
+                 )
+                 event_ids = payload.get("event_ids")
+                 count = len(event_ids) if isinstance(event_ids, list) else 0
++                groups = payload.get("event_group_ids")
++                group_count = len(groups) if isinstance(groups, list) else 0
+                 emit_payload(
+                     ctx,
+                     payload,
+@@ -703,6 +809,7 @@ def migrate_recover_command(
+                         "TASK EVENT MAP TEMPLATE\n"
+                         f"  Ledger: {payload.get('ledger_ref')}\n"
+                         f"  Path: {payload.get('path')}\n"
++                        f"  Unresolved event groups: {group_count}\n"
+                         f"  Unresolved events: {count}"
+                     ),
+                 )
+diff --git a/taskledger/cli_navigation.py b/taskledger/cli_navigation.py
+index c8fb2cb..975c4e0 100644
+--- a/taskledger/cli_navigation.py
++++ b/taskledger/cli_navigation.py
+@@ -49,8 +49,42 @@ def emit_next_action_command(
+     emit_payload(ctx, payload, human=_next_action_human(payload))
+ 
+ 
++def _execution_status_line(payload: dict[str, object]) -> str | None:
++    execution = payload.get("execution")
++    if not isinstance(execution, dict):
++        return None
++    disposition = execution.get("disposition")
++    if not isinstance(disposition, str):
++        return None
++    labels = {
++        "continue": "CONTINUE",
++        "user_input": "USER INPUT",
++        "blocked": "BLOCKED",
++        "terminal": "TERMINAL",
++    }
++    label = labels.get(disposition, disposition.upper())
++    if disposition == "blocked":
++        lock_status = payload.get("lock_status")
++        classification = (
++            lock_status.get("classification") if isinstance(lock_status, dict) else None
++        )
++        if classification in {
++            "active_other_actor",
++            "active_live_local_process",
++            "active_unverifiable_remote_or_unknown_process",
++        }:
++            label += " (foreign lock)"
++    return f"Execution: {label}"
++
++
+ def _next_action_human(payload: dict[str, object]) -> str:
+     lines = [f"{payload['action']}: {payload['reason']}"]
++    execution_line = _execution_status_line(payload)
++    if execution_line is not None:
++        lines.append(execution_line)
++    lock_notice = payload.get("lock_notice")
++    if isinstance(lock_notice, str):
++        lines.append(f"Lock: {lock_notice}")
+ 
+     next_item = payload.get("next_item")
+     if isinstance(next_item, dict):
+diff --git a/taskledger/cli_repair.py b/taskledger/cli_repair.py
+index de854b9..e1348da 100644
+--- a/taskledger/cli_repair.py
++++ b/taskledger/cli_repair.py
+@@ -1191,6 +1191,58 @@ def repair_run_command(
+     )
+ 
+ 
++def repair_change_runs_command(
++    ctx: typer.Context,
++    apply: Annotated[
++        bool, typer.Option("--apply", help="Apply the reviewed reconciliation plan.")
++    ] = False,
++    plan_id: Annotated[str | None, typer.Option("--plan-id")] = None,
++    reason: Annotated[str, typer.Option("--reason")] = "",
++    task_ref: Annotated[
++        str | None,
++        typer.Option("--task", help="Task ref. Defaults to the active task."),
++    ] = None,
++) -> None:
++    from taskledger.api.tasks import repair_non_implementation_changes
++
++    state = ctx.obj
++    assert isinstance(state, CLIState)
++    try:
++        task = resolve_cli_task(state.cwd, task_ref)
++        payload = repair_non_implementation_changes(
++            state.cwd,
++            task.id,
++            apply=apply,
++            plan_id=plan_id,
++            reason=reason,
++        )
++    except LaunchError as exc:
++        emit_error(ctx, exc)
++        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
++
++    status = str(payload.get("status", "unknown"))
++    changes = cast(list[dict[str, object]], payload.get("changes", []))
++    if status == "dry_run":
++        human_lines = [
++            f"change-run reconciliation dry run for {payload['task_id']}",
++            f"plan_id: {payload['plan_id']}",
++        ]
++        for change in changes:
++            human_lines.append(
++                f"  - {change['change_id']}: {change['kind']} {change['path']} "
++                f"(run {change['implementation_run']}, type {change['run_type']})"
++            )
++    elif status == "reconciled":
++        reconciled = cast(list[str], payload.get("reconciled_changes", []))
++        human_lines = [
++            f"reconciled {len(reconciled)} change records for {payload['task_id']}",
++            f"audit_event_id: {payload['audit_event_id']}",
++        ]
++    else:
++        human_lines = [f"no change-run reconciliation needed for {payload['task_id']}"]
++    emit_payload(ctx, payload, human="\n".join(human_lines))
++
++
+ def repair_planning_command_changes_command(
+     ctx: typer.Context,
+     reason: Annotated[str, typer.Option("--reason")],
+@@ -1330,6 +1382,7 @@ def register_repair_commands(repair_app: typer.Typer, doctor_app: typer.Typer) -
+     repair_app.command("planning-command-changes")(
+         repair_planning_command_changes_command
+     )
++    repair_app.command("change-runs")(repair_change_runs_command)
+     repair_app.command(
+         "task-dirs",
+         help="Remove empty slug directories backed by valid physical task records.",
+diff --git a/taskledger/command_inventory_rows.py b/taskledger/command_inventory_rows.py
+index 4e4cfd3..0fc2fd3 100644
+--- a/taskledger/command_inventory_rows.py
++++ b/taskledger/command_inventory_rows.py
+@@ -318,6 +318,8 @@ COMMAND_ROWS = (
+     _row("repair task-dirs", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE, tier=RARE),
+     _row("repair planning-command-changes", REPAIR, WRITE, REPAIR_SURFACE,
+          REPAIR_PHASE, tier=RARE),
++    _row("repair change-runs", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE,
++         tier=RARE),
+     _row("repair project-identity", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE,
+          tier=RARE),
+     _row("repair locks", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE, tier=RARE),
+diff --git a/taskledger/services/doctor_checks/task_checks.py b/taskledger/services/doctor_checks/task_checks.py
+index bde1a88..22a739c 100644
+--- a/taskledger/services/doctor_checks/task_checks.py
++++ b/taskledger/services/doctor_checks/task_checks.py
+@@ -169,7 +169,46 @@ def _scan_run_lock_integrity_for_task(
+         )
+         running_runs = [run for run in task_runs[task.id] if run.status == "running"]
+ 
+-        if task.status_stage in {"planning", "implementing", "validating"}:
++        expected_status_for_run_type = {
++            "planning": "planning",
++            "implementation": "implementing",
++            "validation": "validating",
++        }
++        run_type_for_lock_stage = {
++            "planning": "planning",
++            "implementing": "implementation",
++            "validating": "validation",
++        }
++        latest_run_attribute = {
++            "planning": "latest_planning_run",
++            "implementation": "latest_implementation_run",
++            "validation": "latest_validation_run",
++        }
++        matching_running_run = next(
++            (
++                run
++                for run in running_runs
++                if active_lock is not None
++                and run.run_id == active_lock.run_id
++                and run.run_type == run_type_for_lock_stage.get(active_lock.stage)
++                and run.status == "running"
++            ),
++            None,
++        )
++        consistent_transient_stage = (
++            task.status_stage in {"planning", "implementing", "validating"}
++            and active_lock is not None
++            and matching_running_run is not None
++            and active_lock.stage == task.status_stage
++            and expected_status_for_run_type.get(matching_running_run.run_type)
++            == task.status_stage
++            and getattr(task, latest_run_attribute[matching_running_run.run_type])
++            == matching_running_run.run_id
++        )
++        if (
++            task.status_stage in {"planning", "implementing", "validating"}
++            and not consistent_transient_stage
++        ):
+             errors.append(
+                 f"Task {task.id} persists transient stage "
+                 f"{task.status_stage} as status."
+@@ -332,6 +371,11 @@ def _scan_change_integrity_for_task(
+                             "change record; if it is valid, relink it to the "
+                             "correct implementation run."
+                         ),
++                        (
++                            "To preserve the original record without assigning a "
++                            "different run, review: "
++                            f"taskledger repair change-runs --task {task.id}"
++                        ),
+                     ],
+                 )
+             elif change_run.run_type != "implementation":
+@@ -341,6 +385,11 @@ def _scan_change_integrity_for_task(
+                         f"Inspect run: taskledger implement show --task {task.id} "
+                         f"--run {change.implementation_run}"
+                     ),
++                    (
++                        "To preserve the original record without assigning a "
++                        "different run, review: "
++                        f"taskledger repair change-runs --task {task.id}"
++                    ),
+                 ]
+                 if change.kind == "command" and change_run.run_type == "planning":
+                     hints.insert(
+diff --git a/taskledger/services/navigation.py b/taskledger/services/navigation.py
+index 3ad3573..5b700ec 100644
+--- a/taskledger/services/navigation.py
++++ b/taskledger/services/navigation.py
+@@ -556,6 +556,18 @@ def _build_next_action_payload(
+         payload["lock_status"] = lock_diagnostics_dict
+     if lock_warning is not None:
+         payload["lock_warning"] = lock_warning
++    if (
++        action == "todo-work"
++        and task.status_stage == "implementing"
++        and lock_diagnostics_dict is not None
++        and lock_diagnostics_dict.get("classification") == "active_same_actor"
++    ):
++        payload["lock_notice"] = (
++            "The matching implementation run is already active under the same actor. "
++            "Resume is not required, and repair is unnecessary. "
++            "Follow next_action and continue the todo "
++            "when continuation_required is true."
++        )
+     if guidance_command is not None:
+         payload["guidance_command"] = guidance_command
+     if action in {"plan-propose", "plan-regenerate"}:
+@@ -895,7 +907,17 @@ def _execution_disposition(payload: dict[str, object]) -> dict[str, object]:
+         if blocked
+         else None
+     )
++    disposition = (
++        "terminal"
++        if terminal
++        else "user_input"
++        if user_input
++        else "blocked"
++        if blocked
++        else "continue"
++    )
+     return {
++        "disposition": disposition,
+         "terminal": terminal,
+         "continuation_required": not terminal and not user_input and not blocked,
+         "requires_user_input": user_input and not terminal,
+@@ -1033,6 +1055,7 @@ def _lock_warning_for_action(
+         "active_dead_local_process",
+         "expired",
+         "active_current_execution",
++        "active_same_actor",
+     }:
+         return None
+     holder = lock.holder
+diff --git a/taskledger/services/task_capabilities.py b/taskledger/services/task_capabilities.py
+index 3fa7fe3..b0ec2d6 100644
+--- a/taskledger/services/task_capabilities.py
++++ b/taskledger/services/task_capabilities.py
+@@ -369,6 +369,7 @@ def _check_resume_can_perform(
+         and task.accepted_plan_version is not None
+     ):
+         from taskledger.services.lock_diagnostics import (
++            diagnose_lock,
+             lock_owned_by_current_execution,
+         )
+ 
+@@ -394,6 +395,32 @@ def _check_resume_can_perform(
+                     }
+                 ],
+             )
++        diagnostics = diagnose_lock(
++            lock,
++            task_id=task.id,
++            current_actor=current_actor,
++            current_harness=current_harness,
++        )
++        if diagnostics.classification == "active_same_actor":
++            message = (
++                "Matching implementation run is active with a same-actor lock. "
++                "Resume is not the next operation."
++            )
++            return (
++                False,
++                (
++                    "Implementation is already active, so resume is unnecessary. "
++                    "Follow next-action and continue the todo when "
++                    "continuation_required is true."
++                ),
++                [
++                    {
++                        "kind": "already_active",
++                        "message": message,
++                        "command_hint": f"taskledger next-action --task {task.id}",
++                    }
++                ],
++            )
+     if action == "expired-lock-resume":
+         ok = (
+             task.status_stage in {"approved", "implementing"}
+@@ -440,12 +467,7 @@ def _check_resume_can_perform(
+             }
+         )
+     if task.accepted_plan_version is None:
+-        blocking.append(
+-            {
+-                "kind": "approval",
+-                "message": "No accepted plan version.",
+-            }
+-        )
++        blocking.append({"kind": "approval", "message": "No accepted plan version."})
+     if (
+         implementation_run is None
+         or implementation_run.run_type != "implementation"
+@@ -454,7 +476,7 @@ def _check_resume_can_perform(
+         blocking.append(
+             {
+                 "kind": "implementation",
+-                "message": ("No running implementation run is available to resume."),
++                "message": "No running implementation run is available to resume.",
+             }
+         )
+     blocking.extend(cast(list[dict[str, object]], dependency_blockers))
+diff --git a/taskledger/services/task_repair.py b/taskledger/services/task_repair.py
+index 3d627bc..a4e0a8d 100644
+--- a/taskledger/services/task_repair.py
++++ b/taskledger/services/task_repair.py
+@@ -6,6 +6,9 @@ tasks.py re-exports them for backward compatibility.
+ 
+ from __future__ import annotations
+ 
++import base64
++import hashlib
++import json
+ from dataclasses import replace
+ from pathlib import Path
+ from typing import cast
+@@ -15,6 +18,7 @@ from taskledger.domain.states import (
+     EXIT_CODE_INVALID_TRANSITION,
+     EXIT_CODE_LOCK_CONFLICT,
+ )
++from taskledger.errors import LaunchError
+ from taskledger.services.run_store import (
+     _current_lock,
+     _lock_matches_run,
+@@ -27,13 +31,14 @@ from taskledger.services.task_queries import optional_run as _optional_run
+ from taskledger.storage.indexes import rebuild_taskledger_indexes
+ from taskledger.storage.project_context import require_mutable_project_context
+ from taskledger.storage.task_store import (
++    change_markdown_path,
+     list_changes,
++    list_runs,
+     require_taskledger_layout,
+     resolve_task,
+     resolve_taskledger_paths,
+     save_run,
+     save_task,
+-    task_dir,
+ )
+ from taskledger.timeutils import utc_now_iso
+ 
+@@ -180,6 +185,177 @@ def repair_orphaned_planning_run(
+     }
+ 
+ 
++def repair_non_implementation_changes(
++    workspace_root: Path,
++    task_ref: str,
++    *,
++    apply: bool = False,
++    plan_id: str | None = None,
++    reason: str = "",
++) -> dict[str, object]:
++    """Preserve and remove change records that lack implementation provenance."""
++    repair_reason = reason.strip()
++    if apply and not repair_reason:
++        raise _cli_error(
++            "Change-run reconciliation requires --reason when using --apply.",
++            EXIT_CODE_BAD_INPUT,
++        )
++    if apply and not plan_id:
++        raise _cli_error(
++            "Change-run reconciliation requires a reviewed dry-run --plan-id.",
++            EXIT_CODE_BAD_INPUT,
++        )
++    if not apply and plan_id is not None:
++        raise _cli_error(
++            "--plan-id is only valid when applying a change-run reconciliation.",
++            EXIT_CODE_BAD_INPUT,
++        )
++
++    task = resolve_task(workspace_root, task_ref)
++    paths = resolve_taskledger_paths(workspace_root)
++    run_map = {run.run_id: run for run in list_runs(workspace_root, task.id)}
++    candidates: list[dict[str, object]] = []
++    source_records: list[tuple[Path, bytes]] = []
++    for change in list_changes(workspace_root, task.id):
++        run = run_map.get(change.implementation_run)
++        if run is not None and run.run_type == "implementation":
++            continue
++        change_path = change_markdown_path(paths, task.id, change.change_id)
++        try:
++            raw_record = change_path.read_bytes()
++        except OSError as exc:
++            raise LaunchError(
++                f"Unable to read change record {change.change_id}: {exc}"
++            ) from exc
++        entry: dict[str, object] = {
++            "change_id": change.change_id,
++            "implementation_run": change.implementation_run,
++            "run_type": run.run_type if run is not None else None,
++            "run_status": run.status if run is not None else None,
++            "kind": change.kind,
++            "path": change.path,
++            "summary": change.summary,
++            "source_path": change_path.relative_to(paths.tasks_dir).as_posix(),
++            "source_sha256": hashlib.sha256(raw_record).hexdigest(),
++            "record": change.to_dict(),
++        }
++        candidates.append(entry)
++        source_records.append((change_path, raw_record))
++
++    fingerprint = {
++        "task_id": task.id,
++        "task_updated_at": task.updated_at,
++        "code_change_log_refs": list(task.code_change_log_refs),
++        "changes": [
++            {
++                "change_id": entry["change_id"],
++                "implementation_run": entry["implementation_run"],
++                "run_type": entry["run_type"],
++                "run_status": entry["run_status"],
++                "source_sha256": entry["source_sha256"],
++            }
++            for entry in candidates
++        ],
++    }
++    computed_plan_id = hashlib.sha256(
++        json.dumps(fingerprint, sort_keys=True, separators=(",", ":")).encode("utf-8")
++    ).hexdigest()
++    if apply and plan_id != computed_plan_id:
++        raise LaunchError(
++            (
++                "Change-run reconciliation plan changed since dry-run; "
++                "inspect a fresh plan."
++            ),
++            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
++            details={
++                "expected_plan_id": plan_id,
++                "current_plan_id": computed_plan_id,
++            },
++        )
++    if not candidates:
++        return {
++            "kind": "change_run_reconciliation",
++            "status": "nothing_to_reconcile",
++            "task_id": task.id,
++            "dry_run": not apply,
++            "plan_id": computed_plan_id,
++            "changes": [],
++        }
++    if not apply:
++        return {
++            "kind": "change_run_reconciliation",
++            "status": "dry_run",
++            "task_id": task.id,
++            "dry_run": True,
++            "plan_id": computed_plan_id,
++            "changes": candidates,
++            "next_command": (
++                "taskledger repair change-runs "
++                f"--task {task.id} --apply --plan-id {computed_plan_id} "
++                '--reason "Preserve misattributed change history."'
++            ),
++        }
++
++    if _current_lock(workspace_root, task.id) is not None or any(
++        run.status == "running" for run in run_map.values()
++    ):
++        raise _cli_error(
++            "Change-run reconciliation requires no active lock or running task run.",
++            EXIT_CODE_LOCK_CONFLICT,
++        )
++
++    audit_records = [
++        {
++            **entry,
++            "source_record_base64": base64.b64encode(raw_record).decode("ascii"),
++        }
++        for entry, (_, raw_record) in zip(candidates, source_records, strict=True)
++    ]
++    audit_event_id = _append_event(
++        workspace_root,
++        task.id,
++        "repair.change_run_reconciliation",
++        {
++            "action": "preserved_unattributed_change_records",
++            "plan_id": computed_plan_id,
++            "reason": repair_reason,
++            "changes": audit_records,
++            "note": (
++                "Original change records are preserved here because their recorded "
++                "run is not an implementation run; no replacement ownership was "
++                "inferred."
++            ),
++        },
++    )
++    if audit_event_id is None:
++        raise LaunchError(
++            "Change-run reconciliation requires task event logging to be enabled."
++        )
++
++    reconciled_ids = {str(entry["change_id"]) for entry in candidates}
++    updated_refs = tuple(
++        ref for ref in task.code_change_log_refs if ref not in reconciled_ids
++    )
++    if updated_refs != task.code_change_log_refs:
++        save_task(
++            workspace_root,
++            replace(task, code_change_log_refs=updated_refs, updated_at=utc_now_iso()),
++        )
++    for change_path, _ in source_records:
++        change_path.unlink()
++    rebuild_taskledger_indexes(paths)
++    return {
++        "kind": "change_run_reconciliation",
++        "status": "reconciled",
++        "task_id": task.id,
++        "dry_run": False,
++        "plan_id": computed_plan_id,
++        "reconciled_changes": sorted(reconciled_ids),
++        "audit_event_id": audit_event_id,
++        "reason": repair_reason,
++    }
++
++
+ def repair_planning_command_changes(
+     workspace_root: Path,
+     task_ref: str,
+@@ -207,7 +383,7 @@ def repair_planning_command_changes(
+             continue
+ 
+         repaired_changes.append(change.change_id)
+-        change_path = task_dir(paths, task.id) / "changes" / f"{change.change_id}.yaml"
++        change_path = change_markdown_path(paths, task.id, change.change_id)
+ 
+         if not dry_run:
+             updated_run = replace(
+diff --git a/taskledger/storage/event_identity_history.py b/taskledger/storage/event_identity_history.py
+index a39a9c6..9adc869 100644
+--- a/taskledger/storage/event_identity_history.py
++++ b/taskledger/storage/event_identity_history.py
+@@ -60,6 +60,7 @@ _EVENT_BASES = {
+     "before_candidate_creation",
+     "reviewed_candidate_boundary",
+     "operator_reviewed_mapping",
++    "candidate_generation_interval",
+ }
+ 
+ 
+@@ -157,7 +158,7 @@ def validate_event_attribution_rows(
+                     or not _is_source_path(row.get("source_path"))
+                     or not is_sha256(row.get("source_fingerprint"))
+                     or not is_sha256(row.get("event_map_sha256"))
+-                    or row.get("event_map_schema_version") != 1
++                    or row.get("event_map_schema_version") not in {1, 2}
+                     or isinstance(row.get("event_map_schema_version"), bool)
+                 )
+             )
+@@ -227,7 +228,7 @@ def _validate_history_mapping(
+             or not is_sha256(event_map_sha256)
+             or not isinstance(event_map_schema_version, int)
+             or isinstance(event_map_schema_version, bool)
+-            or event_map_schema_version != 1
++            or event_map_schema_version not in {1, 2}
+         ):
+             raise _history_error(
+                 "Reviewed event identity history provenance is invalid.",
+diff --git a/taskledger/storage/event_map.py b/taskledger/storage/event_map.py
+index 4f005d4..9766b7a 100644
+--- a/taskledger/storage/event_map.py
++++ b/taskledger/storage/event_map.py
+@@ -13,6 +13,14 @@ if TYPE_CHECKING:
+     from collections.abc import Sequence
+ 
+ 
++_EVENT_MAP_V2_SCHEMA_VERSION = 2
++_BATCH_KEYS = {
++    "group_id",
++    "source_path",
++    "source_fingerprint",
++    "event_count",
++    "event_ids_sha256",
++}
+ _EVENT_MAP_SCHEMA_VERSION = 1
+ _EVENT_MAP_KEYS = {"schema_version", "ledger_ref", "mappings"}
+ _MAPPING_KEYS = {"event_id", "source_path", "source_fingerprint"}
+@@ -32,12 +40,22 @@ class EventMapDecision:
+         }
+ 
+ 
++@dataclass(frozen=True, slots=True)
++class EventMapBatchDecision:
++    group_id: str
++    source_path: str
++    source_fingerprint: str
++    event_count: int
++    event_ids_sha256: str
++
++
+ @dataclass(frozen=True, slots=True)
+ class ReviewedEventMap:
+     schema_version: int
+     ledger_ref: str
+     content_sha256: str
+     mappings: tuple[EventMapDecision, ...]
++    batches: tuple[EventMapBatchDecision, ...] = ()
+ 
+ 
+ def _valid_source_path(value: str) -> bool:
+@@ -68,18 +86,24 @@ def load_reviewed_event_map(path: Path, *, ledger_ref: str) -> ReviewedEventMap:
+         payload = load_yaml_object_bytes(contents, "reviewed event map", path)
+     except LaunchError as exc:
+         raise event_map_error(f"Reviewed event map is invalid YAML: {path}.") from exc
+-    if not isinstance(payload, dict) or set(payload) != _EVENT_MAP_KEYS:
+-        raise event_map_error(
+-            "Reviewed event map must contain only "
+-            "schema_version, ledger_ref, and mappings."
+-        )
++    if not isinstance(payload, dict):
++        raise event_map_error("Reviewed event map must be a mapping.")
+     version = payload.get("schema_version")
+     if (
+         not isinstance(version, int)
+         or isinstance(version, bool)
+-        or version != _EVENT_MAP_SCHEMA_VERSION
++        or version not in {_EVENT_MAP_SCHEMA_VERSION, _EVENT_MAP_V2_SCHEMA_VERSION}
+     ):
+         raise event_map_error("Reviewed event map schema_version is unsupported.")
++    expected_keys = (
++        _EVENT_MAP_KEYS
++        if version == _EVENT_MAP_SCHEMA_VERSION
++        else {"schema_version", "ledger_ref", "batches", "mappings"}
++    )
++    if set(payload) != expected_keys:
++        raise event_map_error(
++            "Reviewed event map fields do not match its schema version."
++        )
+     if payload.get("ledger_ref") != ledger_ref:
+         raise event_map_error(
+             "Reviewed event map ledger_ref does not match the selected ledger."
+@@ -88,6 +112,49 @@ def load_reviewed_event_map(path: Path, *, ledger_ref: str) -> ReviewedEventMap:
+     if not isinstance(raw_mappings, list):
+         raise event_map_error("Reviewed event map mappings must be a list.")
+ 
++    batches: list[EventMapBatchDecision] = []
++    seen_group_ids: set[str] = set()
++    raw_batches = payload.get("batches", [])
++    if not isinstance(raw_batches, list):
++        raise event_map_error("Reviewed event map batches must be a list.")
++    for row in raw_batches:
++        if not isinstance(row, dict) or set(row) != _BATCH_KEYS:
++            raise event_map_error(
++                "Each reviewed event batch must contain only group_id, source_path, "
++                "source_fingerprint, event_count, and event_ids_sha256."
++            )
++        group_id = row.get("group_id")
++        source_path = row.get("source_path")
++        source_fingerprint = row.get("source_fingerprint")
++        event_count = row.get("event_count")
++        event_ids_sha256 = row.get("event_ids_sha256")
++        if (
++            not is_sha256(group_id)
++            or not isinstance(source_path, str)
++            or not _valid_source_path(source_path)
++            or not is_sha256(source_fingerprint)
++            or not isinstance(event_count, int)
++            or isinstance(event_count, bool)
++            or event_count <= 0
++            or not is_sha256(event_ids_sha256)
++        ):
++            raise event_map_error("Reviewed event map contains an invalid batch.")
++        normalized_group_id = str(group_id)
++        if normalized_group_id in seen_group_ids:
++            raise event_map_error(
++                f"Reviewed event map repeats group ID {normalized_group_id!r}."
++            )
++        seen_group_ids.add(normalized_group_id)
++        batches.append(
++            EventMapBatchDecision(
++                group_id=normalized_group_id,
++                source_path=source_path,
++                source_fingerprint=str(source_fingerprint),
++                event_count=event_count,
++                event_ids_sha256=str(event_ids_sha256),
++            )
++        )
++
+     mappings: list[EventMapDecision] = []
+     seen_event_ids: set[str] = set()
+     for row in raw_mappings:
+@@ -118,21 +185,78 @@ def load_reviewed_event_map(path: Path, *, ledger_ref: str) -> ReviewedEventMap:
+             )
+         )
+     return ReviewedEventMap(
+-        schema_version=_EVENT_MAP_SCHEMA_VERSION,
++        schema_version=version,
+         ledger_ref=ledger_ref,
+         content_sha256=hashlib.sha256(contents).hexdigest(),
+         mappings=tuple(mappings),
++        batches=tuple(batches),
+     )
+ 
+ 
+ def render_event_map_template(
++    ledger_ref: str,
++    unresolved_events: Sequence[dict[str, object]],
++    unresolved_groups: Sequence[dict[str, object]] | None = None,
++) -> str:
++    if unresolved_groups is None:
++        return _render_v1_event_map_template(ledger_ref, unresolved_events)
++    lines = [
++        "schema_version: 2",
++        f"ledger_ref: {json.dumps(ledger_ref)}",
++        "batches:",
++    ]
++    if not unresolved_groups:
++        lines.append("  []")
++    for group in unresolved_groups:
++        group_id = str(group.get("group_id", ""))
++        lines.extend(
++            [
++                f"  - group_id: {json.dumps(group_id)}",
++                '    source_path: ""',
++                '    source_fingerprint: ""',
++                f"    event_count: {group.get('event_count', 0)}",
++                (
++                    "    event_ids_sha256: "
++                    f"{json.dumps(str(group.get('event_ids_sha256', '')))}"
++                ),
++                (
++                    "    # Review "
++                    f"{_comment_value(group.get('stored_task_id'))}: "
++                    f"{group.get('event_count', 0)} events, "
++                    f"{_comment_value(group.get('first_timestamp'))} .. "
++                    f"{_comment_value(group.get('last_timestamp'))}; "
++                    f"reason: {_comment_value(group.get('reason'))}"
++                ),
++            ]
++        )
++        candidates = group.get("candidates")
++        if isinstance(candidates, list):
++            for candidate in candidates:
++                if not isinstance(candidate, dict):
++                    continue
++                lines.append(
++                    "    # candidate "
++                    f"{_comment_value(candidate.get('generation'))}: "
++                    f"{_comment_value(candidate.get('source_path'))} "
++                    f"sha256={_comment_value(candidate.get('source_fingerprint'))} "
++                    f"task_uuid={_comment_value(candidate.get('task_uuid'))} "
++                    f"title={_comment_value(candidate.get('title'))}"
++                )
++    lines.extend(["mappings:", "  []"])
++    if unresolved_events:
++        lines.append(
++            "# Individual mappings may be added for events not covered by a batch."
++        )
++    return "\n".join(lines) + "\n"
++
++
++def _render_v1_event_map_template(
+     ledger_ref: str, unresolved_events: Sequence[dict[str, object]]
+ ) -> str:
+     lines = ["schema_version: 1", f"ledger_ref: {json.dumps(ledger_ref)}", "mappings:"]
+     if not unresolved_events:
+         lines.append("  []")
+         return "\n".join(lines) + "\n"
+-
+     for event in unresolved_events:
+         event_id = str(event.get("event_id", ""))
+         lines.extend(
+@@ -142,28 +266,25 @@ def render_event_map_template(
+                 '    source_fingerprint: ""',
+             ]
+         )
+-        stored_task_id = event.get("stored_task_id")
+-        name = event.get("event")
+-        timestamp = event.get("timestamp")
+         lines.append(
+             "    # Review "
+-            f"{_comment_value(stored_task_id)} {_comment_value(name)} "
+-            f"at {_comment_value(timestamp)} and choose one candidate below."
++            f"{_comment_value(event.get('stored_task_id'))} "
++            f"{_comment_value(event.get('event'))} "
++            f"at {_comment_value(event.get('timestamp'))} "
++            "and choose one candidate below."
+         )
+         candidates = event.get("candidates")
+         if isinstance(candidates, list):
+             for candidate in candidates:
+                 if not isinstance(candidate, dict):
+                     continue
+-                generation = _comment_value(candidate.get("generation"))
+-                source_path = _comment_value(candidate.get("source_path"))
+-                fingerprint = _comment_value(candidate.get("source_fingerprint"))
+-                task_uuid = _comment_value(candidate.get("task_uuid"))
+-                title = _comment_value(candidate.get("title"))
+                 lines.append(
+                     "    # candidate "
+-                    f"{generation}: {source_path} sha256={fingerprint} "
+-                    f"task_uuid={task_uuid} title={title}"
++                    f"{_comment_value(candidate.get('generation'))}: "
++                    f"{_comment_value(candidate.get('source_path'))} "
++                    f"sha256={_comment_value(candidate.get('source_fingerprint'))} "
++                    f"task_uuid={_comment_value(candidate.get('task_uuid'))} "
++                    f"title={_comment_value(candidate.get('title'))}"
+                 )
+     return "\n".join(lines) + "\n"
+ 
+diff --git a/taskledger/storage/migrations.py b/taskledger/storage/migrations.py
+index c19f42c..f653815 100644
+--- a/taskledger/storage/migrations.py
++++ b/taskledger/storage/migrations.py
+@@ -240,6 +240,11 @@ def write_task_directory_event_map_template(
+             code="TASKLEDGER_EVENT_MAP_INVALID",
+         )
+     unresolved = plan.get("unresolved_event_attributions")
++    groups = plan.get("unresolved_event_groups")
++    if not isinstance(groups, list) or not all(
++        isinstance(item, dict) for item in groups
++    ):
++        raise LaunchError("Recovery plan has invalid unresolved event groups.")
+     if not isinstance(unresolved, list) or not all(
+         isinstance(item, dict) for item in unresolved
+     ):
+@@ -253,6 +258,7 @@ def write_task_directory_event_map_template(
+     contents = render_event_map_template(
+         paths.ledger_ref,
+         [item for item in unresolved if isinstance(item, dict)],
++        [item for item in groups if isinstance(item, dict)],
+     )
+     write_event_map_template(output_path, contents)
+     return {
+@@ -265,6 +271,11 @@ def write_task_directory_event_map_template(
+             for item in unresolved
+             if isinstance(item, dict) and item.get("event_id") is not None
+         ],
++        "event_group_ids": [
++            str(item["group_id"])
++            for item in groups
++            if isinstance(item, dict) and item.get("group_id") is not None
++        ],
+     }
+ 
+ 
+diff --git a/taskledger/storage/mixed_layout_active_task.py b/taskledger/storage/mixed_layout_active_task.py
+index 57874d4..68ceb99 100644
+--- a/taskledger/storage/mixed_layout_active_task.py
++++ b/taskledger/storage/mixed_layout_active_task.py
+@@ -55,13 +55,56 @@ def _prepare_active_task_references(
+     return active_references
+ 
+ 
++def _active_task_candidate_details(
++    action: dict[str, object],
++) -> list[dict[str, object]]:
++    candidate = action.get("candidate")
++    historical = action.get("historical_owner")
++    proposed = action.get("proposed")
++    if not all(isinstance(item, dict) for item in (candidate, historical, proposed)):
++        return []
++    assert isinstance(candidate, dict)
++    assert isinstance(historical, dict)
++    assert isinstance(proposed, dict)
++    return [
++        {
++            "generation": "historical",
++            "task_uuid": historical.get("task_uuid"),
++            "task_id": historical.get("task_id"),
++            "title": historical.get("title"),
++            "status_stage": historical.get("status_stage"),
++            "created_at": historical.get("created_at"),
++            "updated_at": historical.get("updated_at"),
++            "path": historical.get("path"),
++            "source_fingerprint": historical.get("bundle_fingerprint"),
++        },
++        {
++            "generation": "later",
++            "task_uuid": proposed.get("task_uuid"),
++            "task_id": proposed.get("task_id"),
++            "title": candidate.get("title"),
++            "status_stage": candidate.get("status_stage"),
++            "created_at": candidate.get("created_at"),
++            "updated_at": candidate.get("updated_at"),
++            "path": action.get("old"),
++            "source_fingerprint": action.get("source_fingerprint"),
++        },
++    ]
++
++
+ def _plan_active_references(
+     paths: Any,
+     final_inventory: Any,
+     reused_aliases: set[str],
++    reallocations: list[dict[str, object]],
+ ) -> tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
+     from taskledger.storage.bundle_reads import read_active_task_state_raw
+ 
++    actions_by_alias = {
++        str(action["old_alias"]): action
++        for action in reallocations
++        if isinstance(action.get("old_alias"), str)
++    }
+     try:
+         state = read_active_task_state_raw(paths)
+     except LaunchError as exc:
+@@ -149,6 +192,11 @@ def _plan_active_references(
+                     "`--active-task-rebind <proposed-UUIDv7>`."
+                 ),
+             }
++            candidate_action = actions_by_alias.get(str(task_id))
++            if candidate_action is not None:
++                active_details["candidates"] = _active_task_candidate_details(
++                    candidate_action
++                )
+             blockers.append(
+                 {
+                     "code": code,
+diff --git a/taskledger/storage/mixed_layout_events.py b/taskledger/storage/mixed_layout_events.py
+index 44d1fec..af15414 100644
+--- a/taskledger/storage/mixed_layout_events.py
++++ b/taskledger/storage/mixed_layout_events.py
+@@ -2,6 +2,8 @@
+ 
+ from __future__ import annotations
+ 
++import hashlib
++import json
+ from dataclasses import dataclass
+ from datetime import datetime, timezone
+ from pathlib import Path
+@@ -9,7 +11,11 @@ from typing import TYPE_CHECKING, Any
+ from uuid import UUID
+ 
+ from taskledger.errors import LaunchError
+-from taskledger.storage.event_map import ReviewedEventMap, load_reviewed_event_map
++from taskledger.storage.event_map import (
++    EventMapDecision,
++    ReviewedEventMap,
++    load_reviewed_event_map,
++)
+ from taskledger.storage.task_identity import TaskIdentityInventory
+ 
+ if TYPE_CHECKING:
+@@ -20,6 +26,7 @@ if TYPE_CHECKING:
+ class EventAttributionAssessment:
+     resolved: tuple[dict[str, object], ...]
+     unresolved: tuple[dict[str, object], ...]
++    unresolved_groups: tuple[dict[str, object], ...] = ()
+     event_mapping: dict[str, object] | None = None
+ 
+ 
+@@ -44,6 +51,74 @@ def _parse_aware_datetime(value: object, *, label: str, blocker_code: str) -> da
+     return parsed.astimezone(timezone.utc)
+ 
+ 
++def _expand_reviewed_batches(
++    reviewed_event_map: ReviewedEventMap,
++    unresolved_groups: tuple[dict[str, object], ...],
++) -> list[EventMapDecision]:
++    from taskledger.storage.event_map import event_map_error
++
++    groups_by_id: dict[str, list[dict[str, object]]] = {}
++    for group in unresolved_groups:
++        group_id = group.get("group_id")
++        if isinstance(group_id, str):
++            groups_by_id.setdefault(group_id, []).append(group)
++    expanded: list[EventMapDecision] = []
++    covered_event_ids: set[str] = set()
++    for batch in reviewed_event_map.batches:
++        matches = groups_by_id.get(batch.group_id, [])
++        if len(matches) != 1:
++            raise event_map_error(
++                f"Reviewed event batch {batch.group_id!r} is stale or unknown."
++            )
++        group = matches[0]
++        event_ids = group.get("event_ids")
++        if not isinstance(event_ids, list) or not all(
++            isinstance(event_id, str) for event_id in event_ids
++        ):
++            raise event_map_error(
++                "Current unresolved event group has invalid event IDs."
++            )
++        encoded_event_ids = json.dumps(event_ids, separators=(",", ":")).encode("utf-8")
++        current_event_ids_sha256 = hashlib.sha256(encoded_event_ids).hexdigest()
++        if (
++            len(event_ids) != batch.event_count
++            or current_event_ids_sha256 != batch.event_ids_sha256
++        ):
++            raise event_map_error(
++                f"Reviewed event batch {batch.group_id!r} has stale event coverage."
++            )
++        candidates = group.get("candidates")
++        matching_candidates = (
++            [
++                candidate
++                for candidate in candidates
++                if isinstance(candidate, dict)
++                and candidate.get("source_path") == batch.source_path
++                and candidate.get("source_fingerprint") == batch.source_fingerprint
++            ]
++            if isinstance(candidates, list)
++            else []
++        )
++        if len(matching_candidates) != 1:
++            raise event_map_error(
++                f"Reviewed event batch {batch.group_id!r} selects a stale candidate."
++            )
++        for event_id in event_ids:
++            if event_id in covered_event_ids:
++                raise event_map_error(
++                    f"Reviewed event batches overlap at event {event_id!r}."
++                )
++            covered_event_ids.add(event_id)
++            expanded.append(
++                EventMapDecision(
++                    event_id=event_id,
++                    source_path=batch.source_path,
++                    source_fingerprint=batch.source_fingerprint,
++                )
++            )
++    return expanded
++
++
+ def _resolve_reviewed_event_map(
+     reviewed_event_map: ReviewedEventMap,
+     *,
+@@ -53,6 +128,7 @@ def _resolve_reviewed_event_map(
+     unresolved: list[dict[str, object]],
+     known_event_ids: set[str],
+     affected_event_ids: set[str],
++    unresolved_groups: tuple[dict[str, object], ...] = (),
+ ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+     from taskledger.storage.event_map import event_map_error
+ 
+@@ -61,10 +137,16 @@ def _resolve_reviewed_event_map(
+         for item in unresolved
+         if isinstance(item.get("event_id"), str)
+     }
++    batch_decisions = _expand_reviewed_batches(reviewed_event_map, unresolved_groups)
++    batch_event_ids = {mapping.event_id for mapping in batch_decisions}
++    individual_event_ids = {mapping.event_id for mapping in reviewed_event_map.mappings}
++    if batch_event_ids.intersection(individual_event_ids):
++        raise event_map_error("Reviewed event map covers an event more than once.")
++    decisions = [*batch_decisions, *reviewed_event_map.mappings]
+     resolved_ids = {str(item["event_id"]) for item in attributions}
+     reviewed_attributions: list[dict[str, object]] = []
+     normalized_mappings: list[dict[str, object]] = []
+-    for mapping in reviewed_event_map.mappings:
++    for mapping in decisions:
+         event_id = mapping.event_id
+         if event_id not in known_event_ids:
+             raise event_map_error(
+@@ -171,6 +253,547 @@ def _resolve_reviewed_event_map(
+     return remaining, reviewed_attributions, normalized_mappings
+ 
+ 
++def _source_ordered_events(events_dir: Path, events: list[Any]) -> list[Any]:
++    positions: dict[str, int] = {}
++    position = 0
++    for path in sorted(events_dir.glob("*.ndjson")):
++        try:
++            lines = path.read_text(encoding="utf-8").splitlines()
++        except OSError as exc:
++            raise LaunchError(f"Failed to read event log {path}: {exc}") from exc
++        for line in lines:
++            if not line.strip():
++                continue
++            try:
++                payload = json.loads(line)
++            except json.JSONDecodeError as exc:
++                raise LaunchError(f"Failed to read event log {path}: {exc}") from exc
++            event_id = payload.get("event_id") if isinstance(payload, dict) else None
++            if isinstance(event_id, str):
++                positions[event_id] = position
++            position += 1
++    return sorted(events, key=lambda event: positions.get(event.event_id, position))
++
++
++def _candidate_interval_context(
++    action: dict[str, object],
++) -> tuple[dict[str, object], dict[str, object], dict[str, object], datetime] | None:
++    candidate = action.get("candidate")
++    historical = action.get("historical_owner")
++    proposed = action.get("proposed")
++    if not all(isinstance(item, dict) for item in (candidate, historical, proposed)):
++        return None
++    assert isinstance(candidate, dict)
++    assert isinstance(historical, dict)
++    assert isinstance(proposed, dict)
++    if historical.get("status_stage") != "done":
++        return None
++    if (candidate.get("slug"), candidate.get("title")) == (
++        historical.get("slug"),
++        historical.get("title"),
++    ):
++        return None
++    if not isinstance(proposed.get("task_uuid"), str):
++        return None
++    if not isinstance(historical.get("task_uuid"), str):
++        return None
++    try:
++        candidate_time = _parse_aware_datetime(
++            candidate.get("created_at"),
++            label=f"Candidate {action.get('old_alias')} created_at",
++            blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++        )
++        candidate_updated = _parse_aware_datetime(
++            candidate.get("updated_at"),
++            label=f"Candidate {action.get('old_alias')} updated_at",
++            blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++        )
++        historical_updated = _parse_aware_datetime(
++            historical.get("updated_at"),
++            label=f"Historical owner {action.get('old_alias')} updated_at",
++            blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++        )
++    except LaunchError:
++        return None
++    if historical_updated > candidate_time or candidate_updated < candidate_time:
++        return None
++    return candidate, historical, proposed, candidate_time
++
++
++def _find_candidate_creation_boundary(
++    alias_events: list[Any],
++    candidate: dict[str, object],
++    candidate_time: datetime,
++    *,
++    alias: str,
++) -> tuple[int, datetime] | None:
++    candidate_identity = (candidate.get("slug"), candidate.get("title"))
++    matching_boundaries: list[tuple[int, datetime]] = []
++    for index, event in enumerate(alias_events):
++        if event.event != "task.created":
++            continue
++        event_identity = (event.data.get("slug"), event.data.get("title"))
++        if event_identity != candidate_identity:
++            continue
++        try:
++            boundary_time = _parse_aware_datetime(
++                event.ts,
++                label=f"Candidate {alias} creation event timestamp",
++                blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++            )
++        except LaunchError:
++            return None
++        if boundary_time < candidate_time:
++            return None
++        matching_boundaries.append((index, boundary_time))
++    if len(matching_boundaries) != 1:
++        return None
++    return matching_boundaries[0]
++
++
++def _has_pre_boundary_conflict(
++    alias_events: list[Any],
++    boundary_index: int,
++    candidate_time: datetime,
++    *,
++    proposed_uuid: str,
++    historical_uuid: str,
++    existing_history: dict[str, dict[str, object]],
++) -> bool:
++    for event in alias_events[:boundary_index]:
++        try:
++            event_time = _parse_aware_datetime(
++                event.ts,
++                label=f"Event {event.event_id} timestamp",
++                blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++            )
++        except LaunchError:
++            return True
++        prior_mapping = existing_history.get(event.event_id)
++        prior_uuid = (
++            prior_mapping.get("task_uuid") if prior_mapping is not None else None
++        )
++        if event.task_uuid is not None and event.task_uuid not in {
++            proposed_uuid,
++            historical_uuid,
++        }:
++            return True
++        if prior_uuid is not None and prior_uuid not in {
++            proposed_uuid,
++            historical_uuid,
++        }:
++            return True
++        if event.task_uuid == proposed_uuid or prior_uuid == proposed_uuid:
++            return True
++        if event_time < candidate_time:
++            continue
++        if event.event == "task.created":
++            return True
++        if event.task_uuid is not None and event.task_uuid != proposed_uuid:
++            return True
++        if prior_uuid is not None and prior_uuid != proposed_uuid:
++            return True
++    return False
++
++
++def _post_boundary_interval_event_ids(
++    alias_events: list[Any],
++    boundary_index: int,
++    boundary_time: datetime,
++    *,
++    proposed_uuid: str,
++    existing_history: dict[str, dict[str, object]],
++) -> set[str]:
++    interval_event_ids: set[str] = set()
++    previous_time = boundary_time
++    for event in alias_events[boundary_index + 1 :]:
++        try:
++            event_time = _parse_aware_datetime(
++                event.ts,
++                label=f"Event {event.event_id} timestamp",
++                blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++            )
++        except LaunchError:
++            break
++        if event_time < previous_time or event.event == "task.created":
++            break
++        previous_time = event_time
++        if event.task_uuid is not None:
++            if event.task_uuid != proposed_uuid:
++                break
++            continue
++        prior_mapping = existing_history.get(event.event_id)
++        if prior_mapping is not None:
++            if prior_mapping.get("task_uuid") != proposed_uuid:
++                break
++            continue
++        interval_event_ids.add(event.event_id)
++    return interval_event_ids
++
++
++def _candidate_interval_event_ids(
++    alias_events: list[Any],
++    action: dict[str, object],
++    *,
++    existing_history: dict[str, dict[str, object]],
++) -> set[str]:
++    context = _candidate_interval_context(action)
++    if context is None:
++        return set()
++    candidate, historical, proposed, candidate_time = context
++    alias = str(action.get("old_alias"))
++    boundary = _find_candidate_creation_boundary(
++        alias_events, candidate, candidate_time, alias=alias
++    )
++    if boundary is None:
++        return set()
++    boundary_index, boundary_time = boundary
++    if _has_pre_boundary_conflict(
++        alias_events,
++        boundary_index,
++        candidate_time,
++        proposed_uuid=str(proposed["task_uuid"]),
++        historical_uuid=str(historical["task_uuid"]),
++        existing_history=existing_history,
++    ):
++        return set()
++    return _post_boundary_interval_event_ids(
++        alias_events,
++        boundary_index,
++        boundary_time,
++        proposed_uuid=str(proposed["task_uuid"]),
++        existing_history=existing_history,
++    )
++
++
++def _reallocation_indexes(
++    reallocations: list[dict[str, object]],
++) -> tuple[dict[str, dict[str, object]], dict[str, tuple[str, str]]]:
++    by_alias: dict[str, dict[str, object]] = {}
++    proposed_by_uuid: dict[str, tuple[str, str]] = {}
++    for action in reallocations:
++        alias = action.get("old_alias")
++        candidate = action.get("candidate")
++        historical = action.get("historical_owner")
++        proposed = action.get("proposed")
++        if (
++            not isinstance(alias, str)
++            or not isinstance(candidate, dict)
++            or not isinstance(historical, dict)
++            or not isinstance(proposed, dict)
++            or not isinstance(proposed.get("task_uuid"), str)
++            or not isinstance(proposed.get("task_id"), str)
++        ):
++            raise LaunchError("Completed-receipt event identity plan is invalid.")
++        by_alias[alias] = action
++        proposed_uuid = str(proposed["task_uuid"])
++        proposed_by_uuid[proposed_uuid] = (proposed_uuid, str(proposed["task_id"]))
++    return by_alias, proposed_by_uuid
++
++
++def _unresolved_event_attribution(
++    event: Any,
++    action: dict[str, object],
++    reason: str,
++) -> dict[str, object]:
++    candidate = action.get("candidate")
++    historical = action.get("historical_owner")
++    proposed = action.get("proposed")
++    if not all(isinstance(item, dict) for item in (candidate, historical, proposed)):
++        raise LaunchError("Completed-receipt event identity plan is invalid.")
++    assert isinstance(candidate, dict)
++    assert isinstance(historical, dict)
++    assert isinstance(proposed, dict)
++    return {
++        "event_id": event.event_id,
++        "stored_task_id": event.task_id,
++        "stored_task_uuid": event.task_uuid,
++        "event": event.event,
++        "timestamp": event.ts,
++        "reason": reason,
++        "candidates": [
++            {
++                "generation": "historical",
++                "source_path": historical.get("path"),
++                "source_fingerprint": historical.get("bundle_fingerprint"),
++                "task_uuid": historical.get("task_uuid"),
++                "task_id": historical.get("task_id"),
++                "slug": historical.get("slug"),
++                "title": historical.get("title"),
++            },
++            {
++                "generation": "later",
++                "source_path": action.get("old"),
++                "source_fingerprint": action.get("source_fingerprint"),
++                "task_uuid": proposed.get("task_uuid"),
++                "task_id": proposed.get("task_id"),
++                "slug": candidate.get("slug"),
++                "title": candidate.get("title"),
++            },
++        ],
++    }
++
++
++def _resolve_event_attribution(
++    event: Any,
++    action: dict[str, object],
++    *,
++    base_inventory: TaskIdentityInventory,
++    proposed_by_uuid: dict[str, tuple[str, str]],
++    existing_history: dict[str, dict[str, object]],
++    interval_event_ids: set[str],
++) -> tuple[dict[str, object] | None, dict[str, object] | None]:
++    candidate = action.get("candidate")
++    historical = action.get("historical_owner")
++    proposed = action.get("proposed")
++    if not all(isinstance(item, dict) for item in (candidate, historical, proposed)):
++        raise LaunchError("Completed-receipt event identity plan is invalid.")
++    assert isinstance(candidate, dict)
++    assert isinstance(historical, dict)
++    assert isinstance(proposed, dict)
++    alias = str(action["old_alias"])
++    target: tuple[str, str] | None = None
++    basis: str | None = None
++
++    if event.task_uuid is not None:
++        try:
++            explicit_uuid = UUID(event.task_uuid)
++        except ValueError:
++            explicit_uuid = None
++        identity = (
++            base_inventory.by_uuid.get(explicit_uuid)
++            if explicit_uuid is not None and str(explicit_uuid) == event.task_uuid
++            else None
++        )
++        if identity is not None:
++            target = (str(identity.task_uuid), identity.task_id)
++        else:
++            target = proposed_by_uuid.get(event.task_uuid)
++        proposed_uuid = str(proposed["task_uuid"])
++        if target is not None and target[0] == proposed_uuid:
++            try:
++                event_time = _parse_aware_datetime(
++                    event.ts,
++                    label=f"Event {event.event_id} timestamp",
++                    blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++                )
++                candidate_time = _parse_aware_datetime(
++                    candidate.get("created_at"),
++                    label=f"Candidate {alias} created_at",
++                    blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++                )
++            except LaunchError as exc:
++                return None, _unresolved_event_attribution(event, action, str(exc))
++            if event_time < candidate_time:
++                return None, _unresolved_event_attribution(
++                    event,
++                    action,
++                    "later-generation UUID predates candidate creation metadata",
++                )
++        basis = "explicit_uuid"
++        if target is None or target[0] != event.task_uuid:
++            return None, _unresolved_event_attribution(
++                event, action, "explicit task UUID is missing"
++            )
++    else:
++        old_mapping = existing_history.get(event.event_id)
++        if old_mapping is not None:
++            target = (
++                str(old_mapping["task_uuid"]),
++                str(old_mapping["task_id_at_recovery"]),
++            )
++            basis = "existing_durable_history"
++        else:
++            try:
++                event_time = _parse_aware_datetime(
++                    event.ts,
++                    label=f"Event {event.event_id} timestamp",
++                    blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++                )
++                candidate_time = _parse_aware_datetime(
++                    candidate.get("created_at"),
++                    label=f"Candidate {alias} created_at",
++                    blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++                )
++            except LaunchError as exc:
++                return None, _unresolved_event_attribution(event, action, str(exc))
++            candidate_identity = (candidate.get("slug"), candidate.get("title"))
++            historical_identity = (historical.get("slug"), historical.get("title"))
++            event_identity = (event.data.get("slug"), event.data.get("title"))
++            matching_candidate_created = (
++                event.event == "task.created"
++                and candidate_identity != historical_identity
++                and event_identity == candidate_identity
++            )
++            if matching_candidate_created and event_time < candidate_time:
++                return None, _unresolved_event_attribution(
++                    event,
++                    action,
++                    "candidate creation event predates candidate creation metadata",
++                )
++            if event_time < candidate_time:
++                target = (str(historical["task_uuid"]), str(historical["task_id"]))
++                basis = "before_candidate_creation"
++            elif matching_candidate_created:
++                target = (str(proposed["task_uuid"]), str(proposed["task_id"]))
++                basis = "reviewed_candidate_boundary"
++            elif event.event_id in interval_event_ids:
++                target = (str(proposed["task_uuid"]), str(proposed["task_id"]))
++                basis = "candidate_generation_interval"
++            else:
++                return None, _unresolved_event_attribution(
++                    event,
++                    action,
++                    "event has no unique owner after candidate creation",
++                )
++
++    if event.event_id in existing_history:
++        if str(existing_history[event.event_id]["task_uuid"]) != target[0]:
++            return None, _unresolved_event_attribution(
++                event, action, "event conflicts with existing durable identity history"
++            )
++        return None, None
++    return {
++        "event_id": event.event_id,
++        "event_ts": event.ts,
++        "stored_task_id": event.task_id,
++        "stored_task_uuid": event.task_uuid,
++        "resolved_task_uuid": target[0],
++        "resolved_task_id": target[1],
++        "source_legacy_task_id": alias,
++        "basis": basis,
++    }, None
++
++
++def _unresolved_group_signature(row: dict[str, object]) -> str:
++    signature = {
++        "stored_task_id": row.get("stored_task_id"),
++        "reason": row.get("reason"),
++        "candidates": row.get("candidates"),
++    }
++    return json.dumps(signature, sort_keys=True, separators=(",", ":"))
++
++
++def _make_unresolved_event_group(
++    ledger_ref: str,
++    alias: str,
++    rows: list[dict[str, object]],
++    *,
++    boundary_before: str | None,
++    boundary_after: str | None,
++) -> dict[str, object]:
++    event_ids = [str(row["event_id"]) for row in rows]
++    candidates = rows[0].get("candidates")
++    reason = rows[0].get("reason")
++    event_ids_encoded = json.dumps(event_ids, separators=(",", ":")).encode("utf-8")
++    event_ids_sha256 = hashlib.sha256(event_ids_encoded).hexdigest()
++    payload = {
++        "ledger_ref": ledger_ref,
++        "stored_task_id": alias,
++        "candidates": candidates,
++        "reason": reason,
++        "event_ids": event_ids,
++        "boundary_before_event_id": boundary_before,
++        "boundary_after_event_id": boundary_after,
++    }
++    group_id = hashlib.sha256(
++        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
++    ).hexdigest()
++    return {
++        "group_id": group_id,
++        "stored_task_id": alias,
++        "event_count": len(rows),
++        "first_event_id": event_ids[0],
++        "last_event_id": event_ids[-1],
++        "first_timestamp": rows[0].get("timestamp"),
++        "last_timestamp": rows[-1].get("timestamp"),
++        "reason": reason,
++        "event_ids": event_ids,
++        "event_ids_sha256": event_ids_sha256,
++        "candidates": candidates,
++        "boundary_before_event_id": boundary_before,
++        "boundary_after_event_id": boundary_after,
++    }
++
++
++def _build_unresolved_event_groups(
++    ledger_ref: str,
++    events_by_alias: dict[str, list[Any]],
++    unresolved: list[dict[str, object]],
++) -> tuple[dict[str, object], ...]:
++    unresolved_by_id = {str(row["event_id"]): row for row in unresolved}
++    groups: list[dict[str, object]] = []
++    for alias in sorted(events_by_alias):
++        pending: list[dict[str, object]] = []
++        pending_signature: str | None = None
++        pending_before: str | None = None
++        previous_event_id: str | None = None
++        previous_time: datetime | None = None
++        for event in events_by_alias[alias]:
++            row = unresolved_by_id.get(event.event_id)
++            try:
++                event_time = _parse_aware_datetime(
++                    event.ts,
++                    label=f"Event {event.event_id} timestamp",
++                    blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
++                )
++            except LaunchError:
++                event_time = None
++            out_of_order = (
++                event_time is not None
++                and previous_time is not None
++                and event_time < previous_time
++            )
++            barrier = (
++                event_time is None
++                or out_of_order
++                or event.event == "task.created"
++                or event.task_uuid is not None
++            )
++            signature = _unresolved_group_signature(row) if row is not None else None
++            if pending and (barrier or row is None or signature != pending_signature):
++                groups.append(
++                    _make_unresolved_event_group(
++                        ledger_ref,
++                        alias,
++                        pending,
++                        boundary_before=pending_before,
++                        boundary_after=event.event_id,
++                    )
++                )
++                pending = []
++                pending_signature = None
++            if row is not None:
++                if barrier:
++                    groups.append(
++                        _make_unresolved_event_group(
++                            ledger_ref,
++                            alias,
++                            [row],
++                            boundary_before=previous_event_id,
++                            boundary_after=event.event_id,
++                        )
++                    )
++                else:
++                    if not pending:
++                        pending_before = previous_event_id
++                        pending_signature = signature
++                    pending.append(row)
++            previous_event_id = event.event_id
++            previous_time = event_time
++        if pending:
++            groups.append(
++                _make_unresolved_event_group(
++                    ledger_ref,
++                    alias,
++                    pending,
++                    boundary_before=pending_before,
++                    boundary_after=None,
++                )
++            )
++    return tuple(groups)
++
++
+ def _plan_event_attributions(
+     paths: TaskledgerStoragePaths,
+     base_inventory: TaskIdentityInventory,
+@@ -187,186 +810,47 @@ def _plan_event_attributions(
+         if event_map_path is not None
+         else None
+     )
+-    by_alias: dict[str, dict[str, object]] = {}
+-    proposed_by_uuid: dict[str, tuple[str, str]] = {}
+-    for action_row in reallocations:
+-        alias = action_row.get("old_alias")
+-        candidate_action = action_row.get("candidate")
+-        historical_action = action_row.get("historical_owner")
+-        proposed_action = action_row.get("proposed")
+-        if (
+-            not isinstance(alias, str)
+-            or not isinstance(candidate_action, dict)
+-            or not isinstance(historical_action, dict)
+-            or not isinstance(proposed_action, dict)
+-            or not isinstance(proposed_action.get("task_uuid"), str)
+-            or not isinstance(proposed_action.get("task_id"), str)
+-        ):
+-            raise LaunchError("Completed-receipt event identity plan is invalid.")
+-        by_alias[alias] = action_row
+-        proposed_by_uuid[str(proposed_action["task_uuid"])] = (
+-            str(proposed_action["task_uuid"]),
+-            str(proposed_action["task_id"]),
++    by_alias, proposed_by_uuid = _reallocation_indexes(reallocations)
++    existing_history = load_event_identity_attributions(paths)
++    events = _source_ordered_events(paths.events_dir, load_events(paths.events_dir))
++    known_event_ids = {event.event_id for event in events}
++    events_by_alias: dict[str, list[Any]] = {alias: [] for alias in by_alias}
++    for event in events:
++        if event.task_id in events_by_alias:
++            events_by_alias[event.task_id].append(event)
++    interval_event_ids_by_alias = {
++        alias: _candidate_interval_event_ids(
++            alias_events,
++            by_alias[alias],
++            existing_history=existing_history,
+         )
++        for alias, alias_events in events_by_alias.items()
++    }
+ 
+-    existing_history = load_event_identity_attributions(paths)
+     attributions: list[dict[str, object]] = []
+     unresolved: list[dict[str, object]] = []
+-    events = load_events(paths.events_dir)
+-    known_event_ids = {event.event_id for event in events}
+     affected_event_ids: set[str] = set()
+     for event in events:
+-        event_action = by_alias.get(event.task_id)
+-        if event_action is None:
++        action = by_alias.get(event.task_id)
++        if action is None:
+             continue
+         affected_event_ids.add(event.event_id)
+-        event_candidate = event_action.get("candidate")
+-        event_historical = event_action.get("historical_owner")
+-        event_proposed = event_action.get("proposed")
+-        if (
+-            not isinstance(event_candidate, dict)
+-            or not isinstance(event_historical, dict)
+-            or not isinstance(event_proposed, dict)
+-        ):
+-            raise LaunchError("Completed-receipt event identity plan is invalid.")
+-        alias = str(event_action["old_alias"])
+-
+-        def add_unresolved(
+-            reason: str,
+-            event: Any = event,
+-            event_action: dict[str, object] = event_action,
+-            event_candidate: dict[str, object] = event_candidate,
+-            event_historical: dict[str, object] = event_historical,
+-            event_proposed: dict[str, object] = event_proposed,
+-        ) -> None:
+-            unresolved.append(
+-                {
+-                    "event_id": event.event_id,
+-                    "stored_task_id": event.task_id,
+-                    "stored_task_uuid": event.task_uuid,
+-                    "event": event.event,
+-                    "timestamp": event.ts,
+-                    "reason": reason,
+-                    "candidates": [
+-                        {
+-                            "generation": "historical",
+-                            "source_path": event_historical.get("path"),
+-                            "source_fingerprint": event_historical.get(
+-                                "bundle_fingerprint"
+-                            ),
+-                            "task_uuid": event_historical.get("task_uuid"),
+-                            "task_id": event_historical.get("task_id"),
+-                            "slug": event_historical.get("slug"),
+-                            "title": event_historical.get("title"),
+-                        },
+-                        {
+-                            "generation": "later",
+-                            "source_path": event_action.get("old"),
+-                            "source_fingerprint": event_action.get(
+-                                "source_fingerprint"
+-                            ),
+-                            "task_uuid": event_proposed.get("task_uuid"),
+-                            "task_id": event_proposed.get("task_id"),
+-                            "slug": event_candidate.get("slug"),
+-                            "title": event_candidate.get("title"),
+-                        },
+-                    ],
+-                }
+-            )
+-
+-        target: tuple[str, str] | None = None
+-        basis: str | None = None
+-
+-        if event.task_uuid is not None:
+-            try:
+-                explicit_uuid = UUID(event.task_uuid)
+-            except ValueError:
+-                explicit_uuid = None
+-            identity = (
+-                base_inventory.by_uuid.get(explicit_uuid)
+-                if explicit_uuid is not None and str(explicit_uuid) == event.task_uuid
+-                else None
+-            )
+-            if identity is not None:
+-                target = (str(identity.task_uuid), identity.task_id)
+-            else:
+-                target = proposed_by_uuid.get(event.task_uuid)
+-            basis = "explicit_uuid"
+-            if target is None or target[0] != event.task_uuid:
+-                add_unresolved("explicit task UUID is missing")
+-                continue
+-        else:
+-            old_mapping = existing_history.get(event.event_id)
+-            if old_mapping is not None:
+-                target_uuid = str(old_mapping["task_uuid"])
+-                target = (target_uuid, str(old_mapping["task_id_at_recovery"]))
+-                basis = "existing_durable_history"
+-            else:
+-                try:
+-                    event_time = _parse_aware_datetime(
+-                        event.ts,
+-                        label=f"Event {event.event_id} timestamp",
+-                        blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
+-                    )
+-                    candidate_time = _parse_aware_datetime(
+-                        event_candidate.get("created_at"),
+-                        label=f"Candidate {alias} created_at",
+-                        blocker_code="TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS",
+-                    )
+-                except LaunchError as exc:
+-                    add_unresolved(str(exc))
+-                    continue
+-                if event_time < candidate_time:
+-                    target = (
+-                        str(event_historical["task_uuid"]),
+-                        str(event_historical["task_id"]),
+-                    )
+-                    basis = "before_candidate_creation"
+-                else:
+-                    candidate_identity = (
+-                        event_candidate.get("slug"),
+-                        event_candidate.get("title"),
+-                    )
+-                    historical_identity = (
+-                        event_historical.get("slug"),
+-                        event_historical.get("title"),
+-                    )
+-                    event_identity = (
+-                        event.data.get("slug"),
+-                        event.data.get("title"),
+-                    )
+-                    if (
+-                        event.event == "task.created"
+-                        and candidate_identity != historical_identity
+-                        and event_identity == candidate_identity
+-                    ):
+-                        target = (
+-                            str(event_proposed["task_uuid"]),
+-                            str(event_proposed["task_id"]),
+-                        )
+-                        basis = "reviewed_candidate_boundary"
+-                    else:
+-                        add_unresolved(
+-                            "event has no unique owner after candidate creation"
+-                        )
+-                        continue
+-
+-        if event.event_id in existing_history:
+-            if str(existing_history[event.event_id]["task_uuid"]) != target[0]:
+-                add_unresolved("event conflicts with existing durable identity history")
+-            continue
+-        attributions.append(
+-            {
+-                "event_id": event.event_id,
+-                "event_ts": event.ts,
+-                "stored_task_id": event.task_id,
+-                "stored_task_uuid": event.task_uuid,
+-                "resolved_task_uuid": target[0],
+-                "resolved_task_id": target[1],
+-                "source_legacy_task_id": alias,
+-                "basis": basis,
+-            }
++        attribution, unresolved_row = _resolve_event_attribution(
++            event,
++            action,
++            base_inventory=base_inventory,
++            proposed_by_uuid=proposed_by_uuid,
++            existing_history=existing_history,
++            interval_event_ids=interval_event_ids_by_alias.get(event.task_id, set()),
+         )
++        if unresolved_row is not None:
++            unresolved.append(unresolved_row)
++        elif attribution is not None:
++            attributions.append(attribution)
++
++    unresolved_groups = _build_unresolved_event_groups(
++        paths.ledger_ref, events_by_alias, unresolved
++    )
+ 
+     event_mapping: dict[str, object] | None = None
+     if reviewed_event_map is not None:
+@@ -379,6 +863,7 @@ def _plan_event_attributions(
+                 unresolved=unresolved,
+                 known_event_ids=known_event_ids,
+                 affected_event_ids=affected_event_ids,
++                unresolved_groups=unresolved_groups,
+             )
+         )
+         attributions.extend(reviewed_attributions)
+@@ -389,9 +874,13 @@ def _plan_event_attributions(
+                 normalized_mappings, key=lambda item: str(item["event_id"])
+             ),
+         }
++        unresolved_groups = _build_unresolved_event_groups(
++            paths.ledger_ref, events_by_alias, unresolved
++        )
+     unresolved.sort(key=lambda item: str(item["event_id"]))
+     return EventAttributionAssessment(
+         resolved=tuple(attributions),
+         unresolved=tuple(unresolved),
++        unresolved_groups=unresolved_groups,
+         event_mapping=event_mapping,
+     )
+diff --git a/taskledger/storage/mixed_layout_journal.py b/taskledger/storage/mixed_layout_journal.py
+index b4dc221..bc855ea 100644
+--- a/taskledger/storage/mixed_layout_journal.py
++++ b/taskledger/storage/mixed_layout_journal.py
+@@ -723,6 +723,9 @@ def _verify_untouched_sources(
+     fingerprints = journal.get("source_fingerprints")
+     if not isinstance(fingerprints, list):
+         raise LaunchError("Mixed-recovery journal source fingerprints are invalid.")
++    if journal.get("status") == "complete":
++        # Fingerprints guard migration apply and rollback, not later task work.
++        return
+     mutated = _journal_paths._mutated_source_paths(journal)
+     for item in fingerprints:
+         if not isinstance(item, dict):
+@@ -733,11 +736,6 @@ def _verify_untouched_sources(
+             raise LaunchError("Mixed-recovery journal source fingerprint is invalid.")
+         if relative in mutated:
+             continue
+-        if journal.get("status") == "complete" and relative in {
+-            "ledger_manifest",
+-            "storage_meta",
+-        }:
+-            continue
+         path = _journal_paths._path_for_fingerprint(paths, relative)
+         if _path_fingerprint(path) != expected:
+             raise LaunchError(
+@@ -1607,14 +1605,7 @@ def _verify_completed_reallocations(
+             raise LaunchError(
+                 f"Completed reallocation paths disagree: {source}, {destination}."
+             )
+-        if _path_fingerprint(destination) != item.get("edited_fingerprint"):
+-            raise LaunchError(f"Completed reallocation bundle differs: {destination}.")
+-        for edit in _reallocation_edits(item):
+-            path = destination / str(edit["path"])
+-            if not _journal_paths._source_hash_matches(
+-                path, edit.get("expected_sha256")
+-            ):
+-                raise LaunchError(f"Completed reallocation metadata differs: {path}.")
++        # Complete bundles remain mutable; identity is checked from task.md below.
+         task_path = destination / "task.md"
+         metadata, _ = read_markdown_front_matter(task_path)
+         if (
+@@ -1666,14 +1657,25 @@ def validate_completed_mixed_recovery(
+             raise LaunchError(f"Completed mixed recovery disagrees with {destination}.")
+     for item in _journal_list(journal, "relation_backfills"):
+         path = paths.ledger_dir / str(item["path"])
+-        if not _journal_paths._source_hash_matches(path, item.get("expected_sha256")):
+-            raise LaunchError(f"Completed mixed recovery relation differs: {path}.")
++        if not path.is_file():
++            raise LaunchError(f"Completed mixed recovery relation is missing: {path}.")
+     _validate_migrated_storage(paths, require_relation_uuids=True)
+     current_snapshot = _inventory_snapshot(paths)
+     if journal.get("schema_version") == 3:
+-        if current_snapshot != _journal_inventory(journal, "inventory_after"):
++        expected_identities = {
++            (task_id, task_uuid, legacy_task_id)
++            for task_id, task_uuid, _state, legacy_task_id in _journal_inventory(
++                journal, "inventory_after"
++            )
++        }
++        current_identities = {
++            (task_id, task_uuid, legacy_task_id)
++            for task_id, task_uuid, _state, legacy_task_id in current_snapshot
++        }
++        if not expected_identities.issubset(current_identities):
+             raise LaunchError(
+-                "Completed reallocation differs from its final identity inventory.",
++                "Completed reallocation lost an identity from its final identity "
++                "inventory.",
+                 code="TASKLEDGER_TASK_IDENTITY_CONFLICT",
+             )
+         return
+diff --git a/taskledger/storage/mixed_layout_recovery.py b/taskledger/storage/mixed_layout_recovery.py
+index 3076be8..d43406d 100644
+--- a/taskledger/storage/mixed_layout_recovery.py
++++ b/taskledger/storage/mixed_layout_recovery.py
+@@ -59,6 +59,7 @@ class MixedLayoutRecoveryPlan:
+     task_reallocations: tuple[dict[str, object], ...] = ()
+     event_attributions: tuple[dict[str, object], ...] = ()
+     unresolved_event_attributions: tuple[dict[str, object], ...] = ()
++    unresolved_event_groups: tuple[dict[str, object], ...] = ()
+     event_mapping: dict[str, object] | None = None
+     active_task_decision: dict[str, object] | None = None
+     active_references: tuple[dict[str, object], ...] = ()
+@@ -116,6 +117,7 @@ class MixedLayoutRecoveryPlan:
+             "receipt_identity_claims": list(self.receipt_identity_claims),
+             "event_attributions": list(self.event_attributions),
+             "unresolved_event_attributions": list(self.unresolved_event_attributions),
++            "unresolved_event_groups": list(self.unresolved_event_groups),
+             "event_mapping": self.event_mapping,
+             "active_task_decision": self.active_task_decision,
+             "active_references": list(self.active_references),
+@@ -389,9 +391,12 @@ def _collect_completed_reuse_candidate_rows(
+                 "historical_fingerprint": _path_fingerprint(historical_path),
+                 "historical_slug": historical_metadata.get("slug"),
+                 "historical_title": historical_metadata.get("title"),
++                "historical_status_stage": historical_metadata.get("status_stage"),
++                "historical_updated_at": historical_metadata.get("updated_at"),
+                 "slug": task.slug,
+                 "title": task.title,
+                 "status_stage": task.status_stage,
++                "candidate_updated_at": metadata.get("updated_at"),
+             }
+         )
+     return candidate_rows
+@@ -630,6 +635,7 @@ def _allocate_completed_reuse_identities(
+                     "slug": item["slug"],
+                     "title": item["title"],
+                     "status_stage": item["status_stage"],
++                    "updated_at": item["candidate_updated_at"],
+                 },
+                 "historical_owner": {
+                     "path": str(item["new"]),
+@@ -640,6 +646,8 @@ def _allocate_completed_reuse_identities(
+                     "task_record_sha256": item["historical_record_sha256"],
+                     "bundle_fingerprint": item["historical_fingerprint"],
+                     "created_at": item["historical_created_at"],
++                    "status_stage": item["historical_status_stage"],
++                    "updated_at": item["historical_updated_at"],
+                 },
+                 "proposed": {
+                     "path": destination.relative_to(paths.ledger_dir).as_posix(),
+@@ -1023,6 +1031,7 @@ def _plan_completed_receipt_reallocations(
+         paths,
+         final_inventory,
+         {str(action["old_alias"]) for action in reallocation_actions},
++        reallocation_actions,
+     )
+     (
+         active_references,
+@@ -1118,6 +1127,7 @@ def _plan_completed_receipt_reallocations(
+                 ),
+                 "details": {
+                     "events": list(event_assessment.unresolved),
++                    "event_groups": list(event_assessment.unresolved_groups),
+                     "event_ids": event_ids,
+                     "ledger_ref": paths.ledger_ref,
+                     "aliases": aliases,
+@@ -1159,6 +1169,7 @@ def _plan_completed_receipt_reallocations(
+         event_mapping=event_assessment.event_mapping,
+         active_task_decision=active_task_decision,
+         unresolved_event_attributions=event_assessment.unresolved,
++        unresolved_event_groups=event_assessment.unresolved_groups,
+         task_reallocations=tuple(reallocation_actions),
+         receipt_identity_claims=tuple(inventory_claims),
+         active_references=active_references,
+diff --git a/tests/test_command_inventory.py b/tests/test_command_inventory.py
+index fd62f96..9e1e913 100644
+--- a/tests/test_command_inventory.py
++++ b/tests/test_command_inventory.py
+@@ -37,7 +37,7 @@ from taskledger.command_inventory_rows import build_command_metadata
+ def test_registry_preserves_all_command_spec_values_and_order() -> None:
+     encoded = json.dumps(COMMAND_METADATA, separators=(",", ":")).encode()
+     assert hashlib.sha256(encoded).hexdigest() == (
+-        "4fd75e1d539905d7750fb3f320e7771d5567fd0aba8a3de5dc3dcdd0707ec152"
++        "0db3d43c9b55a4be8697f8b5f3ddd88dac06b62deb7a87a7d632bfe556b0a02d"
+     )
+ 
+ 
+diff --git a/tests/test_docs_and_skill.py b/tests/test_docs_and_skill.py
+index e499ac7..3d38b89 100644
+--- a/tests/test_docs_and_skill.py
++++ b/tests/test_docs_and_skill.py
+@@ -167,6 +167,23 @@ def test_skill_requires_whole_task_continuation() -> None:
+     assert "not one todo per chat response" in skill
+ 
+ 
++def test_skill_prevents_false_stops_for_active_same_actor_runs() -> None:
++    skill = (
++        (ROOT / "skills" / "taskledger" / "SKILL.md")
++        .read_text(encoding="utf-8")
++        .lower()
++    )
++    for phrase in (
++        "active_same_actor",
++        "continuation_required",
++        "do not call `implement resume`",
++        "baseline test",
++        "no source changes",
++        "continue implementing",
++    ):
++        assert phrase in skill
++
++
+ def test_skill_has_single_repair_warning() -> None:
+     skill = (ROOT / "skills" / "taskledger" / "SKILL.md").read_text(encoding="utf-8")
+     assert skill.count("Do not use repair commands") == 1
+diff --git a/tests/test_doctor.py b/tests/test_doctor.py
+index 84f9c49..e5e8def 100644
+--- a/tests/test_doctor.py
++++ b/tests/test_doctor.py
+@@ -38,6 +38,7 @@ from taskledger.storage.task_store import (
+     save_task,
+     save_todos,
+     task_dir,
++    task_lock_path,
+ )
+ from tests.support.project import ensure_project_layout
+ 
+@@ -378,6 +379,106 @@ def test_inspect_transient_stage_in_status(tmp_path: Path) -> None:
+     assert any("persists transient stage" in e for e in result["errors"])
+ 
+ 
++@pytest.mark.parametrize(
++    ("status_stage", "run_type", "lock_stage", "run_pointer"),
++    [
++        ("planning", "planning", "planning", "latest_planning_run"),
++        ("implementing", "implementation", "implementing", "latest_implementation_run"),
++        ("validating", "validation", "validating", "latest_validation_run"),
++    ],
++)
++def test_doctor_accepts_consistent_active_transient_stage(
++    tmp_path: Path,
++    status_stage: str,
++    run_type: str,
++    lock_stage: str,
++    run_pointer: str,
++) -> None:
++    task_fields: dict[str, object] = {
++        "status_stage": status_stage,
++        run_pointer: "run-0001",
++    }
++    if run_type == "implementation":
++        task_fields.update(latest_plan_version=1, accepted_plan_version=1)
++    task = _task(**task_fields)
++    save_task(tmp_path, task)
++    if run_type == "implementation":
++        save_plan(
++            tmp_path,
++            PlanRecord(
++                task_id=task.id,
++                plan_version=1,
++                body="accepted plan",
++                status="accepted",
++                created_by=_actor(),
++                criteria=(AcceptanceCriterion(id="ac-1", text="test"),),
++            ),
++        )
++    save_run(
++        tmp_path,
++        _run(run_id="run-0001", run_type=run_type, status="running"),
++    )
++    paths = ensure_project_layout(tmp_path)
++    _write_lock_yaml(
++        task_lock_path(paths, task.id),
++        _lock(stage=lock_stage, run_id="run-0001"),
++    )
++
++    result = inspect_project(tmp_path)
++
++    assert not any("persists transient stage" in error for error in result["errors"])
++    assert not any(
++        "running run without a matching active lock" in error
++        for error in result["errors"]
++    )
++
++
++@pytest.mark.parametrize(
++    ("lock_stage", "lock_run_id"),
++    [(None, None), ("implementing", "run-9999"), ("planning", "run-0001")],
++)
++def test_doctor_rejects_inconsistent_active_implementation_state(
++    tmp_path: Path,
++    lock_stage: str | None,
++    lock_run_id: str | None,
++) -> None:
++    task = _task(
++        status_stage="implementing",
++        latest_plan_version=1,
++        accepted_plan_version=1,
++        latest_implementation_run="run-0001",
++    )
++    save_task(tmp_path, task)
++    save_plan(
++        tmp_path,
++        PlanRecord(
++            task_id=task.id,
++            plan_version=1,
++            body="accepted plan",
++            status="accepted",
++            created_by=_actor(),
++            criteria=(AcceptanceCriterion(id="ac-1", text="test"),),
++        ),
++    )
++    save_run(
++        tmp_path,
++        _run(run_id="run-0001", run_type="implementation", status="running"),
++    )
++    if lock_stage is not None and lock_run_id is not None:
++        paths = ensure_project_layout(tmp_path)
++        _write_lock_yaml(
++            task_lock_path(paths, task.id),
++            _lock(stage=lock_stage, run_id=lock_run_id),
++        )
++
++    result = inspect_project(tmp_path)
++
++    assert any(
++        "persists transient stage implementing as status" in error
++        for error in result["errors"]
++    )
++
++
+ # specmason: req=REQ-0017 ac=AC-0195
+ def test_inspect_multiple_running_runs(tmp_path: Path) -> None:
+     task = _task()
+diff --git a/tests/test_execution_disposition.py b/tests/test_execution_disposition.py
+index ae82a4f..a8c96ce 100644
+--- a/tests/test_execution_disposition.py
++++ b/tests/test_execution_disposition.py
+@@ -57,3 +57,24 @@ def test_validation_check_needs_actionable_item():
+         _finalize_next_action_payload(payload)["execution"]["continuation_required"]
+         is True
+     )
++
++
++@pytest.mark.parametrize(
++    ("payload", "expected"),
++    [
++        ({"action": "todo-work", "status_stage": "implementing"}, "continue"),
++        ({"action": "plan-approve", "status_stage": "plan_review"}, "user_input"),
++        (
++            {
++                "action": "todo-work",
++                "status_stage": "implementing",
++                "lock_status": {"classification": "active_other_actor"},
++            },
++            "blocked",
++        ),
++        ({"action": "none", "status_stage": "done"}, "terminal"),
++    ],
++)
++def test_execution_disposition_has_stable_enum(payload, expected):
++    finalized = _finalize_next_action_payload(payload)
++    assert finalized["execution"]["disposition"] == expected
+diff --git a/tests/test_task_directory_migration.py b/tests/test_task_directory_migration.py
+index ec56eba..308a01f 100644
+--- a/tests/test_task_directory_migration.py
++++ b/tests/test_task_directory_migration.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++from dataclasses import replace
+ from pathlib import Path
+ from uuid import uuid4
+ 
+@@ -27,7 +28,9 @@ from taskledger.storage.task_identity import (
+ )
+ from taskledger.storage.task_store import (
+     TaskledgerStoragePaths,
++    resolve_task,
+     resolve_taskledger_paths,
++    save_task,
+     taskledger_paths_for_ledger_ref,
+ )
+ 
+@@ -1052,8 +1055,10 @@ def test_clean_ledger_writes_are_isolated_from_blocked_main_recovery(
+         "Affected aliases: task-0001, task-0002, task-0003, task-0004, task-0005"
+         in human.output
+     )
+-    assert "evt-ttsforge-ambiguous-1" in human.output
+-    assert "+1 more; use --json for all IDs" in human.output
++    assert "TTSForge reused task-0001" in human.output
++    assert "Unresolved event groups:" in human.output
++    assert "Event attributions" in human.output
++    assert "Automatic: 5" in human.output
+     assert "--write-event-map-template" in human.output
+     assert "--event-map ./taskledger-event-map.yaml" in human.output
+     assert recovery_before.apply_safe is False
+@@ -1151,6 +1156,26 @@ def _write_event_map(path: Path, ledger_ref: str, entries: list[dict[str, str]])
+     return contents
+ 
+ 
++def _write_event_map_v2(
++    path: Path,
++    ledger_ref: str,
++    batches: list[dict[str, object]],
++    mappings: list[dict[str, object]] | None = None,
++) -> None:
++    import json
++
++    contents = json.dumps(
++        {
++            "schema_version": 2,
++            "ledger_ref": ledger_ref,
++            "batches": batches,
++            "mappings": mappings or [],
++        },
++        indent=2,
++    )
++    path.write_text(contents + "\n", encoding="utf-8")
++
++
+ def test_recovery_backup_excludes_only_held_coordination_locks(tmp_path: Path) -> None:
+     from taskledger.storage.mixed_layout_backup import _recovery_backup_sources
+ 
+@@ -1170,6 +1195,46 @@ def test_recovery_backup_excludes_only_held_coordination_locks(tmp_path: Path) -
+     assert all(str(paths.ledger_dir / name) not in sources for name in lock_names)
+ 
+ 
++def test_active_task_ambiguity_lists_candidate_evidence_without_rebinding(
++    tmp_path: Path,
++) -> None:
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
++    plan = plan_mixed_layout_recovery(paths)
++    blocker = next(
++        item
++        for item in plan.blockers
++        if item["code"] == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS"
++    )
++    details = blocker["details"]
++    assert isinstance(details, dict)
++    candidates = details["candidates"]
++    assert isinstance(candidates, list)
++    assert [item["generation"] for item in candidates] == ["historical", "later"]
++    for candidate in candidates:
++        assert candidate["task_uuid"]
++        assert candidate["task_id"]
++        assert candidate["title"]
++        assert candidate["status_stage"]
++        assert candidate["created_at"]
++        assert candidate["updated_at"]
++        assert candidate["path"]
++    assert plan.active_task_decision is None
++
++    human = _invoke_cli(root, "migrate", "recover", "--ledger-ref", "main")
++    assert human.exit_code == 0, human.output
++    assert "Historical candidate:" in human.output
++    assert "Later candidate:" in human.output
++    for candidate in candidates:
++        assert str(candidate["title"]) in human.output
++        assert str(candidate["status_stage"]) in human.output
++        assert str(candidate["created_at"]) in human.output
++        assert str(candidate["updated_at"]) in human.output
++    assert "--active-task-rebind <proposed-UUIDv7>" in human.output
++    assert "Decision: rebind" not in human.output
++
++
+ def test_reviewed_event_map_resolves_unresolved_events_and_hashes_decisions(
+     tmp_path: Path,
+ ) -> None:
+@@ -1268,6 +1333,145 @@ def test_reviewed_event_map_resolves_unresolved_events_and_hashes_decisions(
+     assert edited.plan_id != reviewed.plan_id
+ 
+ 
++def test_event_map_v2_expands_groups_into_durable_event_receipts(
++    tmp_path: Path,
++) -> None:
++    from taskledger.storage.event_identity_history import (
++        load_event_identity_attributions,
++        persist_event_attribution_history,
++    )
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
++    initial = plan_mixed_layout_recovery(paths)
++    group = initial.unresolved_event_groups[0]
++    candidates = group["candidates"]
++    assert isinstance(candidates, list)
++    later = next(
++        item
++        for item in candidates
++        if isinstance(item, dict) and item.get("generation") == "later"
++    )
++    batch = {
++        "group_id": group["group_id"],
++        "source_path": later["source_path"],
++        "source_fingerprint": later["source_fingerprint"],
++        "event_count": group["event_count"],
++        "event_ids_sha256": group["event_ids_sha256"],
++    }
++    map_path = tmp_path / "event-map-v2.yaml"
++    _write_event_map_v2(map_path, paths.ledger_ref, [batch])
++
++    reviewed = plan_mixed_layout_recovery(paths, event_map_path=map_path)
++
++    assert reviewed.event_mapping is not None
++    assert reviewed.event_mapping["schema_version"] == 2
++    event_ids = set(group["event_ids"])
++    reviewed_rows = [
++        row for row in reviewed.event_attributions if row.get("event_id") in event_ids
++    ]
++    assert len(reviewed_rows) == group["event_count"]
++    assert all(row["basis"] == "operator_reviewed_mapping" for row in reviewed_rows)
++    assert all(row["event_map_schema_version"] == 2 for row in reviewed_rows)
++    assert all(
++        row["event_map_sha256"] == reviewed.event_mapping["content_sha256"]
++        for row in reviewed_rows
++    )
++    assert not event_ids.intersection(
++        {str(row["event_id"]) for row in reviewed.unresolved_event_attributions}
++    )
++
++    history_path = persist_event_attribution_history(
++        paths,
++        {
++            "event_attributions": reviewed_rows,
++            "transaction_id": "0190a5e0-0000-7000-8000-000000000001",
++            "plan_id": reviewed.plan_id,
++            "completed_at": "2025-01-01T00:00:00+00:00",
++            "prior_receipt": {"sha256": "a" * 64},
++        },
++    )
++    assert history_path is not None
++    history = load_event_identity_attributions(paths)
++    assert event_ids.issubset(history)
++
++
++def test_event_map_v2_rejects_stale_groups_and_duplicate_coverage(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.errors import LaunchError
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
++    initial = plan_mixed_layout_recovery(paths)
++    group = initial.unresolved_event_groups[0]
++    candidates = group["candidates"]
++    assert isinstance(candidates, list)
++    later = next(
++        item
++        for item in candidates
++        if isinstance(item, dict) and item.get("generation") == "later"
++    )
++    batch = {
++        "group_id": group["group_id"],
++        "source_path": later["source_path"],
++        "source_fingerprint": later["source_fingerprint"],
++        "event_count": group["event_count"],
++        "event_ids_sha256": group["event_ids_sha256"],
++    }
++    stale_map = tmp_path / "stale-event-map-v2.yaml"
++    _write_event_map_v2(stale_map, paths.ledger_ref, [batch])
++    last_time = datetime.fromisoformat(
++        str(group["last_timestamp"]).replace("Z", "+00:00")
++    )
++    _append_test_task_event(
++        paths,
++        str(group["stored_task_id"]),
++        "evt-v2-stale-group-extension",
++        (last_time + timedelta(seconds=1)).isoformat(),
++        "change.logged",
++    )
++    with pytest.raises(LaunchError, match="stale or unknown"):
++        plan_mixed_layout_recovery(paths, event_map_path=stale_map)
++
++    _root, duplicate_paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(
++        tmp_path / "duplicate"
++    )
++    duplicate_initial = plan_mixed_layout_recovery(duplicate_paths)
++    duplicate_group = duplicate_initial.unresolved_event_groups[0]
++    duplicate_candidates = duplicate_group["candidates"]
++    assert isinstance(duplicate_candidates, list)
++    duplicate_later = next(
++        item
++        for item in duplicate_candidates
++        if isinstance(item, dict) and item.get("generation") == "later"
++    )
++    duplicate_batch = {
++        "group_id": duplicate_group["group_id"],
++        "source_path": duplicate_later["source_path"],
++        "source_fingerprint": duplicate_later["source_fingerprint"],
++        "event_count": duplicate_group["event_count"],
++        "event_ids_sha256": duplicate_group["event_ids_sha256"],
++    }
++    event_id = str(duplicate_group["event_ids"][0])
++    mapping = {
++        "event_id": event_id,
++        "source_path": duplicate_later["source_path"],
++        "source_fingerprint": duplicate_later["source_fingerprint"],
++    }
++    duplicate_map = tmp_path / "duplicate-event-map-v2.yaml"
++    _write_event_map_v2(
++        duplicate_map,
++        duplicate_paths.ledger_ref,
++        [duplicate_batch],
++        [mapping],
++    )
++    with pytest.raises(LaunchError, match="covers an event more than once"):
++        plan_mixed_layout_recovery(duplicate_paths, event_map_path=duplicate_map)
++
++
+ def test_incomplete_reviewed_event_map_leaves_unmapped_events_blocked(
+     tmp_path: Path,
+ ) -> None:
+@@ -1429,11 +1633,12 @@ def test_event_map_template_is_read_only_for_the_selected_ledger(
+     assert isinstance(result, dict)
+     assert result["kind"] == "task_event_map_template"
+     assert len(result["event_ids"]) == 6
++    assert result["event_group_ids"]
+     template = template_path.read_text(encoding="utf-8")
+     assert "candidate historical:" in template
+     assert "candidate later:" in template
+     assert _scoped_state_snapshot(paths) == before
+-    with pytest.raises(LaunchError, match="invalid mapping"):
++    with pytest.raises(LaunchError, match="invalid batch"):
+         load_reviewed_event_map(template_path, ledger_ref="main")
+ 
+ 
+@@ -2161,6 +2366,31 @@ def test_completed_receipt_reallocation_apply_moves_and_reindexes_complete_bundl
+     }
+     assert event_bytes_after == event_bytes_before
+ 
++    from taskledger.services.task_events import append_task_event
++
++    assert (
++        append_task_event(
++            _root,
++            new_task_id,
++            "task.post_recovery_audit",
++            {"source": "completed mixed-layout recovery test"},
++        )
++        is not None
++    )
++    for relative, original_bytes in event_bytes_before.items():
++        assert (paths.events_dir / relative).read_bytes() == original_bytes
++    for task_ref in (historical_task_id, new_task_id):
++        task = resolve_task(_root, task_ref)
++        save_task(_root, replace(task, notes=(*task.notes, "Post-recovery update.")))
++    created = create_task(
++        _root,
++        title="Task created after completed recovery",
++        description="",
++        slug="post-recovery-task",
++    )
++    assert created.id not in {historical_task_id, new_task_id}
++    validate_completed_mixed_recovery(paths, journal)
++
+ 
+ def test_completed_receipt_reallocation_resumes_after_bundle_move(
+     tmp_path: Path, monkeypatch
+@@ -4680,6 +4910,8 @@ def test_ttsforge_external_relation_repair_then_reviewed_recovery(
+         "clear",
+     )
+     assert f"taskledger repair relation --task-uuid {child.task_uuid}" in cli.output
++    assert cli.output.index("Prerequisite repairs") < cli.output.index("Active task")
++    assert "Regenerate the recovery plan after repair." in cli.output
+     plan = repair_task_relation(
+         root, task_uuid=str(child.task_uuid), field="parent_task_uuid"
+     )
+@@ -5066,3 +5298,549 @@ def test_active_task_decision_resumes_after_pointer_write(
+     assert result["status"] == "complete"
+     active = read_active_task_state_raw(paths)
+     assert active is not None and active.task_uuid == rebind_uuid
++
++
++def _mark_reused_historical_task_terminal(
++    paths: TaskledgerStoragePaths,
++    alias: str,
++    candidate_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.frontmatter import (
++        read_markdown_front_matter,
++        write_markdown_front_matter,
++    )
++    from taskledger.storage.task_identity import inspect_legacy_identity_claims
++
++    candidate_metadata, candidate_body = read_markdown_front_matter(candidate_path)
++    candidate_created = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    candidate_metadata["updated_at"] = (
++        candidate_created + timedelta(seconds=1)
++    ).isoformat()
++    write_markdown_front_matter(candidate_path, candidate_metadata, candidate_body)
++    historical = next(
++        entry
++        for entry in inspect_legacy_identity_claims(paths, alias)
++        if entry.legacy_task_id == alias and entry.source_kind == "uuid_task"
++    )
++    task_path = historical.path / "task.md"
++    metadata, body = read_markdown_front_matter(task_path)
++    metadata["status_stage"] = "done"
++    metadata["updated_at"] = (candidate_created - timedelta(seconds=1)).isoformat()
++    write_markdown_front_matter(task_path, metadata, body)
++
++
++def _append_test_task_event(
++    paths: TaskledgerStoragePaths,
++    alias: str,
++    event_id: str,
++    timestamp: str,
++    event_name: str,
++    *,
++    task_uuid: str | None = None,
++    data: dict[str, str] | None = None,
++) -> None:
++    from taskledger.domain.event import TaskEvent
++    from taskledger.storage.events import append_event
++
++    append_event(
++        paths.events_dir,
++        TaskEvent(
++            event_id=event_id,
++            ts=timestamp,
++            event=event_name,
++            task_id=alias,
++            actor=ActorRef(actor_type="agent", actor_name="interval-test"),
++            task_uuid=task_uuid,
++            data=data or {},
++        ),
++    )
++
++
++def test_candidate_boundary_propagates_non_overlapping_lifecycle_sequence(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.events import load_events
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_path = candidates[alias]
++    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
++    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    boundary_at = created_at + timedelta(seconds=4)
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-candidate-created",
++        boundary_at.isoformat(),
++        "task.created",
++        data={
++            "slug": str(candidate_metadata["slug"]),
++            "title": str(candidate_metadata["title"]),
++        },
++    )
++    event_names = [
++        "task.activated",
++        "plan.started",
++        "stage.entered",
++        "lock.acquired",
++        "plan.guidance.viewed",
++        "plan.proposed",
++        "plan.accepted",
++        "implementation.started",
++        "todo.started",
++        "change.logged",
++        "implementation.check.logged",
++        "todo.completed",
++        "stage.completed",
++        "implementation.finished",
++        "lock.released",
++    ] + ["change.logged", "implementation.check.logged"] * 15
++    expected_ids = []
++    for index, event_name in enumerate(event_names, start=1):
++        event_id = f"evt-interval-lifecycle-{index:03d}"
++        expected_ids.append(event_id)
++        _append_test_task_event(
++            paths,
++            alias,
++            event_id,
++            (boundary_at + timedelta(seconds=index)).isoformat(),
++            event_name,
++        )
++    original_event_bytes = {
++        path.name: path.read_bytes() for path in paths.events_dir.glob("*.ndjson")
++    }
++
++    plan = plan_mixed_layout_recovery(paths)
++
++    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
++    assert len(expected_ids) >= 40
++    assert all(event_id in resolved for event_id in expected_ids)
++    assert all(
++        resolved[event_id]["basis"] == "candidate_generation_interval"
++        for event_id in expected_ids
++    )
++    assert not set(expected_ids).intersection(
++        str(row["event_id"]) for row in plan.unresolved_event_attributions
++    )
++    assert original_event_bytes == {
++        path.name: path.read_bytes() for path in paths.events_dir.glob("*.ndjson")
++    }
++    assert len(load_events(paths.events_dir)) >= len(expected_ids)
++
++
++def test_out_of_order_post_creation_event_stops_interval_propagation(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_path = candidates[alias]
++    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
++    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    boundary_at = created_at + timedelta(seconds=4)
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-out-of-order-boundary",
++        boundary_at.isoformat(),
++        "task.created",
++        data={
++            "slug": str(candidate_metadata["slug"]),
++            "title": str(candidate_metadata["title"]),
++        },
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-before-discontinuity",
++        (boundary_at + timedelta(seconds=5)).isoformat(),
++        "change.logged",
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-out-of-order",
++        (boundary_at + timedelta(seconds=3)).isoformat(),
++        "change.logged",
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-after-discontinuity",
++        (boundary_at + timedelta(seconds=7)).isoformat(),
++        "implementation.check.logged",
++    )
++
++    plan = plan_mixed_layout_recovery(paths)
++
++    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
++    assert "evt-interval-before-discontinuity" in {
++        str(row["event_id"]) for row in plan.event_attributions
++    }
++    assert "evt-interval-out-of-order" in unresolved
++    assert "evt-interval-after-discontinuity" in unresolved
++
++
++def test_unresolved_event_groups_are_deterministic_and_contiguous(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_metadata, _ = read_markdown_front_matter(candidates[alias])
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    for index in range(2):
++        _append_test_task_event(
++            paths,
++            alias,
++            f"evt-unresolved-group-{index}",
++            (created_at + timedelta(seconds=4 + index)).isoformat(),
++            "change.logged",
++        )
++
++    first_plan = plan_mixed_layout_recovery(paths)
++    second_plan = plan_mixed_layout_recovery(paths)
++
++    groups = [
++        group
++        for group in first_plan.unresolved_event_groups
++        if group["stored_task_id"] == alias
++    ]
++    repeated_groups = [
++        group
++        for group in second_plan.unresolved_event_groups
++        if group["stored_task_id"] == alias
++    ]
++    assert len(groups) == 1
++    assert groups == repeated_groups
++    assert groups[0]["event_count"] == 3
++    assert groups[0]["event_ids"] == [
++        "evt-ttsforge-ambiguous-2",
++        "evt-unresolved-group-0",
++        "evt-unresolved-group-1",
++    ]
++
++
++def test_candidate_interval_stops_at_explicit_historical_anchor(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++    from taskledger.storage.task_identity import inspect_legacy_identity_claims
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_path = candidates[alias]
++    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
++    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    boundary_at = created_at + timedelta(seconds=4)
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-historical-anchor-boundary",
++        boundary_at.isoformat(),
++        "task.created",
++        data={
++            "slug": str(candidate_metadata["slug"]),
++            "title": str(candidate_metadata["title"]),
++        },
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-before-historical-anchor",
++        (boundary_at + timedelta(seconds=5)).isoformat(),
++        "change.logged",
++    )
++    historical = next(
++        entry
++        for entry in inspect_legacy_identity_claims(paths, alias)
++        if entry.source_kind == "uuid_task"
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-explicit-historical-anchor",
++        (boundary_at + timedelta(seconds=6)).isoformat(),
++        "task.updated",
++        task_uuid=str(historical.task_uuid),
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-after-historical-anchor",
++        (boundary_at + timedelta(seconds=7)).isoformat(),
++        "implementation.check.logged",
++    )
++
++    plan = plan_mixed_layout_recovery(paths)
++
++    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
++    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
++    assert resolved["evt-interval-before-historical-anchor"]["basis"] == (
++        "candidate_generation_interval"
++    )
++    assert (
++        resolved["evt-interval-explicit-historical-anchor"]["basis"] == "explicit_uuid"
++    )
++    assert "evt-interval-after-historical-anchor" in unresolved
++
++
++def test_later_generation_uuid_before_creation_metadata_remains_unresolved(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_path = candidates[alias]
++    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
++    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
++    initial_plan = plan_mixed_layout_recovery(paths)
++    reallocation = next(
++        item for item in initial_plan.task_reallocations if item["old_alias"] == alias
++    )
++    proposed = reallocation["proposed"]
++    assert isinstance(proposed, dict)
++    proposed_uuid = str(proposed["task_uuid"])
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-later-uuid-predates-candidate",
++        (created_at - timedelta(seconds=1)).isoformat(),
++        "task.updated",
++        task_uuid=proposed_uuid,
++    )
++
++    plan = plan_mixed_layout_recovery(paths)
++
++    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
++    resolved = {str(row["event_id"]) for row in plan.event_attributions}
++    assert "evt-later-uuid-predates-candidate" in unresolved
++    assert "evt-later-uuid-predates-candidate" not in resolved
++
++
++def test_existing_historical_attribution_stops_interval_propagation(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage import event_identity_history
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++    from taskledger.storage.task_identity import inspect_legacy_identity_claims
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_path = candidates[alias]
++    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
++    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    boundary_at = created_at + timedelta(seconds=4)
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-durable-anchor-boundary",
++        boundary_at.isoformat(),
++        "task.created",
++        data={
++            "slug": str(candidate_metadata["slug"]),
++            "title": str(candidate_metadata["title"]),
++        },
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-before-durable-anchor",
++        (boundary_at + timedelta(seconds=5)).isoformat(),
++        "change.logged",
++    )
++    historical = next(
++        entry
++        for entry in inspect_legacy_identity_claims(paths, alias)
++        if entry.source_kind == "uuid_task"
++    )
++    durable_event_id = "evt-interval-durable-historical-anchor"
++    _append_test_task_event(
++        paths,
++        alias,
++        durable_event_id,
++        (boundary_at + timedelta(seconds=6)).isoformat(),
++        "task.updated",
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-after-durable-anchor",
++        (boundary_at + timedelta(seconds=7)).isoformat(),
++        "implementation.check.logged",
++    )
++    monkeypatch.setattr(
++        event_identity_history,
++        "load_event_identity_attributions",
++        lambda _paths: {
++            durable_event_id: {
++                "task_uuid": str(historical.task_uuid),
++                "task_id_at_recovery": alias,
++            }
++        },
++    )
++
++    plan = plan_mixed_layout_recovery(paths)
++
++    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
++    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
++    assert resolved["evt-interval-before-durable-anchor"]["basis"] == (
++        "candidate_generation_interval"
++    )
++    assert "evt-interval-after-durable-anchor" in unresolved
++
++
++def test_malformed_post_creation_timestamp_stops_interval_propagation(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_path = candidates[alias]
++    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
++    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    boundary_at = created_at + timedelta(seconds=4)
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-malformed-boundary",
++        boundary_at.isoformat(),
++        "task.created",
++        data={
++            "slug": str(candidate_metadata["slug"]),
++            "title": str(candidate_metadata["title"]),
++        },
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-before-malformed-timestamp",
++        (boundary_at + timedelta(seconds=1)).isoformat(),
++        "change.logged",
++    )
++    malformed_timestamp = created_at.strftime("%Y-%m-%d") + "Tnot-a-time"
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-malformed-timestamp",
++        malformed_timestamp,
++        "task.updated",
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-after-malformed-timestamp",
++        (boundary_at + timedelta(seconds=3)).isoformat(),
++        "implementation.check.logged",
++    )
++
++    plan = plan_mixed_layout_recovery(paths)
++
++    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
++    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
++    assert resolved["evt-interval-before-malformed-timestamp"]["basis"] == (
++        "candidate_generation_interval"
++    )
++    assert "evt-interval-malformed-timestamp" in unresolved
++    assert "evt-interval-after-malformed-timestamp" in unresolved
++
++
++def test_incompatible_second_creation_anchor_stops_interval_propagation(
++    tmp_path: Path,
++) -> None:
++    from datetime import datetime, timedelta
++
++    from taskledger.storage.frontmatter import read_markdown_front_matter
++    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
++
++    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
++    alias = "task-0002"
++    candidate_path = candidates[alias]
++    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
++    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
++    created_at = datetime.fromisoformat(
++        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
++    )
++    boundary_at = created_at + timedelta(seconds=4)
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-second-created-boundary",
++        boundary_at.isoformat(),
++        "task.created",
++        data={
++            "slug": str(candidate_metadata["slug"]),
++            "title": str(candidate_metadata["title"]),
++        },
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-incompatible-created-anchor",
++        (boundary_at + timedelta(seconds=1)).isoformat(),
++        "task.created",
++        data={"slug": "other-generation", "title": "Other generation"},
++    )
++    _append_test_task_event(
++        paths,
++        alias,
++        "evt-interval-after-incompatible-created-anchor",
++        (boundary_at + timedelta(seconds=2)).isoformat(),
++        "change.logged",
++    )
++
++    plan = plan_mixed_layout_recovery(paths)
++
++    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
++    assert "evt-interval-after-incompatible-created-anchor" in unresolved
+diff --git a/tests/test_taskledger_cli_api_parity.py b/tests/test_taskledger_cli_api_parity.py
+index 9497bce..206b764 100644
+--- a/tests/test_taskledger_cli_api_parity.py
++++ b/tests/test_taskledger_cli_api_parity.py
+@@ -143,6 +143,7 @@ def test_task_first_subcommands_are_registered(tmp_path: Path) -> None:
+             "task",
+             "run",
+             "planning-command-changes",
++            "change-runs",
+             "task-dirs",
+         ),
+     }
+diff --git a/tests/test_taskledger_v2_cli.py b/tests/test_taskledger_v2_cli.py
+index 0484b7f..713d0d7 100644
+--- a/tests/test_taskledger_v2_cli.py
++++ b/tests/test_taskledger_v2_cli.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++import base64
+ import json
+ import sys
+ from dataclasses import replace
+@@ -11,12 +12,17 @@ from typer.testing import CliRunner
+ 
+ from taskledger.api.task_runs import add_change, start_implementation
+ from taskledger.cli import app
++from taskledger.domain.models import CodeChangeRecord
++from taskledger.storage.events import load_events
+ from taskledger.storage.frontmatter import read_markdown_front_matter
+ from taskledger.storage.task_store import (
++    change_markdown_path,
++    list_changes,
+     list_runs,
+     resolve_run,
+     resolve_task,
+     resolve_taskledger_paths,
++    save_change,
+     save_run,
+     save_task,
+     task_lock_path,
+@@ -2404,6 +2410,189 @@ def test_repair_planning_command_changes_requires_reason(tmp_path: Path) -> None
+     assert "Missing option '--reason'" in result.stdout or result.exit_code == 2
+ 
+ 
++def test_repair_change_runs_archives_unattributed_records(tmp_path: Path) -> None:
++    _init_project(tmp_path)
++    task_id = create_approved_task(
++        tmp_path,
++        title="change-run-reconciliation",
++        slug="change-run-reconciliation",
++        description="Exercise audited change-run reconciliation.",
++        plan_text="""---
++goal: Preserve change history with invalid run attribution.
++acceptance_criteria:
++  - id: ac-0001
++    text: Invalid change attribution is reconciled without guessing ownership.
++todos:
++  - id: todo-0001
++    text: Reconcile the invalid change record.
++    validation_hint: pytest tests/test_taskledger_v2_cli.py -q
++---
++
++# Plan
++
++Preserve the original change record in the audit trail.
++""",
++        approve_note="Approved for implementation.",
++    )
++    task = resolve_task(tmp_path, task_id)
++    assert task.latest_planning_run is not None
++    change = CodeChangeRecord(
++        change_id="change-9001",
++        task_id=task_id,
++        implementation_run=task.latest_planning_run,
++        timestamp="2026-09-12T06:04:11Z",
++        kind="edit",
++        path="src/example.py",
++        summary="Historical change recorded against the planning run.",
++    )
++    save_change(tmp_path, change)
++    save_task(tmp_path, replace(task, code_change_log_refs=(change.change_id,)))
++    paths = resolve_taskledger_paths(tmp_path)
++    record_path = change_markdown_path(paths, task_id, change.change_id)
++    original_bytes = record_path.read_bytes()
++
++    dry_run = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "--json",
++            "repair",
++            "change-runs",
++            "--task",
++            task_id,
++        ],
++    )
++    dry_payload = _json(dry_run)["result"]
++    assert dry_payload["status"] == "dry_run"
++    assert [item["change_id"] for item in dry_payload["changes"]] == [change.change_id]
++    assert record_path.read_bytes() == original_bytes
++
++    stale_apply = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "--json",
++            "repair",
++            "change-runs",
++            "--task",
++            task_id,
++            "--apply",
++            "--plan-id",
++            "stale-plan",
++            "--reason",
++            "Preserve the historical record.",
++        ],
++    )
++    assert stale_apply.exit_code != 0
++    assert "TASKLEDGER_REPAIR_PLAN_CHANGED" in stale_apply.stdout
++    assert record_path.exists()
++
++    apply = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "--json",
++            "repair",
++            "change-runs",
++            "--task",
++            task_id,
++            "--apply",
++            "--plan-id",
++            str(dry_payload["plan_id"]),
++            "--reason",
++            "Preserve the historical record without assigning new ownership.",
++        ],
++    )
++    result = _json(apply)["result"]
++    assert result["status"] == "reconciled"
++    assert result["reconciled_changes"] == [change.change_id]
++    assert not record_path.exists()
++    assert list_changes(tmp_path, task_id) == []
++    assert resolve_task(tmp_path, task_id).code_change_log_refs == ()
++
++    events = load_events(paths.events_dir)
++    audit_event = next(
++        event for event in events if event.event == "repair.change_run_reconciliation"
++    )
++    audit_record = audit_event.data["changes"][0]
++    assert audit_event.data["reason"] == (
++        "Preserve the historical record without assigning new ownership."
++    )
++    assert base64.b64decode(audit_record["source_record_base64"]) == original_bytes
++
++    doctor = runner.invoke(app, ["--root", str(tmp_path), "--json", "doctor"])
++    assert _json(doctor)["result"]["healthy"] is True
++
++
++def test_repair_planning_command_changes_removes_v2_markdown_record(
++    tmp_path: Path,
++) -> None:
++    _init_project(tmp_path)
++    task_id = create_approved_task(
++        tmp_path,
++        title="planning-command-repair",
++        slug="planning-command-repair",
++        description="Exercise the canonical Markdown change path.",
++        plan_text="""---
++goal: Exercise planning command repair.
++acceptance_criteria:
++  - id: ac-0001
++    text: Planning command change records can be removed from the change collection.
++todos:
++  - id: todo-0001
++    text: Verify command record repair.
++    validation_hint: pytest tests/test_taskledger_v2_cli.py -q
++---
++
++# Plan
++
++Move the command record to the planning worklog.
++""",
++        approve_note="Approved for implementation.",
++    )
++    task = resolve_task(tmp_path, task_id)
++    assert task.latest_planning_run is not None
++    run = resolve_run(tmp_path, task_id, task.latest_planning_run)
++    change = CodeChangeRecord(
++        change_id="change-9002",
++        task_id=task_id,
++        implementation_run=run.run_id,
++        timestamp="2026-09-12T06:04:11Z",
++        kind="command",
++        path=".",
++        summary="Recorded a planning command invocation.",
++    )
++    save_change(tmp_path, change)
++    save_task(tmp_path, replace(task, code_change_log_refs=(change.change_id,)))
++    record_path = change_markdown_path(
++        resolve_taskledger_paths(tmp_path), task_id, change.change_id
++    )
++    assert record_path.exists()
++
++    result = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "--json",
++            "repair",
++            "planning-command-changes",
++            "--task",
++            task_id,
++            "--reason",
++            "Move the planning command to its run worklog.",
++        ],
++    )
++    payload = _json(result)["result"]
++    assert payload["repaired_changes"] == [change.change_id]
++    assert not record_path.exists()
++    assert change.summary in resolve_run(tmp_path, task_id, run.run_id).worklog
++    assert resolve_task(tmp_path, task_id).code_change_log_refs == ()
++
++
+ # specmason: req=REQ-0064 ac=AC-0716
+ def test_status_command_with_check_flag(tmp_path: Path) -> None:
+     """Test status --check runs doctor health check."""
+@@ -2764,3 +2953,108 @@ def test_next_action_live_lock_keeps_todo_work_with_warning(
+     }
+     # No repair-lock command should be the primary next_command.
+     assert "repair lock" not in (next_action.get("next_command") or "")
++
++
++def test_same_actor_unverified_lock_stays_actionable_without_resume(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    task_id, run_id = _prepare_resumable_implementation_task(tmp_path)
++    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
++    lock_data = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
++    lock_data["holder"].update(
++        {
++            "actor_type": "agent",
++            "actor_name": "pi",
++            "actor_id": None,
++            "tool": "pi",
++            "session_id": None,
++            "harness_id": None,
++            "pid": None,
++            "pid_scope": "unverifiable_harness",
++        }
++    )
++    if isinstance(lock_data.get("harness"), dict):
++        lock_data["harness"]["session_id"] = None
++    lock_path.write_text(yaml.safe_dump(lock_data, sort_keys=False), encoding="utf-8")
++    monkeypatch.setenv("TASKLEDGER_ACTOR_TYPE", "agent")
++    monkeypatch.setenv("TASKLEDGER_ACTOR_NAME", "pi")
++    monkeypatch.setenv("TASKLEDGER_ACTOR_ROLE", "implementer")
++    monkeypatch.setenv("TASKLEDGER_HARNESS", "pi")
++    monkeypatch.delenv("TASKLEDGER_SESSION_ID", raising=False)
++    monkeypatch.delenv("TASKLEDGER_OWNER_PID", raising=False)
++    monkeypatch.delenv("TASKLEDGER_HARNESS_PID", raising=False)
++
++    result = runner.invoke(
++        app,
++        ["--root", str(tmp_path), "--json", "next-action", "--task", task_id],
++    )
++    payload = _json(result)["result"]
++    assert payload["action"] == "todo-work"
++    assert payload["lock_status"]["classification"] == "active_same_actor"
++    assert payload["execution"]["continuation_required"] is True
++    assert payload["execution"]["blocked_external"] is False
++    assert payload["execution"]["disposition"] == "continue"
++    assert payload["blocking"] == []
++    assert payload["next_command"] == "taskledger todo show todo-0001"
++    assert "Do not take over from another live holder" not in result.stdout
++    assert "lock_warning" not in payload
++    assert "continue" in payload["lock_notice"].lower()
++    assert "resume" in payload["lock_notice"].lower()
++
++    human = runner.invoke(
++        app,
++        ["--root", str(tmp_path), "next-action", "--task", task_id],
++    )
++    assert human.exit_code == 0, human.stdout
++    assert "Execution: CONTINUE" in human.stdout
++    assert "Resume is not required" in human.stdout
++
++    lock_show = runner.invoke(
++        app,
++        ["--root", str(tmp_path), "lock", "show", "--task", task_id],
++    )
++    assert lock_show.exit_code == 0, lock_show.stdout
++    assert (
++        "This classification alone does not require resume or repair"
++        in lock_show.stdout
++    )
++
++    can_resume = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "--json",
++            "can",
++            "implement-resume",
++            "--task",
++            task_id,
++        ],
++    )
++    capability = _json(can_resume)["result"]
++    assert capability["ok"] is False
++    assert "already active" in capability["reason"].lower()
++    assert any(
++        blocker["kind"] == "already_active" for blocker in capability["blocking"]
++    )
++    assert any(
++        blocker.get("command_hint") == f"taskledger next-action --task {task_id}"
++        for blocker in capability["blocking"]
++    )
++
++    command = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "implement",
++            "command",
++            "--",
++            "python",
++            "-c",
++            "print('ok')",
++        ],
++    )
++    assert command.exit_code == 0, command.stdout
++    assert "recorded check" in command.stdout
++    assert resolve_run(tmp_path, task_id, run_id).status == "running"

@@ -1,0 +1,1451 @@
+ docs/api.md                                |   1 +
+ docs/command_contract.md                   |  22 +++-
+ skills/taskledger/SKILL.md                 |  19 +++-
+ taskledger/api/tasks.py                    |   2 +
+ taskledger/cli_implement.py                |  45 +++++++-
+ taskledger/cli_todo.py                     |  83 +++++++++++++++
+ taskledger/command_inventory_rows.py       |   2 +
+ taskledger/command_inventory_types.py      |   1 +
+ taskledger/domain/sidecars.py              |   4 +
+ taskledger/services/change_tracking.py     |  11 ++
+ taskledger/services/handoff.py             |  19 ++++
+ taskledger/services/implementation_flow.py |   9 ++
+ taskledger/services/navigation.py          |  66 ++++++++++++
+ taskledger/services/plan_editing.py        |   2 +
+ taskledger/services/plan_input.py          |  31 +++++-
+ taskledger/services/plan_lint.py           |  32 ++++++
+ taskledger/services/plan_template.py       |   3 +-
+ taskledger/services/task_collections.py    | 138 ++++++++++++++++++++++++-
+ taskledger/services/workflow_guidance.py   |   4 +
+ tests/test_command_inventory.py            |   6 +-
+ tests/test_compatibility_baseline.py       |   5 +-
+ tests/test_docs_and_skill.py               |   8 ++
+ tests/test_execution_disposition.py        |  59 +++++++++++
+ tests/test_plan_todo_granularity.py        |  75 ++++++++++++++
+ tests/test_todo_focus.py                   | 159 +++++++++++++++++++++++++++++
+ 25 files changed, 791 insertions(+), 15 deletions(-)
+
+diff --git a/docs/api.md b/docs/api.md
+index a4c5f41..635be06 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -93,6 +93,7 @@ from taskledger.errors import (
+ - `list_file_links`
+ - `refresh_file_baseline`
+ - `add_todo`
++- `start_todo`
+ - `set_todo_done`
+ - `show_todo`
+ - `todo_status`
+diff --git a/docs/command_contract.md b/docs/command_contract.md
+index aaa0aac..0642015 100644
+--- a/docs/command_contract.md
++++ b/docs/command_contract.md
+@@ -430,6 +430,7 @@ For an approved task with a non-implementation run still marked running,
+ It should report a repair-oriented action and point to `taskledger doctor`.
+ Truly cancelled tasks recover through
+ `taskledger task uncancel --task TASK_REF --reason "..."`
++to a durable non-active stage rather than directly re-entering an active stage.
+ 
+ ### Compact mutation output
+ 
+@@ -462,7 +463,26 @@ For full task, run, or todo details after a mutation, use:
+ - `taskledger next-action` for the next concrete step.
+ - `taskledger todo next` for the next open todo.
+ 
+-to a durable non-active stage rather than directly re-entering an active stage.
++Use `todo start TODO_ID` during implementation to establish a single durable
++focus. `implement change --todo TODO_ID` and `implement command --todo TODO_ID -- ...`
++accept an explicit focus; when omitted, they attach evidence to the active todo or
++the next open todo. A conflicting explicit todo is rejected. `todo show` reports
++owned evidence, and `todo done TODO_ID --from-check CHECK_ID` accepts a passing
++check as completion evidence. Completion remains explicit and never follows merely
++from a passing check.
++
++The `next-action` result includes an additive `execution` object with `terminal`,
++`continuation_required`, `requires_user_input`, `blocked_external`, and
++`halt_reason`. These are advisory signals and do not replace lifecycle gates.
++
++For Pi launchers that can provide stable execution identity, export
++`TASKLEDGER_HARNESS=pi`, `TASKLEDGER_SESSION_ID` with the Pi session ID, and
++`TASKLEDGER_OWNER_PID` with the long-lived harness process PID. The owner PID
++must identify the harness, not a short-lived shell or Taskledger command. When
++that PID is unavailable, omit it; Taskledger must not infer ownership from a
++command PID or claim `active_current_execution` without proof. Identity inputs
++apply when acquiring a lock and cannot retroactively prove ownership of an older
++lock.
+ 
+ ## Run and lock repair
+ 
+diff --git a/skills/taskledger/SKILL.md b/skills/taskledger/SKILL.md
+index 387823a..76777a5 100644
+--- a/skills/taskledger/SKILL.md
++++ b/skills/taskledger/SKILL.md
+@@ -38,7 +38,7 @@ next-action | context | can
+ config list | config get | config set
+ plan start -> plan guidance -> plan template -> plan check -> plan upsert -> plan lint -> plan accept
+ question add | question add-many | question answer | question answer-many | question status | question answers
+-todo next | todo show | todo done | todo status
++todo next | todo show | todo start | todo done | todo status
+ implement start | implement resume | implement change | implement scan-changes | implement finish
+ validate start | validate resume | validate status | validate command | validate check | validate finish
+ review record
+@@ -323,6 +323,20 @@ taskledger task follow-up PARENT_REF "Short delta title" --description "..." --a
+ 
+ Then run the normal compact lifecycle on the follow-up task. Keep the plan small, but preserve approval, implementation evidence, and validation evidence.
+ 
++### Whole-task continuation rule
++
++When the user requests completion of the whole approved task, treat actionable
++`next-action` steps as non-terminal. Do not return a final response merely because
++a patch or test batch succeeded. Work on one focused todo at a time, record its
++changes and checks, and explicitly mark it done with evidence only when fully
++satisfied. Otherwise continue the same todo. After completion, inspect
++`taskledger --json next-action` and continue while `execution.continuation_required`
++is true. Do not switch to a different active todo without an explicit transition.
++
++Stop for a terminal task, required user input or approval, an external or manual
++blocker, another actor's lock, an unrecoverable tool or environment failure, or an
++explicit user stop request. Focus on one todo is not one todo per chat response.
++
+ ## Compact implementation loop
+ 
+ For routine same-session implementation, prefer the next action and the single
+@@ -332,8 +346,9 @@ next todo over a broad generated context read:
+ taskledger --json next-action
+ taskledger --json todo next
+ taskledger todo show todo-0003
++taskledger todo start todo-0003
+ # implement only that todo
+-pytest tests/...
++taskledger implement command -- pytest tests/...
+ taskledger todo done todo-0003 --evidence "pytest tests/... passed"
+ taskledger --json next-action
+ ```
+diff --git a/taskledger/api/tasks.py b/taskledger/api/tasks.py
+index e3c1165..d7bd1b9 100644
+--- a/taskledger/api/tasks.py
++++ b/taskledger/api/tasks.py
+@@ -18,6 +18,7 @@ from taskledger.services.task_collections import (
+     remove_requirement,
+     set_todo_done,
+     show_todo,
++    start_todo,
+     todo_status,
+     waive_requirement,
+ )
+@@ -91,6 +92,7 @@ __all__ = [
+     "show_active_task",
+     "show_task",
+     "show_todo",
++    "start_todo",
+     "task_dossier",
+     "todo_status",
+     "unarchive_task",
+diff --git a/taskledger/cli_implement.py b/taskledger/cli_implement.py
+index a05ec89..46a9c04 100644
+--- a/taskledger/cli_implement.py
++++ b/taskledger/cli_implement.py
+@@ -1,5 +1,6 @@
+ from __future__ import annotations
+ 
++from pathlib import Path
+ from typing import Annotated, cast
+ 
+ import typer
+@@ -32,8 +33,9 @@ from taskledger.cli_common import (
+     resolve_cli_actor_harness,
+     resolve_cli_task,
+ )
++from taskledger.cli_todo import _evidence_lines
+ from taskledger.errors import LaunchError
+-from taskledger.storage.task_store import load_todos
++from taskledger.storage.task_store import list_checks, load_todos
+ 
+ 
+ def start_command(
+@@ -246,6 +248,25 @@ def log_command(
+     emit_payload(ctx, run.to_dict(), human=f"logged implementation {run.run_id}")
+ 
+ 
++def _inferred_focus_warning(
++    root: Path, task_id: str, todo_id: str | None
++) -> str | None:
++    if todo_id is not None:
++        return None
++    todos = load_todos(root, task_id).todos
++    if any(todo.status == "active" and not todo.done for todo in todos):
++        return None
++    todo = next(
++        (todo for todo in todos if todo.status == "open" and not todo.done), None
++    )
++    if todo is None:
++        return None
++    return (
++        f"Evidence attributed to inferred todo {todo.id}; "
++        "use todo start for durable focus."
++    )
++
++
+ def _emit_change_command(
+     ctx: typer.Context,
+     path: Annotated[str, typer.Option("--path")],
+@@ -253,6 +274,7 @@ def _emit_change_command(
+     summary: Annotated[str, typer.Option("--summary")] = "",
+     command: Annotated[str | None, typer.Option("--command")] = None,
+     git_diff_stat: Annotated[str | None, typer.Option("--git-diff-stat")] = None,
++    todo_id: str | None = None,
+     task_ref: str | None = None,
+ ) -> None:
+     state = cli_state_from_context(ctx)
+@@ -266,11 +288,18 @@ def _emit_change_command(
+             summary=summary,
+             command=command,
+             git_diff_stat=git_diff_stat,
++            todo_id=todo_id,
+         )
+     except LaunchError as exc:
+         emit_error(ctx, exc)
+         raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+-    emit_payload(ctx, change.to_dict(), human=f"logged change {change.change_id}")
++    warning = _inferred_focus_warning(state.cwd, task.id, todo_id)
++    human = f"logged change {change.change_id}"
++    if warning:
++        human += f"\nWarning: {warning}"
++    emit_payload(
++        ctx, change.to_dict(), human=human, warnings=[warning] if warning else None
++    )
+ 
+ 
+ def change_command(
+@@ -280,9 +309,12 @@ def change_command(
+     summary: Annotated[str, typer.Option("--summary")] = "",
+     command: Annotated[str | None, typer.Option("--command")] = None,
+     git_diff_stat: Annotated[str | None, typer.Option("--git-diff-stat")] = None,
++    todo_id: Annotated[str | None, typer.Option("--todo")] = None,
+     task_ref: TaskOption = None,
+ ) -> None:
+-    _emit_change_command(ctx, path, kind, summary, command, git_diff_stat, task_ref)
++    _emit_change_command(
++        ctx, path, kind, summary, command, git_diff_stat, todo_id, task_ref
++    )
+ 
+ 
+ def scan_changes_command(
+@@ -309,6 +341,7 @@ def scan_changes_command(
+ def command_command(
+     ctx: typer.Context,
+     allow_failure: Annotated[bool, typer.Option("--allow-failure")] = False,
++    todo_id: Annotated[str | None, typer.Option("--todo")] = None,
+     task_ref: TaskOption = None,
+ ) -> None:
+     state = cli_state_from_context(ctx)
+@@ -320,17 +353,21 @@ def command_command(
+             resolve_cli_task(state.cwd, task_ref).id,
+             argv=argv,
+             command_cwd=state.managed_command_cwd,
++            todo_id=todo_id,
+         ),
+     )
+     emit_managed_command_streams(ctx, payload)
+     check_data: dict[str, object] = payload.get("check") or {}  # type: ignore[assignment]
++    warning = _inferred_focus_warning(state.cwd, str(payload["task_id"]), todo_id)
+     emit_payload(
+         ctx,
+         payload,
+         human=(
+             f"recorded check {check_data.get('check_id', '?')}"
+             f" exit={payload['exit_code']}"
++            + (f"\nWarning: {warning}" if warning else "")
+         ),
++        warnings=[warning] if warning else None,
+     )
+     raw_exit_code = payload.get("exit_code", 0)
+     if isinstance(raw_exit_code, int):
+@@ -492,9 +529,11 @@ def checklist_command(
+     lines = [f"TODO CHECKLIST: {done}/{total} done"]
+ 
+     todos = load_todos(state.cwd, task.id).todos
++    checks = {check.check_id: check for check in list_checks(state.cwd, task.id)}
+     for todo in todos:
+         status_mark = "[x]" if todo.done else "[ ]"
+         lines.append(f"{status_mark} {todo.id}  {todo.text}")
++        lines.extend(_evidence_lines(todo, checks))
+ 
+     if can_finish:
+         lines.append("\n✓ All todos done!")
+diff --git a/taskledger/cli_todo.py b/taskledger/cli_todo.py
+index fbf755b..eee0222 100644
+--- a/taskledger/cli_todo.py
++++ b/taskledger/cli_todo.py
+@@ -6,9 +6,11 @@ import typer
+ 
+ from taskledger.api.tasks import (
+     add_todo,
++    next_action,
+     next_todo,
+     set_todo_done,
+     show_todo,
++    start_todo,
+     todo_status,
+ )
+ from taskledger.cli_common import (
+@@ -22,6 +24,7 @@ from taskledger.cli_common import (
+ from taskledger.errors import LaunchError
+ from taskledger.services.actors import resolve_effective_identity
+ from taskledger.storage.task_store import (
++    list_checks,
+     load_active_locks,
+     load_todos,
+ )
+@@ -97,7 +100,51 @@ def _next_todo_or_finish_command(progress: dict[str, object]) -> str:
+     return "taskledger implement finish --summary SUMMARY"
+ 
+ 
++def _evidence_lines(todo: Any, checks: dict[str, Any]) -> list[str]:
++    if not todo.change_refs and not todo.command_refs:
++        return []
++    passing = sum(
++        checks[ref].status == "passed" for ref in todo.command_refs if ref in checks
++    )
++    return [
++        (
++            f"    changes={len(todo.change_refs)} "
++            f"checks={len(todo.command_refs)} passing={passing}"
++        )
++    ]
++
++
++def _start_command(
++    ctx: typer.Context,
++    todo_id: Annotated[str, typer.Argument(...)],
++    task_ref: TaskOption = None,
++) -> None:
++    state = cli_state_from_context(ctx)
++    try:
++        task = resolve_cli_task(state.cwd, task_ref)
++        task = start_todo(state.cwd, task.id, todo_id)
++    except LaunchError as exc:
++        emit_error(ctx, exc)
++        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
++    todo = next(
++        item for item in task.todos if item.status == "active" and not item.done
++    )
++    command = f"taskledger context --for implementer --todo {todo.id} --format markdown"
++    emit_payload(
++        ctx,
++        {
++            "kind": "todo_started",
++            "task_id": task.id,
++            "todo": todo.to_dict(),
++            "context_command": command,
++        },
++        human=f"started {todo.id} on {task.id}\nContext: {command}",
++    )
++
++
+ def register_todo_commands(app: typer.Typer) -> None:
++    app.command("start")(_start_command)
++
+     @app.command("add")
+     def add_command(
+         ctx: typer.Context,
+@@ -182,6 +229,7 @@ def register_todo_commands(app: typer.Typer) -> None:
+         ctx: typer.Context,
+         todo_id: Annotated[str, typer.Argument(...)],
+         evidence: Annotated[str | None, typer.Option("--evidence")] = None,
++        from_check: Annotated[str | None, typer.Option("--from-check")] = None,
+         artifact: Annotated[list[str] | None, typer.Option("--artifact")] = None,
+         change: Annotated[list[str] | None, typer.Option("--change")] = None,
+         task_ref: TaskOption = None,
+@@ -192,6 +240,7 @@ def register_todo_commands(app: typer.Typer) -> None:
+             todo_id,
+             done=True,
+             evidence=evidence,
++            from_check=from_check,
+             artifacts=tuple(artifact or ()),
+             changes=tuple(change or ()),
+         )
+@@ -220,6 +269,22 @@ def register_todo_commands(app: typer.Typer) -> None:
+         todo = payload["todo"]
+         assert isinstance(todo, dict)
+         lines = [f"{todo['id']}  {_todo_status_label(todo)}", *_todo_detail_lines(todo)]
++        evidence_summary = cast(dict[str, object], payload["evidence_summary"])
++        latest = evidence_summary["latest_check"]
++        lines.extend(
++            [
++                "",
++                "Evidence readiness:",
++                f"  changes: {evidence_summary['changes']}",
++                (
++                    f"  checks: {evidence_summary['checks']} "
++                    f"({evidence_summary['passing_checks']} passing)"
++                ),
++                f"  artifacts: {evidence_summary['artifacts']}",
++            ]
++        )
++        if isinstance(latest, dict):
++            lines.append(f"  latest: {latest['check_id']} ({latest['status']})")
+         emit_payload(ctx, payload, human="\n".join(lines))
+ 
+     @app.command("status")
+@@ -242,9 +307,11 @@ def register_todo_commands(app: typer.Typer) -> None:
+         lines = [f"TODOS {payload['task_id']}  {done}/{total} done"]
+ 
+         todos = load_todos(state.cwd, task.id).todos
++        checks = {check.check_id: check for check in list_checks(state.cwd, task.id)}
+         for todo in todos:
+             status_mark = "[x]" if todo.done else "[ ]"
+             lines.append(f"{status_mark} {todo.id}  {todo.text}")
++            lines.extend(_evidence_lines(todo, checks))
+ 
+         if can_finish:
+             lines.append("\nFinish: Ready to implement finish.")
+@@ -288,6 +355,7 @@ def _emit_todo_update(
+     *,
+     done: bool,
+     evidence: str | None = None,
++    from_check: str | None = None,
+     artifacts: tuple[str, ...] = (),
+     changes: tuple[str, ...] = (),
+ ) -> None:
+@@ -302,18 +370,31 @@ def _emit_todo_update(
+             task.id,
+             todo_id,
+             done=done,
++            from_check=from_check,
+             evidence=evidence,
+             artifacts=artifacts,
+             changes=changes,
+             actor=current_actor,
+             harness=current_harness,
+         )
++        next_step = next_action(
++            state.cwd,
++            task.id,
++            current_actor=current_actor,
++            current_harness=current_harness,
++        )
+     except LaunchError as exc:
+         emit_error(ctx, exc)
+         raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+     updated_todo = next((t for t in task.todos if t.id == todo_id), None)
+     progress = _todo_progress_from_task(task)
+     next_command = _next_todo_or_finish_command(progress)
++    item = next_step.get("next_item")
++    if done and next_step.get("action") == "todo-work" and isinstance(item, dict):
++        next_id = item.get("id")
++        if isinstance(next_id, str):
++            operation = "show" if item.get("status") == "active" else "start"
++            next_command = f"taskledger todo {operation} {next_id}"
+     compact: dict[str, object] = {
+         "kind": "todo_update",
+         "todo_id": todo_id,
+@@ -324,6 +405,8 @@ def _emit_todo_update(
+         "artifact_refs_added": len(artifacts or ()),
+         "change_refs_added": len(changes or ()),
+         "progress": progress,
++        "execution": next_step.get("execution"),
++        "next_item": next_step.get("next_item"),
+         "next_command": next_command,
+     }
+     label = "done" if done else "undone"
+diff --git a/taskledger/command_inventory_rows.py b/taskledger/command_inventory_rows.py
+index 38846a7..4e4cfd3 100644
+--- a/taskledger/command_inventory_rows.py
++++ b/taskledger/command_inventory_rows.py
+@@ -192,6 +192,8 @@ COMMAND_ROWS = (
+     _row("implement deviation", AGENT, WRITE, SUPPORT, IMPLEMENTATION),
+     _row("implement artifact", AGENT, WRITE, SUPPORT, IMPLEMENTATION),
+     _row("todo add", AGENT, WRITE, PRIMARY, IMPLEMENTATION),
++    _row("todo start", AGENT, WRITE, PRIMARY, IMPLEMENTATION,
++         tier=CRITICAL, target=RESOURCE),
+     _row("todo done", AGENT, WRITE, PRIMARY, IMPLEMENTATION,
+          tier=CRITICAL, target=RESOURCE),
+     _row("todo undone", AGENT, WRITE, SUPPORT, IMPLEMENTATION),
+diff --git a/taskledger/command_inventory_types.py b/taskledger/command_inventory_types.py
+index ad37216..24b7931 100644
+--- a/taskledger/command_inventory_types.py
++++ b/taskledger/command_inventory_types.py
+@@ -74,6 +74,7 @@ AGENT_GOLDEN_PATH_COMMANDS: tuple[str, ...] = (
+     "question answers",
+     "todo next",
+     "todo show",
++    "todo start",
+     "todo done",
+     "todo status",
+     "implement start",
+diff --git a/taskledger/domain/sidecars.py b/taskledger/domain/sidecars.py
+index 23fcf57..74638c8 100644
+--- a/taskledger/domain/sidecars.py
++++ b/taskledger/domain/sidecars.py
+@@ -147,6 +147,7 @@ class TaskTodo:
+     source_question_ids: tuple[str, ...] = field(default_factory=tuple)
+     validation_hint: str | None = None
+     worker_step_id: str | None = None
++    criterion_refs: tuple[str, ...] = field(default_factory=tuple)
+ 
+     def to_dict(self) -> dict[str, object]:
+         payload: dict[str, object] = {
+@@ -179,6 +180,8 @@ class TaskTodo:
+         }
+         if self.worker_step_id is not None:
+             payload["worker_step_id"] = self.worker_step_id
++        if self.criterion_refs:
++            payload["criterion_refs"] = list(self.criterion_refs)
+         return payload
+ 
+     @classmethod
+@@ -246,6 +249,7 @@ class TaskTodo:
+             source_question_ids=_string_tuple(data.get("source_question_ids")),
+             validation_hint=_optional_string(data.get("validation_hint")),
+             worker_step_id=_optional_string(data.get("worker_step_id")),
++            criterion_refs=_string_tuple(data.get("criterion_refs")),
+         )
+ 
+ 
+diff --git a/taskledger/services/change_tracking.py b/taskledger/services/change_tracking.py
+index 29a7d3b..e976da7 100644
+--- a/taskledger/services/change_tracking.py
++++ b/taskledger/services/change_tracking.py
+@@ -34,6 +34,10 @@ from taskledger.services.run_store import (
+     _require_run,
+     _require_running_run,
+ )
++from taskledger.services.task_collections import (
++    append_todo_evidence_ref,
++    resolve_evidence_todo,
++)
+ from taskledger.services.task_events import append_task_event as _append_event
+ from taskledger.services.task_policy import cli_error as _cli_error
+ from taskledger.services.task_policy import enforce_decision as _enforce_decision
+@@ -108,6 +112,7 @@ def add_change(
+     after_hash: str | None = None,
+     exit_code: int | None = None,
+     artifact_refs: tuple[str, ...] = (),
++    todo_id: str | None = None,
+ ) -> CodeChangeRecord:
+     task = resolve_task(workspace_root, task_ref)
+     _ensure_not_archived(task, operation="record changes on")
+@@ -125,6 +130,8 @@ def add_change(
+             action="record code changes",
+         )
+     )
++
++    focused_todo = resolve_evidence_todo(workspace_root, task.id, todo_id)
+     change = CodeChangeRecord(
+         change_id=next_project_id(
+             "change",
+@@ -160,6 +167,10 @@ def add_change(
+             updated_at=utc_now_iso(),
+         ),
+     )
++    if focused_todo is not None:
++        append_todo_evidence_ref(
++            workspace_root, task.id, focused_todo.id, change_id=change.change_id
++        )
+     _append_event(
+         workspace_root,
+         task.id,
+diff --git a/taskledger/services/handoff.py b/taskledger/services/handoff.py
+index 2694a2f..24c15dd 100644
+--- a/taskledger/services/handoff.py
++++ b/taskledger/services/handoff.py
+@@ -298,6 +298,20 @@ def build_handoff_payload(
+         )
+ 
+     focus = _resolve_focus(workspace_root, task.id, request, todos, runs, changes)
++    if (
++        request.context_for == "implementer"
++        and request.scope == "task"
++        and task.status_stage == "implementing"
++    ):
++        focused = next(
++            (todo for todo in todos if todo.status == "active" and not todo.done), None
++        )
++        if focused is None:
++            focused = next((todo for todo in todos if not todo.done), None)
++        if focused is not None:
++            focus["todo_id"] = focused.id
++            focus["todo"] = focused.to_dict()
++            focus["source"] = "active" if focused.status == "active" else "inferred"
+     open_questions = [item.to_dict() for item in questions if item.status == "open"]
+     answered_questions = [
+         item.to_dict() for item in questions if item.status == "answered"
+@@ -424,6 +438,9 @@ def render_markdown_handoff(payload: dict[str, object]) -> str:
+             _append_focused_todo(lines, payload.get("focus"))
+             _append_other_todo_summary(lines, payload.get("todo_summary"))
+         else:
++            focus = payload.get("focus")
++            if isinstance(focus, dict) and focus.get("todo"):
++                _append_focused_todo(lines, focus)
+             _append_todos(lines, payload["todos"])
+         _append_lock_and_runs(lines, payload)
+         _append_required_commands(lines, payload.get("accepted_plan"))
+@@ -676,6 +693,8 @@ def _append_focused_todo(lines: list[str], focus: object) -> None:
+     lines.append(f"- id: {todo['id']}")
+     lines.append(f"- text: {todo['text']}")
+     lines.append(f"- status: {todo['status']}")
++    if focus.get("source"):
++        lines.append(f"- focus: {focus['source']}")
+     if todo.get("validation_hint"):
+         lines.append(f"- validation_hint: {todo['validation_hint']}")
+     lines.append("")
+diff --git a/taskledger/services/implementation_flow.py b/taskledger/services/implementation_flow.py
+index ba5def1..c7d160d 100644
+--- a/taskledger/services/implementation_flow.py
++++ b/taskledger/services/implementation_flow.py
+@@ -28,6 +28,8 @@ from taskledger.services.run_store import (
+ )
+ from taskledger.services.task_collections import (
+     _require_todos_complete_for_implementation_finish,
++    append_todo_evidence_ref,
++    resolve_evidence_todo,
+ )
+ from taskledger.services.task_events import append_task_event as _append_event
+ from taskledger.services.task_policy import cli_error as _cli_error
+@@ -419,6 +421,7 @@ def run_implementation_command(
+     *,
+     argv: tuple[str, ...],
+     command_cwd: Path | None = None,
++    todo_id: str | None = None,
+ ) -> dict[str, object]:
+     from taskledger.services.agent_logging import record_managed_shell_command
+ 
+@@ -432,6 +435,8 @@ def run_implementation_command(
+         task_ref,
+         action="record implementation commands",
+     )
++
++    focused_todo = resolve_evidence_todo(workspace_root, task.id, todo_id)
+     execution_cwd = (command_cwd or workspace_root).expanduser().resolve()
+     completed = command_runner.run_managed_command(
+         argv,
+@@ -488,6 +493,10 @@ def run_implementation_command(
+         workspace_snapshot_format=SNAPSHOT_FORMAT,
+         artifact_refs=((artifact_ref,) if artifact_ref else ()),
+     )
++    if focused_todo is not None:
++        append_todo_evidence_ref(
++            workspace_root, task.id, focused_todo.id, check_id=check.check_id
++        )
+     return {
+         "kind": "implementation_check",
+         "task_id": check.task_id,
+diff --git a/taskledger/services/navigation.py b/taskledger/services/navigation.py
+index 7d6aa72..3ad3573 100644
+--- a/taskledger/services/navigation.py
++++ b/taskledger/services/navigation.py
+@@ -839,7 +839,73 @@ def _inactive_status_next_action(
+     return "none", "The task is cancelled.", None, blockers, progress
+ 
+ 
++def _execution_disposition(payload: dict[str, object]) -> dict[str, object]:
++    action = str(payload.get("action", ""))
++    status = payload.get("status_stage")
++    lock = payload.get("lock_status")
++    classification = lock.get("classification") if isinstance(lock, dict) else None
++    terminal = action == "archived" or status in {"done", "cancelled"}
++    user_input = action in {"plan-approve", "question-answer", "validate-reconcile"}
++    foreign_lock = (
++        classification
++        in {
++            "active_other_actor",
++            "active_live_local_process",
++            "active_unverifiable_remote_or_unknown_process",
++        }
++        and action != "review-work"
++    )
++    actionable = action in {
++        "plan",
++        "plan-propose",
++        "plan-regenerate",
++        "implement",
++        "implement-restart",
++        "implement-resume",
++        "expired-lock-resume",
++        "todo-work",
++        "implement-finish",
++        "validate",
++        "validate-resume",
++        "expired-validation-lock-resume",
++        "validate-check",
++        "validate-finish",
++        "review-work",
++    }
++    blockers = payload.get("blocking")
++    if isinstance(blockers, list) and action in {
++        "implement",
++        "implement-restart",
++        "validate",
++    }:
++        actionable = actionable and not blockers
++    if action == "validate-check":
++        item = payload.get("next_item")
++        actionable = isinstance(item, dict) and item.get("kind") in {
++            "criterion",
++            "todo",
++        }
++    blocked = not terminal and not user_input and (foreign_lock or not actionable)
++    halt_reason = (
++        "terminal"
++        if terminal
++        else "user_input"
++        if user_input
++        else "external_blocker"
++        if blocked
++        else None
++    )
++    return {
++        "terminal": terminal,
++        "continuation_required": not terminal and not user_input and not blocked,
++        "requires_user_input": user_input and not terminal,
++        "blocked_external": blocked,
++        "halt_reason": halt_reason,
++    }
++
++
+ def _finalize_next_action_payload(payload: dict[str, object]) -> dict[str, object]:
++    payload["execution"] = _execution_disposition(payload)
+     if payload.get("action") == "plan-regenerate":
+         payload.update(_planning_template_hints(from_answers=True))
+     return payload
+diff --git a/taskledger/services/plan_editing.py b/taskledger/services/plan_editing.py
+index 8b574db..4be678a 100644
+--- a/taskledger/services/plan_editing.py
++++ b/taskledger/services/plan_editing.py
+@@ -99,6 +99,8 @@ def _todo_payload(todo: object) -> dict[str, object]:
+     }
+     if todo.validation_hint:
+         payload["validation_hint"] = todo.validation_hint
++    if todo.criterion_refs:
++        payload["criterion_refs"] = list(todo.criterion_refs)
+     if todo.worker_step_id:
+         payload["worker_step"] = todo.worker_step_id
+     return payload
+diff --git a/taskledger/services/plan_input.py b/taskledger/services/plan_input.py
+index fffe1c0..3bd2edc 100644
+--- a/taskledger/services/plan_input.py
++++ b/taskledger/services/plan_input.py
+@@ -41,7 +41,15 @@ __all__ = [
+ 
+ CRITERION_KEYS = frozenset({"id", "text", "description", "mandatory"})
+ TODO_KEYS = frozenset(
+-    {"id", "id_hint", "text", "mandatory", "validation_hint", "worker_step"}
++    {
++        "id",
++        "id_hint",
++        "text",
++        "mandatory",
++        "validation_hint",
++        "worker_step",
++        "criterion_refs",
++    }
+ )
+ 
+ Severity = Literal["error", "warning"]
+@@ -148,6 +156,18 @@ def parse_plan_input(
+     parsed_criteria = _criteria_from_input(front_matter, criteria, strict, issues)
+     pipeline = load_worker_pipeline_config(workspace_root)
+     parsed_todos = _todos_from_input(front_matter, pipeline, strict, issues)
++    criterion_ids = {criterion.id for criterion in parsed_criteria}
++    for index, todo in enumerate(parsed_todos):
++        unknown = set(todo.criterion_refs) - criterion_ids
++        if unknown:
++            issues.append(
++                _field_error(
++                    "unknown_todo_criterion_ref",
++                    f"todos[{index}].criterion_refs",
++                    f"Unknown criterion refs: {', '.join(sorted(unknown))}.",
++                    "Use IDs from acceptance_criteria.",
++                )
++            )
+     return ParsedPlanInput(
+         front_matter=front_matter,
+         body=plan_body,
+@@ -527,6 +547,14 @@ def _todos_from_input(
+                 )
+             )
+             continue
++        refs = item.get("criterion_refs", [])
++        if not isinstance(refs, list) or not all(
++            isinstance(ref, str) and ref.strip() for ref in refs
++        ):
++            raise PlanInputError(
++                f"Plan todos[{index - 1}].criterion_refs must be a list of "
++                "non-empty strings."
++            )
+         worker_step_id = _todo_worker_step_id(item, index, pipeline, strict, issues)
+         items.append(
+             TaskTodo(
+@@ -538,6 +566,7 @@ def _todos_from_input(
+                 source="plan",
+                 validation_hint=_optional_value(item.get("validation_hint")),
+                 worker_step_id=worker_step_id,
++                criterion_refs=tuple(ref.strip() for ref in refs),
+             )
+         )
+     return tuple(items)
+diff --git a/taskledger/services/plan_lint.py b/taskledger/services/plan_lint.py
+index 6aa760c..2b15586 100644
+--- a/taskledger/services/plan_lint.py
++++ b/taskledger/services/plan_lint.py
+@@ -199,6 +199,38 @@ def _run_lint_rules(plan: PlanRecord, strict: bool) -> list[PlanLintIssue]:
+                 )
+             )
+ 
++    for index, todo in enumerate(plan.todos):
++        text = todo.text.strip()
++        if (
++            len(text) > 180
++            or text.count(",") >= 3
++            or len(re.findall(r"\band\b", text, re.IGNORECASE)) >= 3
++        ):
++            issues.append(
++                PlanLintIssue(
++                    severity="warning",
++                    code="todo_too_broad",
++                    location=f"plan.todos[{index}]",
++                    message="Todo may combine independent outcomes.",
++                    hint="Split independent behaviors into separate todos.",
++                )
++            )
++        hint = (todo.validation_hint or "").strip()
++        if hint and re.fullmatch(
++            r"(?:run|check|verify)\s+[\w\s,/-]+(?:tests?|checks?)\.?",
++            hint,
++            re.IGNORECASE,
++        ):
++            issues.append(
++                PlanLintIssue(
++                    severity="warning",
++                    code="todo_validation_hint_vague",
++                    location=f"plan.todos[{index}].validation_hint",
++                    message="Validation hint lacks a specific command or inspection.",
++                    hint="Use an executable command or precise inspection.",
++                )
++            )
++
+     # 5. placeholder checks
+     issues.extend(_placeholder_issues("plan.goal", goal, strict))
+     issues.extend(_placeholder_issues("plan.body", plan.body, strict))
+diff --git a/taskledger/services/plan_template.py b/taskledger/services/plan_template.py
+index 97aff80..e779566 100644
+--- a/taskledger/services/plan_template.py
++++ b/taskledger/services/plan_template.py
+@@ -108,7 +108,8 @@ def _render_plan_template(
+         "    mandatory: true",
+         "",
+         "# Todos materialize into the implementation checklist.",
+-        "# Supported keys: id, text, mandatory, validation_hint, worker_step.",
++        "# Supported keys: id, text, mandatory, validation_hint,",
++        "# worker_step, criterion_refs.",
+         "todos:",
+         "  - id: plan-todo-0001",
+         '    text: "Edit @path/to/file.py to implement <specific behavior>."',
+diff --git a/taskledger/services/task_collections.py b/taskledger/services/task_collections.py
+index 87e9147..fc593f1 100644
+--- a/taskledger/services/task_collections.py
++++ b/taskledger/services/task_collections.py
+@@ -53,6 +53,7 @@ from taskledger.services.task_policy import ensure_not_archived as _ensure_not_a
+ from taskledger.services.task_queries import optional_run as _optional_run
+ from taskledger.services.task_views import _task_with_sidecars
+ from taskledger.storage.task_store import (
++    list_checks,
+     list_introductions,
+     load_requirements,
+     resolve_introduction,
+@@ -447,9 +448,6 @@ def add_todo(
+         text=text.strip(),
+         source=resolved_source,
+         mandatory=mandatory,
+-        active_at=utc_now_iso()
+-        if lock is not None and lock.stage == "implementing"
+-        else None,
+     )
+     updated = replace(
+         task,
+@@ -467,6 +465,103 @@ def add_todo(
+     return updated
+ 
+ 
++def resolve_evidence_todo(
++    workspace_root: Path, task_ref: str, todo_id: str | None
++) -> TaskTodo | None:
++    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
++    active = next(
++        (todo for todo in task.todos if todo.status == "active" and not todo.done), None
++    )
++    if todo_id is not None:
++        normalized = _normalize_local_id(workspace_root, todo_id, "todo")
++        selected = next((todo for todo in task.todos if todo.id == normalized), None)
++        if selected is None:
++            raise _cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
++        if selected.done or selected.status not in {"open", "active"}:
++            raise _cli_error(f"Todo is not open: {todo_id}", EXIT_CODE_BAD_INPUT)
++        if active is not None and active.id != selected.id:
++            error = _cli_error(
++                "Another todo is active; complete it before switching focus.",
++                EXIT_CODE_BAD_INPUT,
++            )
++            error.taskledger_error_code = "TODO_FOCUS_MISMATCH"
++            raise error
++        return selected
++    return active or next(
++        (todo for todo in task.todos if todo.status == "open" and not todo.done), None
++    )
++
++
++def append_todo_evidence_ref(
++    workspace_root: Path,
++    task_ref: str,
++    todo_id: str,
++    *,
++    change_id: str | None = None,
++    check_id: str | None = None,
++) -> None:
++    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
++    todos = tuple(
++        replace(
++            todo,
++            change_refs=(*todo.change_refs, change_id)
++            if change_id
++            else todo.change_refs,
++            command_refs=(*todo.command_refs, check_id)
++            if check_id
++            else todo.command_refs,
++            updated_at=utc_now_iso(),
++        )
++        if todo.id == todo_id
++        else todo
++        for todo in task.todos
++    )
++    save_todos(workspace_root, TodoCollection(task_id=task.id, todos=todos))
++
++
++def start_todo(workspace_root: Path, task_ref: str, todo_id: str) -> TaskRecord:
++    task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
++    _ensure_not_archived(task, operation="start todo on")
++    lock = _lock_for_mutation(workspace_root, task.id)
++    run = _optional_run(workspace_root, task, lock.run_id) if lock else None
++    if (
++        task.status_stage != "implementing"
++        or lock is None
++        or lock.stage != "implementing"
++        or task.latest_implementation_run != lock.run_id
++        or run is None
++        or run.run_type != "implementation"
++        or run.status != "running"
++    ):
++        raise _cli_error(
++            "Starting a todo requires an active implementation run.",
++            EXIT_CODE_BAD_INPUT,
++        )
++    normalized = _normalize_local_id(workspace_root, todo_id, "todo")
++    todo = next((item for item in task.todos if item.id == normalized), None)
++    if todo is None:
++        raise _cli_error(f"Todo not found: {todo_id}", EXIT_CODE_MISSING)
++    if todo.done or todo.status != "open":
++        raise _cli_error(f"Todo is not open: {todo.id}", EXIT_CODE_BAD_INPUT)
++    if any(item.status == "active" and not item.done for item in task.todos):
++        raise _cli_error("Another todo is already active.", EXIT_CODE_BAD_INPUT)
++    now = utc_now_iso()
++    updated = replace(
++        task,
++        todos=tuple(
++            replace(item, status="active", active_at=now, updated_at=now)
++            if item.id == todo.id
++            else item
++            for item in task.todos
++        ),
++        updated_at=now,
++    )
++    save_todos(workspace_root, TodoCollection(task_id=updated.id, todos=updated.todos))
++    save_task(workspace_root, updated)
++    _append_event(workspace_root, updated.id, "todo.started", {"todo_id": todo.id})
++    return updated
++
++
+ def set_todo_done(
+     workspace_root: Path,
+     task_ref: str,
+@@ -474,6 +569,7 @@ def set_todo_done(
+     *,
+     done: bool,
+     evidence: str | None = None,
++    from_check: str | None = None,
+     artifacts: tuple[str, ...] = (),
+     changes: tuple[str, ...] = (),
+     actor: ActorRef | None = None,
+@@ -485,6 +581,24 @@ def set_todo_done(
+     lock = _lock_for_mutation(workspace_root, task.id)
+     resolved_actor = actor or _default_actor()
+     _enforce_decision(todo_toggle_decision(task, lock, actor_role="user"))
++    if from_check is not None:
++        if not done:
++            raise _cli_error(
++                "A check can only be used when completing a todo.", EXIT_CODE_BAD_INPUT
++            )
++        check = next(
++            (
++                item
++                for item in list_checks(workspace_root, task.id)
++                if item.check_id == from_check
++            ),
++            None,
++        )
++        if check is None or check.status != "passed":
++            raise _cli_error(
++                "Completion check must be a passing check for this task.",
++                EXIT_CODE_BAD_INPUT,
++            )
+     renew_implementation_lock = False
+     if done and lock is not None and lock.stage == "implementing":
+         from taskledger.services.lock_diagnostics import (
+@@ -521,6 +635,9 @@ def set_todo_done(
+             artifact_refs=(*todo.artifact_refs, *artifacts)
+             if done
+             else todo.artifact_refs,
++            command_refs=(*todo.command_refs, from_check)
++            if done and from_check and from_check not in todo.command_refs
++            else todo.command_refs,
+             change_refs=(*todo.change_refs, *changes) if done else todo.change_refs,
+         )
+         if todo.id in {todo_id, normalized_todo_id}
+@@ -540,6 +657,7 @@ def set_todo_done(
+             "todo_id": todo_id,
+             "done": done,
+             "evidence": evidence,
++            "from_check": from_check,
+             "artifacts": list(artifacts),
+             "changes": list(changes),
+         },
+@@ -559,8 +677,21 @@ def show_todo(workspace_root: Path, task_ref: str, todo_id: str) -> dict[str, ob
+     normalized_todo_id = _normalize_local_id(workspace_root, todo_id, "todo")
+     for todo in task.todos:
+         if todo.id == todo_id or todo.id == normalized_todo_id:
++            checks = [
++                check
++                for check in list_checks(workspace_root, task.id)
++                if check.check_id in todo.command_refs
++            ]
++            evidence_summary = {
++                "changes": len(todo.change_refs),
++                "checks": len(checks),
++                "passing_checks": sum(check.status == "passed" for check in checks),
++                "latest_check": checks[-1].to_dict() if checks else None,
++                "artifacts": len(todo.artifact_refs),
++            }
+             return {
+                 "kind": "task_todo",
++                "evidence_summary": evidence_summary,
+                 "task_id": task.id,
+                 "task_ref": global_ref_for_local_id(workspace_root, task.id),
+                 "todo": {
+@@ -618,6 +749,7 @@ def _build_todo_gate_report(
+         and (
+             not todo.mandatory
+             or todo.active_at is not None
++            or todo.source == "implementer"
+             or todo.source == "plan"
+             or todo.source_plan_id is not None
+         )
+diff --git a/taskledger/services/workflow_guidance.py b/taskledger/services/workflow_guidance.py
+index f97563a..6c920e1 100644
+--- a/taskledger/services/workflow_guidance.py
++++ b/taskledger/services/workflow_guidance.py
+@@ -92,6 +92,10 @@ Use this editable plan-input contract:
+ - Acceptance criteria use `text`, not `description`.
+   `description` is only a compatibility alias.
+ - Todos use `text` plus optional `mandatory`, `validation_hint`, and `worker_step`.
++- Each todo should name one independently completable outcome, not a feature list.
++- Give each todo an executable validation command or a precise inspection statement.
++- Map todos to acceptance criteria with `criterion_refs` where useful.
++- Reserve broad suite, lint, and manual smoke checks for a final integration todo.
+ - Put file references in plan-level `files:` or in todo text.
+   Todo-level `files:` is not captured.
+ - Keep enough Markdown body content for the implementer handoff.
+diff --git a/tests/test_command_inventory.py b/tests/test_command_inventory.py
+index fc54e85..fd62f96 100644
+--- a/tests/test_command_inventory.py
++++ b/tests/test_command_inventory.py
+@@ -37,7 +37,7 @@ from taskledger.command_inventory_rows import build_command_metadata
+ def test_registry_preserves_all_command_spec_values_and_order() -> None:
+     encoded = json.dumps(COMMAND_METADATA, separators=(",", ":")).encode()
+     assert hashlib.sha256(encoded).hexdigest() == (
+-        "d5dfdb6526d76727a18f2728afc9b367a4e3e8bb89b81e483a512d5b44460eb5"
++        "4fd75e1d539905d7750fb3f320e7771d5567fd0aba8a3de5dc3dcdd0707ec152"
+     )
+ 
+ 
+@@ -162,12 +162,12 @@ def test_all_commands_have_ledger_effect() -> None:
+ 
+ def test_critical_tier_count_under_26() -> None:
+     critical = [k for k, v in COMMAND_METADATA.items() if v.tier == TIER_CRITICAL]
+-    assert len(critical) <= 29, f"Too many critical: {len(critical)}"
++    assert len(critical) <= 30, f"Too many critical: {len(critical)}"
+ 
+ 
+ def test_agent_golden_path_is_explicit_and_budgeted() -> None:
+     """The normal agent path should stay much smaller than all stable commands."""
+-    assert len(AGENT_GOLDEN_PATH_COMMANDS) <= 46
++    assert len(AGENT_GOLDEN_PATH_COMMANDS) <= 47
+     assert len(AGENT_GOLDEN_PATH_COMMANDS) == len(set(AGENT_GOLDEN_PATH_COMMANDS))
+     assert set(AGENT_GOLDEN_PATH_COMMANDS) <= set(COMMAND_METADATA)
+ 
+diff --git a/tests/test_compatibility_baseline.py b/tests/test_compatibility_baseline.py
+index 31c146f..115aca4 100644
+--- a/tests/test_compatibility_baseline.py
++++ b/tests/test_compatibility_baseline.py
+@@ -17,10 +17,11 @@ def test_v0_7_8_commands_are_partitioned_by_v0_8_disposition() -> None:
+         "migrate journal",
+         "migrate journal status",
+         "migrate journal recover",
++        "todo start",
+     }
+     historical_paths = (set(COMMAND_METADATA) - new_paths) | set(COMMAND_DISPOSITIONS)
+ 
+-    assert len(COMMAND_METADATA) == 201
++    assert len(COMMAND_METADATA) == 202
+     assert len(historical_paths) == 207
+     assert len({command.split()[0] for command in historical_paths}) == 47
+     assert _digest(list(historical_paths)) == (
+@@ -54,6 +55,8 @@ def test_v0_8_public_api_exports_are_frozen_after_removal() -> None:
+             importlib.import_module(f"taskledger.api.{module_name}"), "__all__", []
+         )
+     ]
++    assert "tasks.start_todo" in exports
++    exports.remove("tasks.start_todo")
+ 
+     assert len(api.__all__) == 14
+     assert len(exports) == 151
+diff --git a/tests/test_docs_and_skill.py b/tests/test_docs_and_skill.py
+index ff628ad..e499ac7 100644
+--- a/tests/test_docs_and_skill.py
++++ b/tests/test_docs_and_skill.py
+@@ -159,6 +159,14 @@ def test_docs_define_agent_golden_path_and_advanced_surfaces() -> None:
+     assert "`search`, `grep`, `symbols`, `deps`" in compatibility
+ 
+ 
++def test_skill_requires_whole_task_continuation() -> None:
++    skill = (ROOT / "skills" / "taskledger" / "SKILL.md").read_text(encoding="utf-8")
++    assert "Whole-task continuation rule" in skill
++    assert "execution.continuation_required" in skill
++    assert "taskledger todo start todo-0003" in skill
++    assert "not one todo per chat response" in skill
++
++
+ def test_skill_has_single_repair_warning() -> None:
+     skill = (ROOT / "skills" / "taskledger" / "SKILL.md").read_text(encoding="utf-8")
+     assert skill.count("Do not use repair commands") == 1
+diff --git a/tests/test_execution_disposition.py b/tests/test_execution_disposition.py
+new file mode 100644
+index 0000000..ae82a4f
+--- /dev/null
++++ b/tests/test_execution_disposition.py
+@@ -0,0 +1,59 @@
++import pytest
++
++from taskledger.services.navigation import _finalize_next_action_payload
++
++
++@pytest.mark.parametrize(
++    ("action", "status", "expected"),
++    [
++        ("todo-work", "implementing", (True, False, False, False)),
++        ("implement-finish", "implementing", (True, False, False, False)),
++        ("validate", "implemented", (True, False, False, False)),
++        ("validate-finish", "validating", (True, False, False, False)),
++        ("plan-approve", "plan_review", (False, False, True, False)),
++        ("question-answer", "planning", (False, False, True, False)),
++        ("none", "done", (False, True, False, False)),
++        ("none", "cancelled", (False, True, False, False)),
++        ("archived", "done", (False, True, False, False)),
++        ("repair-lock", "implementing", (False, False, False, True)),
++    ],
++)
++def test_execution_disposition(action, status, expected):
++    payload = _finalize_next_action_payload({"action": action, "status_stage": status})
++    execution = payload["execution"]
++    assert (
++        tuple(
++            execution[key]
++            for key in (
++                "continuation_required",
++                "terminal",
++                "requires_user_input",
++                "blocked_external",
++            )
++        )
++        == expected
++    )
++
++
++def test_foreign_lock_blocks_todo_work():
++    payload = _finalize_next_action_payload(
++        {
++            "action": "todo-work",
++            "status_stage": "implementing",
++            "lock_status": {"classification": "active_other_actor"},
++        }
++    )
++    assert payload["execution"]["blocked_external"] is True
++    assert payload["execution"]["continuation_required"] is False
++
++
++def test_validation_check_needs_actionable_item():
++    payload = {"action": "validate-check", "status_stage": "validating"}
++    assert (
++        _finalize_next_action_payload(payload)["execution"]["blocked_external"] is True
++    )
++    payload["next_item"] = {"kind": "criterion"}
++    assert (
++        _finalize_next_action_payload(payload)["execution"]["continuation_required"]
++        is True
++    )
+diff --git a/tests/test_plan_todo_granularity.py b/tests/test_plan_todo_granularity.py
+new file mode 100644
+index 0000000..d4e4619
+--- /dev/null
++++ b/tests/test_plan_todo_granularity.py
+@@ -0,0 +1,75 @@
++from pathlib import Path
++
++from taskledger.api.tasks import show_todo
++from taskledger.domain.models import PlanRecord, TaskTodo
++from taskledger.services.plan_input import parse_plan_input
++from taskledger.services.plan_lint import _run_lint_rules
++from tests.support.builders import create_approved_task, init_workspace
++
++
++def test_granularity_warnings_are_conservative() -> None:
++    plan = PlanRecord(
++        task_id="task-0001",
++        plan_version=1,
++        body="Plan",
++        todos=(
++            TaskTodo(
++                id="todo-1",
++                text="Implement sessions, jobs, connections, credentials and rendering",
++                validation_hint="Run action, keyboard and connection tests.",
++            ),
++            TaskTodo(
++                id="todo-2",
++                text="Validate and persist credentials",
++                validation_hint="pytest -q tests/test_credentials.py",
++            ),
++        ),
++    )
++    issues = _run_lint_rules(plan, strict=True)
++    selected = [
++        issue
++        for issue in issues
++        if issue.code in {"todo_too_broad", "todo_validation_hint_vague"}
++    ]
++    assert {issue.code for issue in selected} == {
++        "todo_too_broad",
++        "todo_validation_hint_vague",
++    }
++    assert all(
++        issue.severity == "warning" and issue.location.startswith("plan.todos[0]")
++        for issue in selected
++    )
++
++
++def test_criterion_refs_parse_validate_and_roundtrip(tmp_path: Path) -> None:
++    init_workspace(tmp_path)
++    text = """---
++acceptance_criteria:
++  - id: ac-0001
++    text: Works
++todos:
++  - text: Implement the behavior
++    criterion_refs: [ac-0001]
++---
++Plan
++"""
++    parsed = parse_plan_input(tmp_path, text)
++    assert not parsed.errors
++    todo = parsed.todos[0]
++    assert todo.criterion_refs == ("ac-0001",)
++    assert TaskTodo.from_dict(todo.to_dict()).criterion_refs == ("ac-0001",)
++    invalid = parse_plan_input(
++        tmp_path, text.replace("criterion_refs: [ac-0001]", "criterion_refs: [ac-9999]")
++    )
++    assert any(issue.code == "unknown_todo_criterion_ref" for issue in invalid.errors)
++    task_id = create_approved_task(
++        tmp_path,
++        title="Traceability",
++        slug="traceability",
++        plan_text=text,
++        approve_note="Approved",
++        allow_lint_errors=True,
++    )
++    assert show_todo(tmp_path, task_id, "todo-0001")["todo"]["criterion_refs"] == [
++        "ac-0001"
++    ]
+diff --git a/tests/test_todo_focus.py b/tests/test_todo_focus.py
+new file mode 100644
+index 0000000..2aa2a2e
+--- /dev/null
++++ b/tests/test_todo_focus.py
+@@ -0,0 +1,159 @@
++import json
++import sys
++from pathlib import Path
++
++import pytest
++from typer.testing import CliRunner
++
++from taskledger.api.task_runs import add_change
++from taskledger.api.tasks import (
++    add_todo,
++    next_todo,
++    show_todo,
++    start_todo,
++)
++from taskledger.cli import app
++from taskledger.errors import LaunchError
++from taskledger.services.navigation import next_action
++from tests.support.builders import (
++    create_approved_task,
++    init_workspace,
++)
++
++
++def test_focus_lifecycle_and_navigation(tmp_path: Path) -> None:
++    init_workspace(tmp_path)
++    task_id = create_approved_task(
++        tmp_path,
++        title="Focus",
++        slug="focus",
++        criteria=("Works",),
++        allow_empty_todos=True,
++        allow_lint_errors=True,
++    )
++    started = CliRunner().invoke(app, ["--root", str(tmp_path), "implement", "start"])
++    assert started.exit_code == 0, started.output
++    task = add_todo(tmp_path, task_id, text="First")
++    assert task.todos[0].active_at is None
++    add_todo(tmp_path, task_id, text="Second")
++    inferred = CliRunner().invoke(
++        app, ["--root", str(tmp_path), "context", "--for", "implementer"]
++    )
++    assert inferred.exit_code == 0, inferred.output
++    assert "- focus: inferred" in inferred.output
++    assert "- id: todo-0001" in inferred.output
++    inferred_change = CliRunner().invoke(
++        app,
++        ["--root", str(tmp_path), "--json", "implement", "change", "--path", "test.py"],
++    )
++    assert inferred_change.exit_code == 0, inferred_change.output
++    assert (
++        "inferred todo todo-0001" in json.loads(inferred_change.stdout)["warnings"][0]
++    )
++    task = start_todo(tmp_path, task_id, "todo-0002")
++    assert task.todos[1].status == "active"
++    assert task.todos[1].active_at is not None
++    change = add_change(
++        tmp_path, task_id, path="example.py", kind="edit", summary="test"
++    )
++    with pytest.raises(LaunchError, match="Another todo is active"):
++        add_change(
++            tmp_path,
++            task_id,
++            path="other.py",
++            kind="edit",
++            summary="test",
++            todo_id="todo-0001",
++        )
++    assert (
++        change.change_id
++        in show_todo(tmp_path, task_id, "todo-0002")["todo"]["change_refs"]
++    )
++    runner = CliRunner()
++    marker = tmp_path / "must-not-exist"
++    conflict = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "implement",
++            "command",
++            "--todo",
++            "todo-0001",
++            "--",
++            sys.executable,
++            "-c",
++            f"open({str(marker)!r}, 'w').close()",
++        ],
++    )
++    assert conflict.exit_code != 0
++    assert not marker.exists()
++    result = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "--json",
++            "implement",
++            "command",
++            "--",
++            sys.executable,
++            "-c",
++            "print('ok')",
++        ],
++    )
++    assert result.exit_code == 0, result.output
++    check_id = json.loads(result.stdout)["result"]["check"]["check_id"]
++    assert check_id in show_todo(tmp_path, task_id, "todo-0002")["todo"]["command_refs"]
++    shown = show_todo(tmp_path, task_id, "todo-0002")
++    assert shown["evidence_summary"]["passing_checks"] == 1
++    assert shown["evidence_summary"]["changes"] == 1
++    assert next_todo(tmp_path, task_id)["next_todo_id"] == "todo-0002"
++    assert next_action(tmp_path, task_id)["next_item"]["id"] == "todo-0002"
++    with pytest.raises(LaunchError, match="already active"):
++        start_todo(tmp_path, task_id, "todo-0001")
++    result = CliRunner().invoke(
++        app, ["--root", str(tmp_path), "context", "--for", "implementer"]
++    )
++    assert result.exit_code == 0, result.output
++    assert "Focused Todo" in result.output
++    assert "- focus: active" in result.output
++    assert "todo-0002" in result.output
++    rejected = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "todo",
++            "done",
++            "todo-0002",
++            "--from-check",
++            "check-9999",
++        ],
++    )
++    assert rejected.exit_code != 0
++    assert show_todo(tmp_path, task_id, "todo-0002")["todo"]["done"] is False
++    completion = runner.invoke(
++        app,
++        [
++            "--root",
++            str(tmp_path),
++            "--json",
++            "todo",
++            "done",
++            "todo-0002",
++            "--from-check",
++            check_id,
++        ],
++    )
++    assert completion.exit_code == 0, completion.output
++    ack = json.loads(completion.stdout)["result"]
++    assert ack["execution"]["continuation_required"] is True
++    assert ack["next_item"]["id"] == "todo-0001"
++    assert ack["next_command"] == "taskledger todo start todo-0001"
++    assert show_todo(tmp_path, task_id, "todo-0002")["todo"]["command_refs"] == (
++        check_id,
++    )
++    with pytest.raises(LaunchError, match="not open"):
++        start_todo(tmp_path, task_id, "todo-0002")
++    start_todo(tmp_path, task_id, "todo-0001")
