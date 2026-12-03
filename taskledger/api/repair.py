@@ -9,6 +9,7 @@ from taskledger.services.repair import (
     repair_allocation_conflicts,
     repair_allocations,
     repair_locks,
+    repair_non_implementation_changes,
     repair_project_identity,
     repair_task_relation,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "repair_allocation_conflicts",
     "repair_allocations",
     "repair_locks",
+    "repair_non_implementation_changes",
     "repair_project_identity",
     "repair_task_relation",
 ]

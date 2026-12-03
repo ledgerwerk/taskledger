@@ -19,6 +19,7 @@ from taskledger.domain.states import (
 )
 from taskledger.domain.task import is_archived_task
 from taskledger.services.actors import resolve_effective_identity
+from taskledger.services.lock_diagnostics import diagnose_lock
 from taskledger.services.next_action_logic import (
     _answered_question_next_item,
     _command,
@@ -120,11 +121,15 @@ def next_action_for_task(
         lock=lock,
         runs=runs,
     )
-    lock_diagnostics_dict = _compute_lock_diagnostics_for_payload(
-        lock,
-        task.id,
-        current_actor=current_actor,
-        current_harness=current_harness,
+    lock_diagnostics_dict = (
+        diagnose_lock(
+            lock,
+            task_id=task.id,
+            current_actor=current_actor,
+            current_harness=current_harness,
+        ).to_dict()
+        if lock is not None
+        else None
     )
     lock_warning = _lock_warning_for_action(lock, lock_diagnostics_dict)
     action: str
@@ -1018,25 +1023,6 @@ def task_dossier(
 def _latest_plan_or_none(workspace_root: Path, task_id: str) -> PlanRecord | None:
     plans = list_plans(workspace_root, task_id)
     return plans[-1] if plans else None
-
-
-def _compute_lock_diagnostics_for_payload(
-    lock: TaskLock | None,
-    task_id: str,
-    *,
-    current_actor: ActorRef,
-    current_harness: HarnessRef,
-) -> dict[str, object] | None:
-    if lock is None:
-        return None
-    from taskledger.services.lock_diagnostics import diagnose_lock
-
-    return diagnose_lock(
-        lock,
-        task_id=task_id,
-        current_actor=current_actor,
-        current_harness=current_harness,
-    ).to_dict()
 
 
 def _lock_warning_for_action(

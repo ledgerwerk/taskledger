@@ -18,10 +18,11 @@ def test_v0_7_8_commands_are_partitioned_by_v0_8_disposition() -> None:
         "migrate journal status",
         "migrate journal recover",
         "todo start",
+        "repair change-runs",
     }
     historical_paths = (set(COMMAND_METADATA) - new_paths) | set(COMMAND_DISPOSITIONS)
 
-    assert len(COMMAND_METADATA) == 202
+    assert len(COMMAND_METADATA) == 203
     assert len(historical_paths) == 207
     assert len({command.split()[0] for command in historical_paths}) == 47
     assert _digest(list(historical_paths)) == (
@@ -92,6 +93,7 @@ def test_supported_api_manifest_and_service_wrapper_boundaries() -> None:
         "repair_allocation_conflicts",
         "repair_allocations",
         "repair_locks",
+        "repair_non_implementation_changes",
         "repair_project_identity",
         "repair_task_relation",
     ]

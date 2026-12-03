@@ -40,7 +40,6 @@ from taskledger.services.task_lifecycle import (
 )
 from taskledger.services.task_repair import (
     reindex,
-    repair_non_implementation_changes,
     repair_orphaned_planning_run,
     repair_planning_command_changes,
     repair_task_record,
@@ -85,7 +84,6 @@ __all__ = [
     "remove_file_link",
     "remove_requirement",
     "render_task_report",
-    "repair_non_implementation_changes",
     "repair_orphaned_planning_run",
     "repair_planning_command_changes",
     "repair_task_record",

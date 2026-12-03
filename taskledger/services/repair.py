@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from taskledger.storage.task_store import TaskledgerStoragePaths
 from taskledger.errors import LaunchError
 from taskledger.services.task_relation_repair import repair_task_relation
+from taskledger.services.task_repair import (
+    repair_non_implementation_changes,  # noqa: F401
+)
 from taskledger.storage.project_context import load_project_context
 from taskledger.storage.project_identity import normalize_project_uuid
 
@@ -97,7 +100,6 @@ def repair_locks(
             "blocked_entries": blocked_entries,
             "total_locks": inventory.lock_file_count,
         }
-
     if not apply:
         return {
             "kind": "bulk_lock_repair",
@@ -125,7 +127,6 @@ def repair_locks(
 
     if not reason.strip():
         raise LaunchError("Bulk lock repair requires --reason when using --apply.")
-
     repaired: list[str] = []
     orphan_repaired: list[str] = []
     failed: list[dict[str, str]] = []
@@ -671,7 +672,6 @@ def repair_allocations(
         )
     if not apply and plan_id is not None:
         raise LaunchError("--plan-id is only valid when applying a dry-run plan.")
-
     paths = resolve_taskledger_paths(workspace_root)
     mutation_lock = identity_mutation_lock(paths) if apply else nullcontext()
     with mutation_lock:
