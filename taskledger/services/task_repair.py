@@ -6,6 +6,9 @@ tasks.py re-exports them for backward compatibility.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -15,6 +18,7 @@ from taskledger.domain.states import (
     EXIT_CODE_INVALID_TRANSITION,
     EXIT_CODE_LOCK_CONFLICT,
 )
+from taskledger.errors import LaunchError
 from taskledger.services.run_store import (
     _current_lock,
     _lock_matches_run,
@@ -27,13 +31,14 @@ from taskledger.services.task_queries import optional_run as _optional_run
 from taskledger.storage.indexes import rebuild_taskledger_indexes
 from taskledger.storage.project_context import require_mutable_project_context
 from taskledger.storage.task_store import (
+    change_markdown_path,
     list_changes,
+    list_runs,
     require_taskledger_layout,
     resolve_task,
     resolve_taskledger_paths,
     save_run,
     save_task,
-    task_dir,
 )
 from taskledger.timeutils import utc_now_iso
 
@@ -180,6 +185,177 @@ def repair_orphaned_planning_run(
     }
 
 
+def repair_non_implementation_changes(
+    workspace_root: Path,
+    task_ref: str,
+    *,
+    apply: bool = False,
+    plan_id: str | None = None,
+    reason: str = "",
+) -> dict[str, object]:
+    """Preserve and remove change records that lack implementation provenance."""
+    repair_reason = reason.strip()
+    if apply and not repair_reason:
+        raise _cli_error(
+            "Change-run reconciliation requires --reason when using --apply.",
+            EXIT_CODE_BAD_INPUT,
+        )
+    if apply and not plan_id:
+        raise _cli_error(
+            "Change-run reconciliation requires a reviewed dry-run --plan-id.",
+            EXIT_CODE_BAD_INPUT,
+        )
+    if not apply and plan_id is not None:
+        raise _cli_error(
+            "--plan-id is only valid when applying a change-run reconciliation.",
+            EXIT_CODE_BAD_INPUT,
+        )
+
+    task = resolve_task(workspace_root, task_ref)
+    paths = resolve_taskledger_paths(workspace_root)
+    run_map = {run.run_id: run for run in list_runs(workspace_root, task.id)}
+    candidates: list[dict[str, object]] = []
+    source_records: list[tuple[Path, bytes]] = []
+    for change in list_changes(workspace_root, task.id):
+        run = run_map.get(change.implementation_run)
+        if run is not None and run.run_type == "implementation":
+            continue
+        change_path = change_markdown_path(paths, task.id, change.change_id)
+        try:
+            raw_record = change_path.read_bytes()
+        except OSError as exc:
+            raise LaunchError(
+                f"Unable to read change record {change.change_id}: {exc}"
+            ) from exc
+        entry: dict[str, object] = {
+            "change_id": change.change_id,
+            "implementation_run": change.implementation_run,
+            "run_type": run.run_type if run is not None else None,
+            "run_status": run.status if run is not None else None,
+            "kind": change.kind,
+            "path": change.path,
+            "summary": change.summary,
+            "source_path": change_path.relative_to(paths.tasks_dir).as_posix(),
+            "source_sha256": hashlib.sha256(raw_record).hexdigest(),
+            "record": change.to_dict(),
+        }
+        candidates.append(entry)
+        source_records.append((change_path, raw_record))
+
+    fingerprint = {
+        "task_id": task.id,
+        "task_updated_at": task.updated_at,
+        "code_change_log_refs": list(task.code_change_log_refs),
+        "changes": [
+            {
+                "change_id": entry["change_id"],
+                "implementation_run": entry["implementation_run"],
+                "run_type": entry["run_type"],
+                "run_status": entry["run_status"],
+                "source_sha256": entry["source_sha256"],
+            }
+            for entry in candidates
+        ],
+    }
+    computed_plan_id = hashlib.sha256(
+        json.dumps(fingerprint, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if apply and plan_id != computed_plan_id:
+        raise LaunchError(
+            (
+                "Change-run reconciliation plan changed since dry-run; "
+                "inspect a fresh plan."
+            ),
+            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
+            details={
+                "expected_plan_id": plan_id,
+                "current_plan_id": computed_plan_id,
+            },
+        )
+    if not candidates:
+        return {
+            "kind": "change_run_reconciliation",
+            "status": "nothing_to_reconcile",
+            "task_id": task.id,
+            "dry_run": not apply,
+            "plan_id": computed_plan_id,
+            "changes": [],
+        }
+    if not apply:
+        return {
+            "kind": "change_run_reconciliation",
+            "status": "dry_run",
+            "task_id": task.id,
+            "dry_run": True,
+            "plan_id": computed_plan_id,
+            "changes": candidates,
+            "next_command": (
+                "taskledger repair change-runs "
+                f"--task {task.id} --apply --plan-id {computed_plan_id} "
+                '--reason "Preserve misattributed change history."'
+            ),
+        }
+
+    if _current_lock(workspace_root, task.id) is not None or any(
+        run.status == "running" for run in run_map.values()
+    ):
+        raise _cli_error(
+            "Change-run reconciliation requires no active lock or running task run.",
+            EXIT_CODE_LOCK_CONFLICT,
+        )
+
+    audit_records = [
+        {
+            **entry,
+            "source_record_base64": base64.b64encode(raw_record).decode("ascii"),
+        }
+        for entry, (_, raw_record) in zip(candidates, source_records, strict=True)
+    ]
+    audit_event_id = _append_event(
+        workspace_root,
+        task.id,
+        "repair.change_run_reconciliation",
+        {
+            "action": "preserved_unattributed_change_records",
+            "plan_id": computed_plan_id,
+            "reason": repair_reason,
+            "changes": audit_records,
+            "note": (
+                "Original change records are preserved here because their recorded "
+                "run is not an implementation run; no replacement ownership was "
+                "inferred."
+            ),
+        },
+    )
+    if audit_event_id is None:
+        raise LaunchError(
+            "Change-run reconciliation requires task event logging to be enabled."
+        )
+
+    reconciled_ids = {str(entry["change_id"]) for entry in candidates}
+    updated_refs = tuple(
+        ref for ref in task.code_change_log_refs if ref not in reconciled_ids
+    )
+    if updated_refs != task.code_change_log_refs:
+        save_task(
+            workspace_root,
+            replace(task, code_change_log_refs=updated_refs, updated_at=utc_now_iso()),
+        )
+    for change_path, _ in source_records:
+        change_path.unlink()
+    rebuild_taskledger_indexes(paths)
+    return {
+        "kind": "change_run_reconciliation",
+        "status": "reconciled",
+        "task_id": task.id,
+        "dry_run": False,
+        "plan_id": computed_plan_id,
+        "reconciled_changes": sorted(reconciled_ids),
+        "audit_event_id": audit_event_id,
+        "reason": repair_reason,
+    }
+
+
 def repair_planning_command_changes(
     workspace_root: Path,
     task_ref: str,
@@ -207,7 +383,7 @@ def repair_planning_command_changes(
             continue
 
         repaired_changes.append(change.change_id)
-        change_path = task_dir(paths, task.id) / "changes" / f"{change.change_id}.yaml"
+        change_path = change_markdown_path(paths, task.id, change.change_id)
 
         if not dry_run:
             updated_run = replace(

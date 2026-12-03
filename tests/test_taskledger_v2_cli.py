@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from dataclasses import replace
@@ -11,12 +12,17 @@ from typer.testing import CliRunner
 
 from taskledger.api.task_runs import add_change, start_implementation
 from taskledger.cli import app
+from taskledger.domain.models import CodeChangeRecord
+from taskledger.storage.events import load_events
 from taskledger.storage.frontmatter import read_markdown_front_matter
 from taskledger.storage.task_store import (
+    change_markdown_path,
+    list_changes,
     list_runs,
     resolve_run,
     resolve_task,
     resolve_taskledger_paths,
+    save_change,
     save_run,
     save_task,
     task_lock_path,
@@ -2404,6 +2410,189 @@ def test_repair_planning_command_changes_requires_reason(tmp_path: Path) -> None
     assert "Missing option '--reason'" in result.stdout or result.exit_code == 2
 
 
+def test_repair_change_runs_archives_unattributed_records(tmp_path: Path) -> None:
+    _init_project(tmp_path)
+    task_id = create_approved_task(
+        tmp_path,
+        title="change-run-reconciliation",
+        slug="change-run-reconciliation",
+        description="Exercise audited change-run reconciliation.",
+        plan_text="""---
+goal: Preserve change history with invalid run attribution.
+acceptance_criteria:
+  - id: ac-0001
+    text: Invalid change attribution is reconciled without guessing ownership.
+todos:
+  - id: todo-0001
+    text: Reconcile the invalid change record.
+    validation_hint: pytest tests/test_taskledger_v2_cli.py -q
+---
+
+# Plan
+
+Preserve the original change record in the audit trail.
+""",
+        approve_note="Approved for implementation.",
+    )
+    task = resolve_task(tmp_path, task_id)
+    assert task.latest_planning_run is not None
+    change = CodeChangeRecord(
+        change_id="change-9001",
+        task_id=task_id,
+        implementation_run=task.latest_planning_run,
+        timestamp="2026-09-12T06:04:11Z",
+        kind="edit",
+        path="src/example.py",
+        summary="Historical change recorded against the planning run.",
+    )
+    save_change(tmp_path, change)
+    save_task(tmp_path, replace(task, code_change_log_refs=(change.change_id,)))
+    paths = resolve_taskledger_paths(tmp_path)
+    record_path = change_markdown_path(paths, task_id, change.change_id)
+    original_bytes = record_path.read_bytes()
+
+    dry_run = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "--json",
+            "repair",
+            "change-runs",
+            "--task",
+            task_id,
+        ],
+    )
+    dry_payload = _json(dry_run)["result"]
+    assert dry_payload["status"] == "dry_run"
+    assert [item["change_id"] for item in dry_payload["changes"]] == [change.change_id]
+    assert record_path.read_bytes() == original_bytes
+
+    stale_apply = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "--json",
+            "repair",
+            "change-runs",
+            "--task",
+            task_id,
+            "--apply",
+            "--plan-id",
+            "stale-plan",
+            "--reason",
+            "Preserve the historical record.",
+        ],
+    )
+    assert stale_apply.exit_code != 0
+    assert "TASKLEDGER_REPAIR_PLAN_CHANGED" in stale_apply.stdout
+    assert record_path.exists()
+
+    apply = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "--json",
+            "repair",
+            "change-runs",
+            "--task",
+            task_id,
+            "--apply",
+            "--plan-id",
+            str(dry_payload["plan_id"]),
+            "--reason",
+            "Preserve the historical record without assigning new ownership.",
+        ],
+    )
+    result = _json(apply)["result"]
+    assert result["status"] == "reconciled"
+    assert result["reconciled_changes"] == [change.change_id]
+    assert not record_path.exists()
+    assert list_changes(tmp_path, task_id) == []
+    assert resolve_task(tmp_path, task_id).code_change_log_refs == ()
+
+    events = load_events(paths.events_dir)
+    audit_event = next(
+        event for event in events if event.event == "repair.change_run_reconciliation"
+    )
+    audit_record = audit_event.data["changes"][0]
+    assert audit_event.data["reason"] == (
+        "Preserve the historical record without assigning new ownership."
+    )
+    assert base64.b64decode(audit_record["source_record_base64"]) == original_bytes
+
+    doctor = runner.invoke(app, ["--root", str(tmp_path), "--json", "doctor"])
+    assert _json(doctor)["result"]["healthy"] is True
+
+
+def test_repair_planning_command_changes_removes_v2_markdown_record(
+    tmp_path: Path,
+) -> None:
+    _init_project(tmp_path)
+    task_id = create_approved_task(
+        tmp_path,
+        title="planning-command-repair",
+        slug="planning-command-repair",
+        description="Exercise the canonical Markdown change path.",
+        plan_text="""---
+goal: Exercise planning command repair.
+acceptance_criteria:
+  - id: ac-0001
+    text: Planning command change records can be removed from the change collection.
+todos:
+  - id: todo-0001
+    text: Verify command record repair.
+    validation_hint: pytest tests/test_taskledger_v2_cli.py -q
+---
+
+# Plan
+
+Move the command record to the planning worklog.
+""",
+        approve_note="Approved for implementation.",
+    )
+    task = resolve_task(tmp_path, task_id)
+    assert task.latest_planning_run is not None
+    run = resolve_run(tmp_path, task_id, task.latest_planning_run)
+    change = CodeChangeRecord(
+        change_id="change-9002",
+        task_id=task_id,
+        implementation_run=run.run_id,
+        timestamp="2026-09-12T06:04:11Z",
+        kind="command",
+        path=".",
+        summary="Recorded a planning command invocation.",
+    )
+    save_change(tmp_path, change)
+    save_task(tmp_path, replace(task, code_change_log_refs=(change.change_id,)))
+    record_path = change_markdown_path(
+        resolve_taskledger_paths(tmp_path), task_id, change.change_id
+    )
+    assert record_path.exists()
+
+    result = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "--json",
+            "repair",
+            "planning-command-changes",
+            "--task",
+            task_id,
+            "--reason",
+            "Move the planning command to its run worklog.",
+        ],
+    )
+    payload = _json(result)["result"]
+    assert payload["repaired_changes"] == [change.change_id]
+    assert not record_path.exists()
+    assert change.summary in resolve_run(tmp_path, task_id, run.run_id).worklog
+    assert resolve_task(tmp_path, task_id).code_change_log_refs == ()
+
+
 # specmason: req=REQ-0064 ac=AC-0716
 def test_status_command_with_check_flag(tmp_path: Path) -> None:
     """Test status --check runs doctor health check."""
@@ -2764,3 +2953,108 @@ def test_next_action_live_lock_keeps_todo_work_with_warning(
     }
     # No repair-lock command should be the primary next_command.
     assert "repair lock" not in (next_action.get("next_command") or "")
+
+
+def test_same_actor_unverified_lock_stays_actionable_without_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, run_id = _prepare_resumable_implementation_task(tmp_path)
+    lock_path = task_lock_path(resolve_taskledger_paths(tmp_path), task_id)
+    lock_data = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
+    lock_data["holder"].update(
+        {
+            "actor_type": "agent",
+            "actor_name": "pi",
+            "actor_id": None,
+            "tool": "pi",
+            "session_id": None,
+            "harness_id": None,
+            "pid": None,
+            "pid_scope": "unverifiable_harness",
+        }
+    )
+    if isinstance(lock_data.get("harness"), dict):
+        lock_data["harness"]["session_id"] = None
+    lock_path.write_text(yaml.safe_dump(lock_data, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv("TASKLEDGER_ACTOR_TYPE", "agent")
+    monkeypatch.setenv("TASKLEDGER_ACTOR_NAME", "pi")
+    monkeypatch.setenv("TASKLEDGER_ACTOR_ROLE", "implementer")
+    monkeypatch.setenv("TASKLEDGER_HARNESS", "pi")
+    monkeypatch.delenv("TASKLEDGER_SESSION_ID", raising=False)
+    monkeypatch.delenv("TASKLEDGER_OWNER_PID", raising=False)
+    monkeypatch.delenv("TASKLEDGER_HARNESS_PID", raising=False)
+
+    result = runner.invoke(
+        app,
+        ["--root", str(tmp_path), "--json", "next-action", "--task", task_id],
+    )
+    payload = _json(result)["result"]
+    assert payload["action"] == "todo-work"
+    assert payload["lock_status"]["classification"] == "active_same_actor"
+    assert payload["execution"]["continuation_required"] is True
+    assert payload["execution"]["blocked_external"] is False
+    assert payload["execution"]["disposition"] == "continue"
+    assert payload["blocking"] == []
+    assert payload["next_command"] == "taskledger todo show todo-0001"
+    assert "Do not take over from another live holder" not in result.stdout
+    assert "lock_warning" not in payload
+    assert "continue" in payload["lock_notice"].lower()
+    assert "resume" in payload["lock_notice"].lower()
+
+    human = runner.invoke(
+        app,
+        ["--root", str(tmp_path), "next-action", "--task", task_id],
+    )
+    assert human.exit_code == 0, human.stdout
+    assert "Execution: CONTINUE" in human.stdout
+    assert "Resume is not required" in human.stdout
+
+    lock_show = runner.invoke(
+        app,
+        ["--root", str(tmp_path), "lock", "show", "--task", task_id],
+    )
+    assert lock_show.exit_code == 0, lock_show.stdout
+    assert (
+        "This classification alone does not require resume or repair"
+        in lock_show.stdout
+    )
+
+    can_resume = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "--json",
+            "can",
+            "implement-resume",
+            "--task",
+            task_id,
+        ],
+    )
+    capability = _json(can_resume)["result"]
+    assert capability["ok"] is False
+    assert "already active" in capability["reason"].lower()
+    assert any(
+        blocker["kind"] == "already_active" for blocker in capability["blocking"]
+    )
+    assert any(
+        blocker.get("command_hint") == f"taskledger next-action --task {task_id}"
+        for blocker in capability["blocking"]
+    )
+
+    command = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "implement",
+            "command",
+            "--",
+            "python",
+            "-c",
+            "print('ok')",
+        ],
+    )
+    assert command.exit_code == 0, command.stdout
+    assert "recorded check" in command.stdout
+    assert resolve_run(tmp_path, task_id, run_id).status == "running"

@@ -1191,6 +1191,58 @@ def repair_run_command(
     )
 
 
+def repair_change_runs_command(
+    ctx: typer.Context,
+    apply: Annotated[
+        bool, typer.Option("--apply", help="Apply the reviewed reconciliation plan.")
+    ] = False,
+    plan_id: Annotated[str | None, typer.Option("--plan-id")] = None,
+    reason: Annotated[str, typer.Option("--reason")] = "",
+    task_ref: Annotated[
+        str | None,
+        typer.Option("--task", help="Task ref. Defaults to the active task."),
+    ] = None,
+) -> None:
+    from taskledger.api.tasks import repair_non_implementation_changes
+
+    state = ctx.obj
+    assert isinstance(state, CLIState)
+    try:
+        task = resolve_cli_task(state.cwd, task_ref)
+        payload = repair_non_implementation_changes(
+            state.cwd,
+            task.id,
+            apply=apply,
+            plan_id=plan_id,
+            reason=reason,
+        )
+    except LaunchError as exc:
+        emit_error(ctx, exc)
+        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
+
+    status = str(payload.get("status", "unknown"))
+    changes = cast(list[dict[str, object]], payload.get("changes", []))
+    if status == "dry_run":
+        human_lines = [
+            f"change-run reconciliation dry run for {payload['task_id']}",
+            f"plan_id: {payload['plan_id']}",
+        ]
+        for change in changes:
+            human_lines.append(
+                f"  - {change['change_id']}: {change['kind']} {change['path']} "
+                f"(run {change['implementation_run']}, type {change['run_type']})"
+            )
+    elif status == "reconciled":
+        reconciled = cast(list[str], payload.get("reconciled_changes", []))
+        human_lines = [
+            f"reconciled {len(reconciled)} change records for {payload['task_id']}",
+            f"audit_event_id: {payload['audit_event_id']}",
+        ]
+    else:
+        human_lines = [f"no change-run reconciliation needed for {payload['task_id']}"]
+    emit_payload(ctx, payload, human="\n".join(human_lines))
+
+
 def repair_planning_command_changes_command(
     ctx: typer.Context,
     reason: Annotated[str, typer.Option("--reason")],
@@ -1330,6 +1382,7 @@ def register_repair_commands(repair_app: typer.Typer, doctor_app: typer.Typer) -
     repair_app.command("planning-command-changes")(
         repair_planning_command_changes_command
     )
+    repair_app.command("change-runs")(repair_change_runs_command)
     repair_app.command(
         "task-dirs",
         help="Remove empty slug directories backed by valid physical task records.",

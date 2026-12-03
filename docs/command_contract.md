@@ -498,6 +498,15 @@ taskledger repair locks --apply --reason "Preserve and remove the orphaned runti
 
 `repair task-dirs` removes only empty slug directories backed by valid physical task records. It does not remove task-ID directories or incomplete allocations and does not require global identity uniqueness.
 
+`repair change-runs` handles change records whose referenced run is missing or is not an implementation run. It is dry-run by default. Review the exact records and plan ID, then apply only that plan with a reason:
+
+```bash
+taskledger repair change-runs --task TASK_REF
+taskledger repair change-runs --task TASK_REF --apply --plan-id PLAN_ID --reason "Preserve changes with no verified implementation-run owner."
+```
+
+Apply requires no active lock or running run. It removes the misattributed records from the code-change collection without assigning them to another run. Before removal, it appends the complete record data and exact original Markdown bytes to a task audit event. Doctor can then distinguish unresolved historical records from active implementation changes without inventing provenance.
+
 Doctor also reports nonempty task allocation directories that lack `task.md`. If identity scans are skipped, Doctor still inspects runs and locks in known physical bundles. Allocation repair is dry-run by default; apply only with an explicit `--task-id` physical source or deliberate `--all` scope, the exact reviewed plan ID, and a reason. Review the physical source path separately from any display alias:
 
 ```bash

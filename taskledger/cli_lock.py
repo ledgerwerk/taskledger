@@ -85,6 +85,21 @@ def _render_lock_show(payload: dict[str, object]) -> str:
         lines.append("Assessment:")
         lines.append(str(summary))
 
+    if diagnostics.get("classification") == "active_same_actor":
+        lines.extend(
+            [
+                "",
+                "Guidance:",
+                "This classification alone does not require resume or repair.",
+                f"Run `taskledger next-action --task {task_id}`.",
+                (
+                    "If it reports execution.disposition=continue or "
+                    "continuation_required=true, continue the existing run and todo "
+                    "using the current lock."
+                ),
+            ]
+        )
+
     remediation = diagnostics.get("remediation") or []
     if isinstance(remediation, list | tuple) and remediation:
         lines.append("")

@@ -318,6 +318,8 @@ COMMAND_ROWS = (
     _row("repair task-dirs", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE, tier=RARE),
     _row("repair planning-command-changes", REPAIR, WRITE, REPAIR_SURFACE,
          REPAIR_PHASE, tier=RARE),
+    _row("repair change-runs", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE,
+         tier=RARE),
     _row("repair project-identity", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE,
          tier=RARE),
     _row("repair locks", REPAIR, WRITE, REPAIR_SURFACE, REPAIR_PHASE, tier=RARE),

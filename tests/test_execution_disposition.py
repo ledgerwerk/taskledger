@@ -57,3 +57,24 @@ def test_validation_check_needs_actionable_item():
         _finalize_next_action_payload(payload)["execution"]["continuation_required"]
         is True
     )
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"action": "todo-work", "status_stage": "implementing"}, "continue"),
+        ({"action": "plan-approve", "status_stage": "plan_review"}, "user_input"),
+        (
+            {
+                "action": "todo-work",
+                "status_stage": "implementing",
+                "lock_status": {"classification": "active_other_actor"},
+            },
+            "blocked",
+        ),
+        ({"action": "none", "status_stage": "done"}, "terminal"),
+    ],
+)
+def test_execution_disposition_has_stable_enum(payload, expected):
+    finalized = _finalize_next_action_payload(payload)
+    assert finalized["execution"]["disposition"] == expected

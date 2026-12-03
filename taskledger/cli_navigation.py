@@ -49,8 +49,42 @@ def emit_next_action_command(
     emit_payload(ctx, payload, human=_next_action_human(payload))
 
 
+def _execution_status_line(payload: dict[str, object]) -> str | None:
+    execution = payload.get("execution")
+    if not isinstance(execution, dict):
+        return None
+    disposition = execution.get("disposition")
+    if not isinstance(disposition, str):
+        return None
+    labels = {
+        "continue": "CONTINUE",
+        "user_input": "USER INPUT",
+        "blocked": "BLOCKED",
+        "terminal": "TERMINAL",
+    }
+    label = labels.get(disposition, disposition.upper())
+    if disposition == "blocked":
+        lock_status = payload.get("lock_status")
+        classification = (
+            lock_status.get("classification") if isinstance(lock_status, dict) else None
+        )
+        if classification in {
+            "active_other_actor",
+            "active_live_local_process",
+            "active_unverifiable_remote_or_unknown_process",
+        }:
+            label += " (foreign lock)"
+    return f"Execution: {label}"
+
+
 def _next_action_human(payload: dict[str, object]) -> str:
     lines = [f"{payload['action']}: {payload['reason']}"]
+    execution_line = _execution_status_line(payload)
+    if execution_line is not None:
+        lines.append(execution_line)
+    lock_notice = payload.get("lock_notice")
+    if isinstance(lock_notice, str):
+        lines.append(f"Lock: {lock_notice}")
 
     next_item = payload.get("next_item")
     if isinstance(next_item, dict):

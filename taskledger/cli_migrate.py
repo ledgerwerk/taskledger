@@ -427,16 +427,46 @@ def migrate_apply_command(
     emit_payload(ctx, payload, human=human_text)
 
 
+def _active_task_candidate_lines(details: dict[str, object]) -> list[str]:
+    candidates = details.get("candidates")
+    if not isinstance(candidates, list):
+        return []
+    lines = ["  Active task candidates:"]
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        generation = candidate.get("generation")
+        label = (
+            "Historical candidate" if generation == "historical" else "Later candidate"
+        )
+        lines.append(f"    {label}:")
+        fields = (
+            ("UUID", candidate.get("task_uuid")),
+            ("Task ID", candidate.get("task_id")),
+            ("Title", candidate.get("title")),
+            ("Stage", candidate.get("status_stage")),
+            ("Created", candidate.get("created_at")),
+            ("Updated/terminal", candidate.get("updated_at")),
+            ("Path", candidate.get("path")),
+        )
+        lines.extend(
+            f"      {field}: {value}" for field, value in fields if value is not None
+        )
+    return lines
+
+
 def _active_task_blocker_lines(blocker: dict[str, object]) -> list[str]:
     code = blocker.get("code")
     details = blocker.get("details")
     if code == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS":
-        return [
-            (
-                "  Remediation: explicitly choose `--active-task clear` or review "
-                "`--active-task-rebind <proposed-UUIDv7>`."
-            )
-        ]
+        lines = (
+            _active_task_candidate_lines(details) if isinstance(details, dict) else []
+        )
+        lines.append(
+            "  Remediation: explicitly choose `--active-task clear` or review "
+            "`--active-task-rebind <proposed-UUIDv7>`."
+        )
+        return lines
     if code == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_RUN" and isinstance(details, dict):
         runs = details.get("runs")
         run_ids = (
@@ -468,6 +498,40 @@ def _active_task_decision_human_lines(payload: dict[str, object]) -> list[str]:
     return []
 
 
+def _unresolved_event_group_lines(groups: list[object]) -> list[str]:
+    total_events = sum(
+        int(group["event_count"])
+        for group in groups
+        if isinstance(group, dict) and isinstance(group.get("event_count"), int)
+    )
+    lines = [
+        f"  Unresolved event groups: {len(groups)}",
+        f"  Unresolved events: {total_events}",
+    ]
+    for group in groups[:5]:
+        if not isinstance(group, dict):
+            continue
+        lines.append(
+            f"  {group.get('stored_task_id')}: {group.get('event_count')} events, "
+            f"{group.get('first_timestamp')} .. {group.get('last_timestamp')}"
+        )
+        lines.append(f"    group: {group.get('group_id')}")
+        candidates = group.get("candidates")
+        if isinstance(candidates, list):
+            for candidate in candidates:
+                if not isinstance(candidate, dict):
+                    continue
+                lines.append(
+                    f"    {candidate.get('generation')}: {candidate.get('title')} "
+                    f"({candidate.get('task_uuid')})"
+                )
+        lines.append(f"    reason: {group.get('reason')}")
+    remaining = len(groups) - min(len(groups), 5)
+    if remaining:
+        lines.append(f"  +{remaining} more groups; use --json for all details")
+    return lines
+
+
 def _event_attribution_blocker_lines(blocker: dict[str, object]) -> list[str]:
     if blocker.get("code") != "TASKLEDGER_REUSED_TASK_ID_EVENT_AMBIGUOUS":
         return []
@@ -477,19 +541,22 @@ def _event_attribution_blocker_lines(blocker: dict[str, object]) -> list[str]:
     raw_event_ids = details.get("event_ids")
     if not isinstance(raw_event_ids, list):
         return []
-
     event_ids = [str(event_id) for event_id in raw_event_ids]
+    groups = details.get("event_groups")
+    if isinstance(groups, list):
+        lines = _unresolved_event_group_lines(groups)
+    else:
+        lines = [f"  Unresolved events: {len(event_ids)}"]
+        preview = event_ids[:5]
+        remaining = len(event_ids) - len(preview)
+        suffix = f" (+{remaining} more; use --json for all IDs)" if remaining else ""
+        lines.append(f"  Event IDs: {', '.join(preview)}{suffix}")
     aliases = details.get("aliases")
-    ledger_ref = str(details.get("ledger_ref", "REF"))
-    lines = [f"  Unresolved events: {len(event_ids)}"]
     if isinstance(aliases, list):
         lines.append(
             "  Affected aliases: " + ", ".join(str(alias) for alias in aliases)
         )
-    preview = event_ids[:5]
-    remaining = len(event_ids) - len(preview)
-    suffix = f" (+{remaining} more; use --json for all IDs)" if remaining else ""
-    lines.append(f"  Event IDs: {', '.join(preview)}{suffix}")
+    ledger_ref = str(details.get("ledger_ref", "REF"))
     lines.append(
         "  Remediation: `taskledger migrate recover "
         f"--ledger-ref {ledger_ref} "
@@ -508,7 +575,7 @@ def _event_attribution_blocker_lines(blocker: dict[str, object]) -> list[str]:
 def _event_attribution_human_lines(payload: dict[str, object]) -> list[str]:
     event_mapping = payload.get("event_mapping")
     attributions = payload.get("event_attributions")
-    if not isinstance(event_mapping, dict) or not isinstance(attributions, list):
+    if not isinstance(attributions, list):
         return []
     rows = [item for item in attributions if isinstance(item, dict)]
     reviewed = [
@@ -518,9 +585,11 @@ def _event_attribution_human_lines(payload: dict[str, object]) -> list[str]:
         "",
         "Event attributions",
         f"  Total: {len(rows)}",
+        f"  Automatic: {len(rows) - len(reviewed)}",
         f"  Operator-reviewed: {len(reviewed)}",
-        f"  Event map SHA256: {event_mapping.get('content_sha256')}",
     ]
+    if isinstance(event_mapping, dict):
+        lines.append(f"  Event map SHA256: {event_mapping.get('content_sha256')}")
     for item in reviewed[:8]:
         lines.append(
             f"  {item.get('event_id')} -> {item.get('resolved_task_id')} "
@@ -529,6 +598,30 @@ def _event_attribution_human_lines(payload: dict[str, object]) -> list[str]:
     remaining = len(reviewed) - min(len(reviewed), 8)
     if remaining:
         lines.append(f"  +{remaining} more reviewed attributions; use --json for all")
+    return lines
+
+
+def _prerequisite_repair_human_lines(payload: dict[str, object]) -> list[str]:
+    blockers = payload.get("blockers")
+    if not isinstance(blockers, list):
+        return []
+    relation_blockers = [
+        blocker
+        for blocker in blockers
+        if isinstance(blocker, dict)
+        and blocker.get("code") == "TASKLEDGER_REUSED_TASK_ID_RELATION_EDIT_UNSUPPORTED"
+    ]
+    if not relation_blockers:
+        return []
+    lines = ["", "Prerequisite repairs"]
+    for blocker in relation_blockers:
+        details = blocker.get("details")
+        lines.append(f"  {blocker.get('message')}")
+        if isinstance(details, dict) and isinstance(
+            details.get("remediation_command"), str
+        ):
+            lines.append(f"  Run: {details['remediation_command']}")
+        lines.append("  Regenerate the recovery plan after repair.")
     return lines
 
 
@@ -543,6 +636,7 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
         value = payload.get(key)
         if value is not None:
             lines.append(f"  {label}: {value}")
+    lines.extend(_prerequisite_repair_human_lines(payload))
     lines.extend(_active_task_decision_human_lines(payload))
     actions = payload.get("actions")
     if isinstance(actions, list):
@@ -568,17 +662,27 @@ def _task_directory_recovery_human(payload: dict[str, object]) -> str:
                     if isinstance(proposed_id, str):
                         destination = f"{destination} ({proposed_id})"
             lines.append(f"  {action}: {source} -> {destination}")
-    blockers = payload.get("blockers")
-    if isinstance(blockers, list) and blockers:
+    raw_blockers = payload.get("blockers")
+    blockers = (
+        [
+            item
+            for item in raw_blockers
+            if isinstance(item, dict)
+            and item.get("code")
+            != "TASKLEDGER_REUSED_TASK_ID_RELATION_EDIT_UNSUPPORTED"
+        ]
+        if isinstance(raw_blockers, list)
+        else []
+    )
+    if blockers:
         lines.extend(["", "Blockers"])
         for item in blockers:
-            if isinstance(item, dict):
-                lines.append(f"  [{item.get('code')}] {item.get('message')}")
-                lines.extend(_event_attribution_blocker_lines(item))
-                lines.extend(_active_task_blocker_lines(item))
-                remediation = item.get("remediation")
-                if isinstance(remediation, list):
-                    lines.extend(f"    {entry}" for entry in remediation)
+            lines.append(f"  [{item.get('code')}] {item.get('message')}")
+            lines.extend(_event_attribution_blocker_lines(item))
+            lines.extend(_active_task_blocker_lines(item))
+            remediation = item.get("remediation")
+            if isinstance(remediation, list):
+                lines.extend(f"    {entry}" for entry in remediation)
     lines.extend(_event_attribution_human_lines(payload))
     result = payload.get("result")
     if isinstance(result, dict):
@@ -695,6 +799,8 @@ def migrate_recover_command(
                 )
                 event_ids = payload.get("event_ids")
                 count = len(event_ids) if isinstance(event_ids, list) else 0
+                groups = payload.get("event_group_ids")
+                group_count = len(groups) if isinstance(groups, list) else 0
                 emit_payload(
                     ctx,
                     payload,
@@ -703,6 +809,7 @@ def migrate_recover_command(
                         "TASK EVENT MAP TEMPLATE\n"
                         f"  Ledger: {payload.get('ledger_ref')}\n"
                         f"  Path: {payload.get('path')}\n"
+                        f"  Unresolved event groups: {group_count}\n"
                         f"  Unresolved events: {count}"
                     ),
                 )

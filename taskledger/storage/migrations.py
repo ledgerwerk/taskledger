@@ -240,6 +240,11 @@ def write_task_directory_event_map_template(
             code="TASKLEDGER_EVENT_MAP_INVALID",
         )
     unresolved = plan.get("unresolved_event_attributions")
+    groups = plan.get("unresolved_event_groups")
+    if not isinstance(groups, list) or not all(
+        isinstance(item, dict) for item in groups
+    ):
+        raise LaunchError("Recovery plan has invalid unresolved event groups.")
     if not isinstance(unresolved, list) or not all(
         isinstance(item, dict) for item in unresolved
     ):
@@ -253,6 +258,7 @@ def write_task_directory_event_map_template(
     contents = render_event_map_template(
         paths.ledger_ref,
         [item for item in unresolved if isinstance(item, dict)],
+        [item for item in groups if isinstance(item, dict)],
     )
     write_event_map_template(output_path, contents)
     return {
@@ -264,6 +270,11 @@ def write_task_directory_event_map_template(
             str(item["event_id"])
             for item in unresolved
             if isinstance(item, dict) and item.get("event_id") is not None
+        ],
+        "event_group_ids": [
+            str(item["group_id"])
+            for item in groups
+            if isinstance(item, dict) and item.get("group_id") is not None
         ],
     }
 

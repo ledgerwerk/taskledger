@@ -369,6 +369,7 @@ def _check_resume_can_perform(
         and task.accepted_plan_version is not None
     ):
         from taskledger.services.lock_diagnostics import (
+            diagnose_lock,
             lock_owned_by_current_execution,
         )
 
@@ -391,6 +392,32 @@ def _check_resume_can_perform(
                             "lock; no reacquisition is needed."
                         ),
                         "command_hint": f"taskledger todo next --task {task.id}",
+                    }
+                ],
+            )
+        diagnostics = diagnose_lock(
+            lock,
+            task_id=task.id,
+            current_actor=current_actor,
+            current_harness=current_harness,
+        )
+        if diagnostics.classification == "active_same_actor":
+            message = (
+                "Matching implementation run is active with a same-actor lock. "
+                "Resume is not the next operation."
+            )
+            return (
+                False,
+                (
+                    "Implementation is already active, so resume is unnecessary. "
+                    "Follow next-action and continue the todo when "
+                    "continuation_required is true."
+                ),
+                [
+                    {
+                        "kind": "already_active",
+                        "message": message,
+                        "command_hint": f"taskledger next-action --task {task.id}",
                     }
                 ],
             )
@@ -440,12 +467,7 @@ def _check_resume_can_perform(
             }
         )
     if task.accepted_plan_version is None:
-        blocking.append(
-            {
-                "kind": "approval",
-                "message": "No accepted plan version.",
-            }
-        )
+        blocking.append({"kind": "approval", "message": "No accepted plan version."})
     if (
         implementation_run is None
         or implementation_run.run_type != "implementation"
@@ -454,7 +476,7 @@ def _check_resume_can_perform(
         blocking.append(
             {
                 "kind": "implementation",
-                "message": ("No running implementation run is available to resume."),
+                "message": "No running implementation run is available to resume.",
             }
         )
     blocking.extend(cast(list[dict[str, object]], dependency_blockers))

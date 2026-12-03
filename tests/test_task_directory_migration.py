@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -27,7 +28,9 @@ from taskledger.storage.task_identity import (
 )
 from taskledger.storage.task_store import (
     TaskledgerStoragePaths,
+    resolve_task,
     resolve_taskledger_paths,
+    save_task,
     taskledger_paths_for_ledger_ref,
 )
 
@@ -1052,8 +1055,10 @@ def test_clean_ledger_writes_are_isolated_from_blocked_main_recovery(
         "Affected aliases: task-0001, task-0002, task-0003, task-0004, task-0005"
         in human.output
     )
-    assert "evt-ttsforge-ambiguous-1" in human.output
-    assert "+1 more; use --json for all IDs" in human.output
+    assert "TTSForge reused task-0001" in human.output
+    assert "Unresolved event groups:" in human.output
+    assert "Event attributions" in human.output
+    assert "Automatic: 5" in human.output
     assert "--write-event-map-template" in human.output
     assert "--event-map ./taskledger-event-map.yaml" in human.output
     assert recovery_before.apply_safe is False
@@ -1151,6 +1156,26 @@ def _write_event_map(path: Path, ledger_ref: str, entries: list[dict[str, str]])
     return contents
 
 
+def _write_event_map_v2(
+    path: Path,
+    ledger_ref: str,
+    batches: list[dict[str, object]],
+    mappings: list[dict[str, object]] | None = None,
+) -> None:
+    import json
+
+    contents = json.dumps(
+        {
+            "schema_version": 2,
+            "ledger_ref": ledger_ref,
+            "batches": batches,
+            "mappings": mappings or [],
+        },
+        indent=2,
+    )
+    path.write_text(contents + "\n", encoding="utf-8")
+
+
 def test_recovery_backup_excludes_only_held_coordination_locks(tmp_path: Path) -> None:
     from taskledger.storage.mixed_layout_backup import _recovery_backup_sources
 
@@ -1168,6 +1193,46 @@ def test_recovery_backup_excludes_only_held_coordination_locks(tmp_path: Path) -
     sources = {item["source"] for item in files}
     assert str(other) in sources
     assert all(str(paths.ledger_dir / name) not in sources for name in lock_names)
+
+
+def test_active_task_ambiguity_lists_candidate_evidence_without_rebinding(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    plan = plan_mixed_layout_recovery(paths)
+    blocker = next(
+        item
+        for item in plan.blockers
+        if item["code"] == "TASKLEDGER_REUSED_TASK_ID_ACTIVE_REFERENCE_AMBIGUOUS"
+    )
+    details = blocker["details"]
+    assert isinstance(details, dict)
+    candidates = details["candidates"]
+    assert isinstance(candidates, list)
+    assert [item["generation"] for item in candidates] == ["historical", "later"]
+    for candidate in candidates:
+        assert candidate["task_uuid"]
+        assert candidate["task_id"]
+        assert candidate["title"]
+        assert candidate["status_stage"]
+        assert candidate["created_at"]
+        assert candidate["updated_at"]
+        assert candidate["path"]
+    assert plan.active_task_decision is None
+
+    human = _invoke_cli(root, "migrate", "recover", "--ledger-ref", "main")
+    assert human.exit_code == 0, human.output
+    assert "Historical candidate:" in human.output
+    assert "Later candidate:" in human.output
+    for candidate in candidates:
+        assert str(candidate["title"]) in human.output
+        assert str(candidate["status_stage"]) in human.output
+        assert str(candidate["created_at"]) in human.output
+        assert str(candidate["updated_at"]) in human.output
+    assert "--active-task-rebind <proposed-UUIDv7>" in human.output
+    assert "Decision: rebind" not in human.output
 
 
 def test_reviewed_event_map_resolves_unresolved_events_and_hashes_decisions(
@@ -1266,6 +1331,145 @@ def test_reviewed_event_map_resolves_unresolved_events_and_hashes_decisions(
     map_path.write_text(contents + "# reviewer note\n", encoding="utf-8")
     edited = plan_mixed_layout_recovery(paths, event_map_path=map_path)
     assert edited.plan_id != reviewed.plan_id
+
+
+def test_event_map_v2_expands_groups_into_durable_event_receipts(
+    tmp_path: Path,
+) -> None:
+    from taskledger.storage.event_identity_history import (
+        load_event_identity_attributions,
+        persist_event_attribution_history,
+    )
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    group = initial.unresolved_event_groups[0]
+    candidates = group["candidates"]
+    assert isinstance(candidates, list)
+    later = next(
+        item
+        for item in candidates
+        if isinstance(item, dict) and item.get("generation") == "later"
+    )
+    batch = {
+        "group_id": group["group_id"],
+        "source_path": later["source_path"],
+        "source_fingerprint": later["source_fingerprint"],
+        "event_count": group["event_count"],
+        "event_ids_sha256": group["event_ids_sha256"],
+    }
+    map_path = tmp_path / "event-map-v2.yaml"
+    _write_event_map_v2(map_path, paths.ledger_ref, [batch])
+
+    reviewed = plan_mixed_layout_recovery(paths, event_map_path=map_path)
+
+    assert reviewed.event_mapping is not None
+    assert reviewed.event_mapping["schema_version"] == 2
+    event_ids = set(group["event_ids"])
+    reviewed_rows = [
+        row for row in reviewed.event_attributions if row.get("event_id") in event_ids
+    ]
+    assert len(reviewed_rows) == group["event_count"]
+    assert all(row["basis"] == "operator_reviewed_mapping" for row in reviewed_rows)
+    assert all(row["event_map_schema_version"] == 2 for row in reviewed_rows)
+    assert all(
+        row["event_map_sha256"] == reviewed.event_mapping["content_sha256"]
+        for row in reviewed_rows
+    )
+    assert not event_ids.intersection(
+        {str(row["event_id"]) for row in reviewed.unresolved_event_attributions}
+    )
+
+    history_path = persist_event_attribution_history(
+        paths,
+        {
+            "event_attributions": reviewed_rows,
+            "transaction_id": "0190a5e0-0000-7000-8000-000000000001",
+            "plan_id": reviewed.plan_id,
+            "completed_at": "2025-01-01T00:00:00+00:00",
+            "prior_receipt": {"sha256": "a" * 64},
+        },
+    )
+    assert history_path is not None
+    history = load_event_identity_attributions(paths)
+    assert event_ids.issubset(history)
+
+
+def test_event_map_v2_rejects_stale_groups_and_duplicate_coverage(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.errors import LaunchError
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    initial = plan_mixed_layout_recovery(paths)
+    group = initial.unresolved_event_groups[0]
+    candidates = group["candidates"]
+    assert isinstance(candidates, list)
+    later = next(
+        item
+        for item in candidates
+        if isinstance(item, dict) and item.get("generation") == "later"
+    )
+    batch = {
+        "group_id": group["group_id"],
+        "source_path": later["source_path"],
+        "source_fingerprint": later["source_fingerprint"],
+        "event_count": group["event_count"],
+        "event_ids_sha256": group["event_ids_sha256"],
+    }
+    stale_map = tmp_path / "stale-event-map-v2.yaml"
+    _write_event_map_v2(stale_map, paths.ledger_ref, [batch])
+    last_time = datetime.fromisoformat(
+        str(group["last_timestamp"]).replace("Z", "+00:00")
+    )
+    _append_test_task_event(
+        paths,
+        str(group["stored_task_id"]),
+        "evt-v2-stale-group-extension",
+        (last_time + timedelta(seconds=1)).isoformat(),
+        "change.logged",
+    )
+    with pytest.raises(LaunchError, match="stale or unknown"):
+        plan_mixed_layout_recovery(paths, event_map_path=stale_map)
+
+    _root, duplicate_paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(
+        tmp_path / "duplicate"
+    )
+    duplicate_initial = plan_mixed_layout_recovery(duplicate_paths)
+    duplicate_group = duplicate_initial.unresolved_event_groups[0]
+    duplicate_candidates = duplicate_group["candidates"]
+    assert isinstance(duplicate_candidates, list)
+    duplicate_later = next(
+        item
+        for item in duplicate_candidates
+        if isinstance(item, dict) and item.get("generation") == "later"
+    )
+    duplicate_batch = {
+        "group_id": duplicate_group["group_id"],
+        "source_path": duplicate_later["source_path"],
+        "source_fingerprint": duplicate_later["source_fingerprint"],
+        "event_count": duplicate_group["event_count"],
+        "event_ids_sha256": duplicate_group["event_ids_sha256"],
+    }
+    event_id = str(duplicate_group["event_ids"][0])
+    mapping = {
+        "event_id": event_id,
+        "source_path": duplicate_later["source_path"],
+        "source_fingerprint": duplicate_later["source_fingerprint"],
+    }
+    duplicate_map = tmp_path / "duplicate-event-map-v2.yaml"
+    _write_event_map_v2(
+        duplicate_map,
+        duplicate_paths.ledger_ref,
+        [duplicate_batch],
+        [mapping],
+    )
+    with pytest.raises(LaunchError, match="covers an event more than once"):
+        plan_mixed_layout_recovery(duplicate_paths, event_map_path=duplicate_map)
 
 
 def test_incomplete_reviewed_event_map_leaves_unmapped_events_blocked(
@@ -1429,11 +1633,12 @@ def test_event_map_template_is_read_only_for_the_selected_ledger(
     assert isinstance(result, dict)
     assert result["kind"] == "task_event_map_template"
     assert len(result["event_ids"]) == 6
+    assert result["event_group_ids"]
     template = template_path.read_text(encoding="utf-8")
     assert "candidate historical:" in template
     assert "candidate later:" in template
     assert _scoped_state_snapshot(paths) == before
-    with pytest.raises(LaunchError, match="invalid mapping"):
+    with pytest.raises(LaunchError, match="invalid batch"):
         load_reviewed_event_map(template_path, ledger_ref="main")
 
 
@@ -2160,6 +2365,31 @@ def test_completed_receipt_reallocation_apply_moves_and_reindexes_complete_bundl
         for path in sorted(paths.events_dir.glob("*.ndjson"))
     }
     assert event_bytes_after == event_bytes_before
+
+    from taskledger.services.task_events import append_task_event
+
+    assert (
+        append_task_event(
+            _root,
+            new_task_id,
+            "task.post_recovery_audit",
+            {"source": "completed mixed-layout recovery test"},
+        )
+        is not None
+    )
+    for relative, original_bytes in event_bytes_before.items():
+        assert (paths.events_dir / relative).read_bytes() == original_bytes
+    for task_ref in (historical_task_id, new_task_id):
+        task = resolve_task(_root, task_ref)
+        save_task(_root, replace(task, notes=(*task.notes, "Post-recovery update.")))
+    created = create_task(
+        _root,
+        title="Task created after completed recovery",
+        description="",
+        slug="post-recovery-task",
+    )
+    assert created.id not in {historical_task_id, new_task_id}
+    validate_completed_mixed_recovery(paths, journal)
 
 
 def test_completed_receipt_reallocation_resumes_after_bundle_move(
@@ -4680,6 +4910,8 @@ def test_ttsforge_external_relation_repair_then_reviewed_recovery(
         "clear",
     )
     assert f"taskledger repair relation --task-uuid {child.task_uuid}" in cli.output
+    assert cli.output.index("Prerequisite repairs") < cli.output.index("Active task")
+    assert "Regenerate the recovery plan after repair." in cli.output
     plan = repair_task_relation(
         root, task_uuid=str(child.task_uuid), field="parent_task_uuid"
     )
@@ -5066,3 +5298,549 @@ def test_active_task_decision_resumes_after_pointer_write(
     assert result["status"] == "complete"
     active = read_active_task_state_raw(paths)
     assert active is not None and active.task_uuid == rebind_uuid
+
+
+def _mark_reused_historical_task_terminal(
+    paths: TaskledgerStoragePaths,
+    alias: str,
+    candidate_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import (
+        read_markdown_front_matter,
+        write_markdown_front_matter,
+    )
+    from taskledger.storage.task_identity import inspect_legacy_identity_claims
+
+    candidate_metadata, candidate_body = read_markdown_front_matter(candidate_path)
+    candidate_created = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    candidate_metadata["updated_at"] = (
+        candidate_created + timedelta(seconds=1)
+    ).isoformat()
+    write_markdown_front_matter(candidate_path, candidate_metadata, candidate_body)
+    historical = next(
+        entry
+        for entry in inspect_legacy_identity_claims(paths, alias)
+        if entry.legacy_task_id == alias and entry.source_kind == "uuid_task"
+    )
+    task_path = historical.path / "task.md"
+    metadata, body = read_markdown_front_matter(task_path)
+    metadata["status_stage"] = "done"
+    metadata["updated_at"] = (candidate_created - timedelta(seconds=1)).isoformat()
+    write_markdown_front_matter(task_path, metadata, body)
+
+
+def _append_test_task_event(
+    paths: TaskledgerStoragePaths,
+    alias: str,
+    event_id: str,
+    timestamp: str,
+    event_name: str,
+    *,
+    task_uuid: str | None = None,
+    data: dict[str, str] | None = None,
+) -> None:
+    from taskledger.domain.event import TaskEvent
+    from taskledger.storage.events import append_event
+
+    append_event(
+        paths.events_dir,
+        TaskEvent(
+            event_id=event_id,
+            ts=timestamp,
+            event=event_name,
+            task_id=alias,
+            actor=ActorRef(actor_type="agent", actor_name="interval-test"),
+            task_uuid=task_uuid,
+            data=data or {},
+        ),
+    )
+
+
+def test_candidate_boundary_propagates_non_overlapping_lifecycle_sequence(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.events import load_events
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_path = candidates[alias]
+    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
+    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    boundary_at = created_at + timedelta(seconds=4)
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-candidate-created",
+        boundary_at.isoformat(),
+        "task.created",
+        data={
+            "slug": str(candidate_metadata["slug"]),
+            "title": str(candidate_metadata["title"]),
+        },
+    )
+    event_names = [
+        "task.activated",
+        "plan.started",
+        "stage.entered",
+        "lock.acquired",
+        "plan.guidance.viewed",
+        "plan.proposed",
+        "plan.accepted",
+        "implementation.started",
+        "todo.started",
+        "change.logged",
+        "implementation.check.logged",
+        "todo.completed",
+        "stage.completed",
+        "implementation.finished",
+        "lock.released",
+    ] + ["change.logged", "implementation.check.logged"] * 15
+    expected_ids = []
+    for index, event_name in enumerate(event_names, start=1):
+        event_id = f"evt-interval-lifecycle-{index:03d}"
+        expected_ids.append(event_id)
+        _append_test_task_event(
+            paths,
+            alias,
+            event_id,
+            (boundary_at + timedelta(seconds=index)).isoformat(),
+            event_name,
+        )
+    original_event_bytes = {
+        path.name: path.read_bytes() for path in paths.events_dir.glob("*.ndjson")
+    }
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
+    assert len(expected_ids) >= 40
+    assert all(event_id in resolved for event_id in expected_ids)
+    assert all(
+        resolved[event_id]["basis"] == "candidate_generation_interval"
+        for event_id in expected_ids
+    )
+    assert not set(expected_ids).intersection(
+        str(row["event_id"]) for row in plan.unresolved_event_attributions
+    )
+    assert original_event_bytes == {
+        path.name: path.read_bytes() for path in paths.events_dir.glob("*.ndjson")
+    }
+    assert len(load_events(paths.events_dir)) >= len(expected_ids)
+
+
+def test_out_of_order_post_creation_event_stops_interval_propagation(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_path = candidates[alias]
+    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
+    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    boundary_at = created_at + timedelta(seconds=4)
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-out-of-order-boundary",
+        boundary_at.isoformat(),
+        "task.created",
+        data={
+            "slug": str(candidate_metadata["slug"]),
+            "title": str(candidate_metadata["title"]),
+        },
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-before-discontinuity",
+        (boundary_at + timedelta(seconds=5)).isoformat(),
+        "change.logged",
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-out-of-order",
+        (boundary_at + timedelta(seconds=3)).isoformat(),
+        "change.logged",
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-after-discontinuity",
+        (boundary_at + timedelta(seconds=7)).isoformat(),
+        "implementation.check.logged",
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
+    assert "evt-interval-before-discontinuity" in {
+        str(row["event_id"]) for row in plan.event_attributions
+    }
+    assert "evt-interval-out-of-order" in unresolved
+    assert "evt-interval-after-discontinuity" in unresolved
+
+
+def test_unresolved_event_groups_are_deterministic_and_contiguous(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_metadata, _ = read_markdown_front_matter(candidates[alias])
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    for index in range(2):
+        _append_test_task_event(
+            paths,
+            alias,
+            f"evt-unresolved-group-{index}",
+            (created_at + timedelta(seconds=4 + index)).isoformat(),
+            "change.logged",
+        )
+
+    first_plan = plan_mixed_layout_recovery(paths)
+    second_plan = plan_mixed_layout_recovery(paths)
+
+    groups = [
+        group
+        for group in first_plan.unresolved_event_groups
+        if group["stored_task_id"] == alias
+    ]
+    repeated_groups = [
+        group
+        for group in second_plan.unresolved_event_groups
+        if group["stored_task_id"] == alias
+    ]
+    assert len(groups) == 1
+    assert groups == repeated_groups
+    assert groups[0]["event_count"] == 3
+    assert groups[0]["event_ids"] == [
+        "evt-ttsforge-ambiguous-2",
+        "evt-unresolved-group-0",
+        "evt-unresolved-group-1",
+    ]
+
+
+def test_candidate_interval_stops_at_explicit_historical_anchor(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_identity import inspect_legacy_identity_claims
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_path = candidates[alias]
+    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
+    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    boundary_at = created_at + timedelta(seconds=4)
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-historical-anchor-boundary",
+        boundary_at.isoformat(),
+        "task.created",
+        data={
+            "slug": str(candidate_metadata["slug"]),
+            "title": str(candidate_metadata["title"]),
+        },
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-before-historical-anchor",
+        (boundary_at + timedelta(seconds=5)).isoformat(),
+        "change.logged",
+    )
+    historical = next(
+        entry
+        for entry in inspect_legacy_identity_claims(paths, alias)
+        if entry.source_kind == "uuid_task"
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-explicit-historical-anchor",
+        (boundary_at + timedelta(seconds=6)).isoformat(),
+        "task.updated",
+        task_uuid=str(historical.task_uuid),
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-after-historical-anchor",
+        (boundary_at + timedelta(seconds=7)).isoformat(),
+        "implementation.check.logged",
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
+    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
+    assert resolved["evt-interval-before-historical-anchor"]["basis"] == (
+        "candidate_generation_interval"
+    )
+    assert (
+        resolved["evt-interval-explicit-historical-anchor"]["basis"] == "explicit_uuid"
+    )
+    assert "evt-interval-after-historical-anchor" in unresolved
+
+
+def test_later_generation_uuid_before_creation_metadata_remains_unresolved(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_path = candidates[alias]
+    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
+    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
+    initial_plan = plan_mixed_layout_recovery(paths)
+    reallocation = next(
+        item for item in initial_plan.task_reallocations if item["old_alias"] == alias
+    )
+    proposed = reallocation["proposed"]
+    assert isinstance(proposed, dict)
+    proposed_uuid = str(proposed["task_uuid"])
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-later-uuid-predates-candidate",
+        (created_at - timedelta(seconds=1)).isoformat(),
+        "task.updated",
+        task_uuid=proposed_uuid,
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
+    resolved = {str(row["event_id"]) for row in plan.event_attributions}
+    assert "evt-later-uuid-predates-candidate" in unresolved
+    assert "evt-later-uuid-predates-candidate" not in resolved
+
+
+def test_existing_historical_attribution_stops_interval_propagation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage import event_identity_history
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+    from taskledger.storage.task_identity import inspect_legacy_identity_claims
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_path = candidates[alias]
+    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
+    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    boundary_at = created_at + timedelta(seconds=4)
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-durable-anchor-boundary",
+        boundary_at.isoformat(),
+        "task.created",
+        data={
+            "slug": str(candidate_metadata["slug"]),
+            "title": str(candidate_metadata["title"]),
+        },
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-before-durable-anchor",
+        (boundary_at + timedelta(seconds=5)).isoformat(),
+        "change.logged",
+    )
+    historical = next(
+        entry
+        for entry in inspect_legacy_identity_claims(paths, alias)
+        if entry.source_kind == "uuid_task"
+    )
+    durable_event_id = "evt-interval-durable-historical-anchor"
+    _append_test_task_event(
+        paths,
+        alias,
+        durable_event_id,
+        (boundary_at + timedelta(seconds=6)).isoformat(),
+        "task.updated",
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-after-durable-anchor",
+        (boundary_at + timedelta(seconds=7)).isoformat(),
+        "implementation.check.logged",
+    )
+    monkeypatch.setattr(
+        event_identity_history,
+        "load_event_identity_attributions",
+        lambda _paths: {
+            durable_event_id: {
+                "task_uuid": str(historical.task_uuid),
+                "task_id_at_recovery": alias,
+            }
+        },
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
+    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
+    assert resolved["evt-interval-before-durable-anchor"]["basis"] == (
+        "candidate_generation_interval"
+    )
+    assert "evt-interval-after-durable-anchor" in unresolved
+
+
+def test_malformed_post_creation_timestamp_stops_interval_propagation(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_path = candidates[alias]
+    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
+    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    boundary_at = created_at + timedelta(seconds=4)
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-malformed-boundary",
+        boundary_at.isoformat(),
+        "task.created",
+        data={
+            "slug": str(candidate_metadata["slug"]),
+            "title": str(candidate_metadata["title"]),
+        },
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-before-malformed-timestamp",
+        (boundary_at + timedelta(seconds=1)).isoformat(),
+        "change.logged",
+    )
+    malformed_timestamp = created_at.strftime("%Y-%m-%d") + "Tnot-a-time"
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-malformed-timestamp",
+        malformed_timestamp,
+        "task.updated",
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-after-malformed-timestamp",
+        (boundary_at + timedelta(seconds=3)).isoformat(),
+        "implementation.check.logged",
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    resolved = {str(row["event_id"]): row for row in plan.event_attributions}
+    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
+    assert resolved["evt-interval-before-malformed-timestamp"]["basis"] == (
+        "candidate_generation_interval"
+    )
+    assert "evt-interval-malformed-timestamp" in unresolved
+    assert "evt-interval-after-malformed-timestamp" in unresolved
+
+
+def test_incompatible_second_creation_anchor_stops_interval_propagation(
+    tmp_path: Path,
+) -> None:
+    from datetime import datetime, timedelta
+
+    from taskledger.storage.frontmatter import read_markdown_front_matter
+    from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+
+    _root, paths, _fork_paths, candidates = _ttsforge_recovery_fixture(tmp_path)
+    alias = "task-0002"
+    candidate_path = candidates[alias]
+    _mark_reused_historical_task_terminal(paths, alias, candidate_path)
+    candidate_metadata, _ = read_markdown_front_matter(candidate_path)
+    created_at = datetime.fromisoformat(
+        str(candidate_metadata["created_at"]).replace("Z", "+00:00")
+    )
+    boundary_at = created_at + timedelta(seconds=4)
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-second-created-boundary",
+        boundary_at.isoformat(),
+        "task.created",
+        data={
+            "slug": str(candidate_metadata["slug"]),
+            "title": str(candidate_metadata["title"]),
+        },
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-incompatible-created-anchor",
+        (boundary_at + timedelta(seconds=1)).isoformat(),
+        "task.created",
+        data={"slug": "other-generation", "title": "Other generation"},
+    )
+    _append_test_task_event(
+        paths,
+        alias,
+        "evt-interval-after-incompatible-created-anchor",
+        (boundary_at + timedelta(seconds=2)).isoformat(),
+        "change.logged",
+    )
+
+    plan = plan_mixed_layout_recovery(paths)
+
+    unresolved = {str(row["event_id"]) for row in plan.unresolved_event_attributions}
+    assert "evt-interval-after-incompatible-created-anchor" in unresolved

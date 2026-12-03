@@ -38,6 +38,7 @@ from taskledger.storage.task_store import (
     save_task,
     save_todos,
     task_dir,
+    task_lock_path,
 )
 from tests.support.project import ensure_project_layout
 
@@ -376,6 +377,106 @@ def test_inspect_transient_stage_in_status(tmp_path: Path) -> None:
     save_task(tmp_path, task)
     result = inspect_project(tmp_path)
     assert any("persists transient stage" in e for e in result["errors"])
+
+
+@pytest.mark.parametrize(
+    ("status_stage", "run_type", "lock_stage", "run_pointer"),
+    [
+        ("planning", "planning", "planning", "latest_planning_run"),
+        ("implementing", "implementation", "implementing", "latest_implementation_run"),
+        ("validating", "validation", "validating", "latest_validation_run"),
+    ],
+)
+def test_doctor_accepts_consistent_active_transient_stage(
+    tmp_path: Path,
+    status_stage: str,
+    run_type: str,
+    lock_stage: str,
+    run_pointer: str,
+) -> None:
+    task_fields: dict[str, object] = {
+        "status_stage": status_stage,
+        run_pointer: "run-0001",
+    }
+    if run_type == "implementation":
+        task_fields.update(latest_plan_version=1, accepted_plan_version=1)
+    task = _task(**task_fields)
+    save_task(tmp_path, task)
+    if run_type == "implementation":
+        save_plan(
+            tmp_path,
+            PlanRecord(
+                task_id=task.id,
+                plan_version=1,
+                body="accepted plan",
+                status="accepted",
+                created_by=_actor(),
+                criteria=(AcceptanceCriterion(id="ac-1", text="test"),),
+            ),
+        )
+    save_run(
+        tmp_path,
+        _run(run_id="run-0001", run_type=run_type, status="running"),
+    )
+    paths = ensure_project_layout(tmp_path)
+    _write_lock_yaml(
+        task_lock_path(paths, task.id),
+        _lock(stage=lock_stage, run_id="run-0001"),
+    )
+
+    result = inspect_project(tmp_path)
+
+    assert not any("persists transient stage" in error for error in result["errors"])
+    assert not any(
+        "running run without a matching active lock" in error
+        for error in result["errors"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("lock_stage", "lock_run_id"),
+    [(None, None), ("implementing", "run-9999"), ("planning", "run-0001")],
+)
+def test_doctor_rejects_inconsistent_active_implementation_state(
+    tmp_path: Path,
+    lock_stage: str | None,
+    lock_run_id: str | None,
+) -> None:
+    task = _task(
+        status_stage="implementing",
+        latest_plan_version=1,
+        accepted_plan_version=1,
+        latest_implementation_run="run-0001",
+    )
+    save_task(tmp_path, task)
+    save_plan(
+        tmp_path,
+        PlanRecord(
+            task_id=task.id,
+            plan_version=1,
+            body="accepted plan",
+            status="accepted",
+            created_by=_actor(),
+            criteria=(AcceptanceCriterion(id="ac-1", text="test"),),
+        ),
+    )
+    save_run(
+        tmp_path,
+        _run(run_id="run-0001", run_type="implementation", status="running"),
+    )
+    if lock_stage is not None and lock_run_id is not None:
+        paths = ensure_project_layout(tmp_path)
+        _write_lock_yaml(
+            task_lock_path(paths, task.id),
+            _lock(stage=lock_stage, run_id=lock_run_id),
+        )
+
+    result = inspect_project(tmp_path)
+
+    assert any(
+        "persists transient stage implementing as status" in error
+        for error in result["errors"]
+    )
 
 
 # specmason: req=REQ-0017 ac=AC-0195

@@ -556,6 +556,18 @@ def _build_next_action_payload(
         payload["lock_status"] = lock_diagnostics_dict
     if lock_warning is not None:
         payload["lock_warning"] = lock_warning
+    if (
+        action == "todo-work"
+        and task.status_stage == "implementing"
+        and lock_diagnostics_dict is not None
+        and lock_diagnostics_dict.get("classification") == "active_same_actor"
+    ):
+        payload["lock_notice"] = (
+            "The matching implementation run is already active under the same actor. "
+            "Resume is not required, and repair is unnecessary. "
+            "Follow next_action and continue the todo "
+            "when continuation_required is true."
+        )
     if guidance_command is not None:
         payload["guidance_command"] = guidance_command
     if action in {"plan-propose", "plan-regenerate"}:
@@ -895,7 +907,17 @@ def _execution_disposition(payload: dict[str, object]) -> dict[str, object]:
         if blocked
         else None
     )
+    disposition = (
+        "terminal"
+        if terminal
+        else "user_input"
+        if user_input
+        else "blocked"
+        if blocked
+        else "continue"
+    )
     return {
+        "disposition": disposition,
         "terminal": terminal,
         "continuation_required": not terminal and not user_input and not blocked,
         "requires_user_input": user_input and not terminal,
@@ -1033,6 +1055,7 @@ def _lock_warning_for_action(
         "active_dead_local_process",
         "expired",
         "active_current_execution",
+        "active_same_actor",
     }:
         return None
     holder = lock.holder

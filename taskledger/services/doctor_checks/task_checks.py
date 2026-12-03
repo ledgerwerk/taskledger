@@ -169,7 +169,46 @@ def _scan_run_lock_integrity_for_task(
         )
         running_runs = [run for run in task_runs[task.id] if run.status == "running"]
 
-        if task.status_stage in {"planning", "implementing", "validating"}:
+        expected_status_for_run_type = {
+            "planning": "planning",
+            "implementation": "implementing",
+            "validation": "validating",
+        }
+        run_type_for_lock_stage = {
+            "planning": "planning",
+            "implementing": "implementation",
+            "validating": "validation",
+        }
+        latest_run_attribute = {
+            "planning": "latest_planning_run",
+            "implementation": "latest_implementation_run",
+            "validation": "latest_validation_run",
+        }
+        matching_running_run = next(
+            (
+                run
+                for run in running_runs
+                if active_lock is not None
+                and run.run_id == active_lock.run_id
+                and run.run_type == run_type_for_lock_stage.get(active_lock.stage)
+                and run.status == "running"
+            ),
+            None,
+        )
+        consistent_transient_stage = (
+            task.status_stage in {"planning", "implementing", "validating"}
+            and active_lock is not None
+            and matching_running_run is not None
+            and active_lock.stage == task.status_stage
+            and expected_status_for_run_type.get(matching_running_run.run_type)
+            == task.status_stage
+            and getattr(task, latest_run_attribute[matching_running_run.run_type])
+            == matching_running_run.run_id
+        )
+        if (
+            task.status_stage in {"planning", "implementing", "validating"}
+            and not consistent_transient_stage
+        ):
             errors.append(
                 f"Task {task.id} persists transient stage "
                 f"{task.status_stage} as status."
@@ -332,6 +371,11 @@ def _scan_change_integrity_for_task(
                             "change record; if it is valid, relink it to the "
                             "correct implementation run."
                         ),
+                        (
+                            "To preserve the original record without assigning a "
+                            "different run, review: "
+                            f"taskledger repair change-runs --task {task.id}"
+                        ),
                     ],
                 )
             elif change_run.run_type != "implementation":
@@ -340,6 +384,11 @@ def _scan_change_integrity_for_task(
                     (
                         f"Inspect run: taskledger implement show --task {task.id} "
                         f"--run {change.implementation_run}"
+                    ),
+                    (
+                        "To preserve the original record without assigning a "
+                        "different run, review: "
+                        f"taskledger repair change-runs --task {task.id}"
                     ),
                 ]
                 if change.kind == "command" and change_run.run_type == "planning":

@@ -37,7 +37,7 @@ from taskledger.command_inventory_rows import build_command_metadata
 def test_registry_preserves_all_command_spec_values_and_order() -> None:
     encoded = json.dumps(COMMAND_METADATA, separators=(",", ":")).encode()
     assert hashlib.sha256(encoded).hexdigest() == (
-        "4fd75e1d539905d7750fb3f320e7771d5567fd0aba8a3de5dc3dcdd0707ec152"
+        "0db3d43c9b55a4be8697f8b5f3ddd88dac06b62deb7a87a7d632bfe556b0a02d"
     )
 
 

@@ -60,6 +60,7 @@ _EVENT_BASES = {
     "before_candidate_creation",
     "reviewed_candidate_boundary",
     "operator_reviewed_mapping",
+    "candidate_generation_interval",
 }
 
 
@@ -157,7 +158,7 @@ def validate_event_attribution_rows(
                     or not _is_source_path(row.get("source_path"))
                     or not is_sha256(row.get("source_fingerprint"))
                     or not is_sha256(row.get("event_map_sha256"))
-                    or row.get("event_map_schema_version") != 1
+                    or row.get("event_map_schema_version") not in {1, 2}
                     or isinstance(row.get("event_map_schema_version"), bool)
                 )
             )
@@ -227,7 +228,7 @@ def _validate_history_mapping(
             or not is_sha256(event_map_sha256)
             or not isinstance(event_map_schema_version, int)
             or isinstance(event_map_schema_version, bool)
-            or event_map_schema_version != 1
+            or event_map_schema_version not in {1, 2}
         ):
             raise _history_error(
                 "Reviewed event identity history provenance is invalid.",

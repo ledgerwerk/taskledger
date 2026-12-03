@@ -167,6 +167,23 @@ def test_skill_requires_whole_task_continuation() -> None:
     assert "not one todo per chat response" in skill
 
 
+def test_skill_prevents_false_stops_for_active_same_actor_runs() -> None:
+    skill = (
+        (ROOT / "skills" / "taskledger" / "SKILL.md")
+        .read_text(encoding="utf-8")
+        .lower()
+    )
+    for phrase in (
+        "active_same_actor",
+        "continuation_required",
+        "do not call `implement resume`",
+        "baseline test",
+        "no source changes",
+        "continue implementing",
+    ):
+        assert phrase in skill
+
+
 def test_skill_has_single_repair_warning() -> None:
     skill = (ROOT / "skills" / "taskledger" / "SKILL.md").read_text(encoding="utf-8")
     assert skill.count("Do not use repair commands") == 1

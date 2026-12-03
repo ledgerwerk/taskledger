@@ -55,13 +55,56 @@ def _prepare_active_task_references(
     return active_references
 
 
+def _active_task_candidate_details(
+    action: dict[str, object],
+) -> list[dict[str, object]]:
+    candidate = action.get("candidate")
+    historical = action.get("historical_owner")
+    proposed = action.get("proposed")
+    if not all(isinstance(item, dict) for item in (candidate, historical, proposed)):
+        return []
+    assert isinstance(candidate, dict)
+    assert isinstance(historical, dict)
+    assert isinstance(proposed, dict)
+    return [
+        {
+            "generation": "historical",
+            "task_uuid": historical.get("task_uuid"),
+            "task_id": historical.get("task_id"),
+            "title": historical.get("title"),
+            "status_stage": historical.get("status_stage"),
+            "created_at": historical.get("created_at"),
+            "updated_at": historical.get("updated_at"),
+            "path": historical.get("path"),
+            "source_fingerprint": historical.get("bundle_fingerprint"),
+        },
+        {
+            "generation": "later",
+            "task_uuid": proposed.get("task_uuid"),
+            "task_id": proposed.get("task_id"),
+            "title": candidate.get("title"),
+            "status_stage": candidate.get("status_stage"),
+            "created_at": candidate.get("created_at"),
+            "updated_at": candidate.get("updated_at"),
+            "path": action.get("old"),
+            "source_fingerprint": action.get("source_fingerprint"),
+        },
+    ]
+
+
 def _plan_active_references(
     paths: Any,
     final_inventory: Any,
     reused_aliases: set[str],
+    reallocations: list[dict[str, object]],
 ) -> tuple[tuple[dict[str, object], ...], tuple[dict[str, object], ...]]:
     from taskledger.storage.bundle_reads import read_active_task_state_raw
 
+    actions_by_alias = {
+        str(action["old_alias"]): action
+        for action in reallocations
+        if isinstance(action.get("old_alias"), str)
+    }
     try:
         state = read_active_task_state_raw(paths)
     except LaunchError as exc:
@@ -149,6 +192,11 @@ def _plan_active_references(
                     "`--active-task-rebind <proposed-UUIDv7>`."
                 ),
             }
+            candidate_action = actions_by_alias.get(str(task_id))
+            if candidate_action is not None:
+                active_details["candidates"] = _active_task_candidate_details(
+                    candidate_action
+                )
             blockers.append(
                 {
                     "code": code,

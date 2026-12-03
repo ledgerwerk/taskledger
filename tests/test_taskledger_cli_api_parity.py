@@ -143,6 +143,7 @@ def test_task_first_subcommands_are_registered(tmp_path: Path) -> None:
             "task",
             "run",
             "planning-command-changes",
+            "change-runs",
             "task-dirs",
         ),
     }

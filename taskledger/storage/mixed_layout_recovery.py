@@ -59,6 +59,7 @@ class MixedLayoutRecoveryPlan:
     task_reallocations: tuple[dict[str, object], ...] = ()
     event_attributions: tuple[dict[str, object], ...] = ()
     unresolved_event_attributions: tuple[dict[str, object], ...] = ()
+    unresolved_event_groups: tuple[dict[str, object], ...] = ()
     event_mapping: dict[str, object] | None = None
     active_task_decision: dict[str, object] | None = None
     active_references: tuple[dict[str, object], ...] = ()
@@ -116,6 +117,7 @@ class MixedLayoutRecoveryPlan:
             "receipt_identity_claims": list(self.receipt_identity_claims),
             "event_attributions": list(self.event_attributions),
             "unresolved_event_attributions": list(self.unresolved_event_attributions),
+            "unresolved_event_groups": list(self.unresolved_event_groups),
             "event_mapping": self.event_mapping,
             "active_task_decision": self.active_task_decision,
             "active_references": list(self.active_references),
@@ -389,9 +391,12 @@ def _collect_completed_reuse_candidate_rows(
                 "historical_fingerprint": _path_fingerprint(historical_path),
                 "historical_slug": historical_metadata.get("slug"),
                 "historical_title": historical_metadata.get("title"),
+                "historical_status_stage": historical_metadata.get("status_stage"),
+                "historical_updated_at": historical_metadata.get("updated_at"),
                 "slug": task.slug,
                 "title": task.title,
                 "status_stage": task.status_stage,
+                "candidate_updated_at": metadata.get("updated_at"),
             }
         )
     return candidate_rows
@@ -630,6 +635,7 @@ def _allocate_completed_reuse_identities(
                     "slug": item["slug"],
                     "title": item["title"],
                     "status_stage": item["status_stage"],
+                    "updated_at": item["candidate_updated_at"],
                 },
                 "historical_owner": {
                     "path": str(item["new"]),
@@ -640,6 +646,8 @@ def _allocate_completed_reuse_identities(
                     "task_record_sha256": item["historical_record_sha256"],
                     "bundle_fingerprint": item["historical_fingerprint"],
                     "created_at": item["historical_created_at"],
+                    "status_stage": item["historical_status_stage"],
+                    "updated_at": item["historical_updated_at"],
                 },
                 "proposed": {
                     "path": destination.relative_to(paths.ledger_dir).as_posix(),
@@ -1023,6 +1031,7 @@ def _plan_completed_receipt_reallocations(
         paths,
         final_inventory,
         {str(action["old_alias"]) for action in reallocation_actions},
+        reallocation_actions,
     )
     (
         active_references,
@@ -1118,6 +1127,7 @@ def _plan_completed_receipt_reallocations(
                 ),
                 "details": {
                     "events": list(event_assessment.unresolved),
+                    "event_groups": list(event_assessment.unresolved_groups),
                     "event_ids": event_ids,
                     "ledger_ref": paths.ledger_ref,
                     "aliases": aliases,
@@ -1159,6 +1169,7 @@ def _plan_completed_receipt_reallocations(
         event_mapping=event_assessment.event_mapping,
         active_task_decision=active_task_decision,
         unresolved_event_attributions=event_assessment.unresolved,
+        unresolved_event_groups=event_assessment.unresolved_groups,
         task_reallocations=tuple(reallocation_actions),
         receipt_identity_claims=tuple(inventory_claims),
         active_references=active_references,

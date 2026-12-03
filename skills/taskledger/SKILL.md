@@ -16,7 +16,7 @@ Use taskledger for staged coding work that needs a durable task record, reviewab
 
 - Do not implement before a plan approval has been recorded. Prefer `plan accept` for explicit chat approval.
 - Do not validate before implementation has been finished.
-- Do not use repair commands (`repair lock`, `repair run`, `repair task`, `repair allocations`, `repair active-task`, `repair relation`, `repair index`) in the normal lifecycle. Use them only for diagnosed corruption, after backing up the canonical configuration and resolved data mount and reviewing a dry-run plan. Allocation transaction recovery (`repair allocations --recover`) is also exceptional; inspect its journal-backed plan first. For a normal expired implementation lock, use `implement resume --repair-expired-lock` instead.
+- Do not use repair commands (`repair lock`, `repair run`, `repair task`, `repair allocations`, `repair active-task`, `repair relation`, `repair index`, `repair change-runs`) in the normal lifecycle. Use them only for diagnosed corruption, after backing up the canonical configuration and resolved data mount and reviewing a dry-run plan. `repair change-runs` preserves the full original record and bytes in a task audit event, then removes only change records whose run is missing or is not an implementation run. Allocation transaction recovery (`repair allocations --recover`) is also exceptional; inspect its journal-backed plan first. For a normal expired implementation lock, use `implement resume --repair-expired-lock` instead.
 - Do not break locks without a reason.
 - Do not break locks for normal actor or harness transfer; use durable handoffs.
 - Do not mark validation passed without checking every mandatory acceptance criterion.
@@ -332,6 +332,9 @@ changes and checks, and explicitly mark it done with evidence only when fully
 satisfied. Otherwise continue the same todo. After completion, inspect
 `taskledger --json next-action` and continue while `execution.continuation_required`
 is true. Do not switch to a different active todo without an explicit transition.
+If `next-action` reports `action=todo-work` and `execution.continuation_required=true`, an `active_same_actor` lock is not by itself a stop condition. Do not call `implement resume`, `can implement-resume`, `doctor`, or `handoff` solely because that classification is present. Continue the existing todo with the active run. A successful baseline test run is evidence, not task completion. Do not end the response after baseline tests if the current todo requires source changes and no source changes have been recorded. Before returning a final response during implementation, run `taskledger --json next-action`; if `execution.continuation_required=true`, continue work in the same response unless an external tool/runtime limit prevents further execution.
+
+Do not voluntarily stop an implementation turn with all of these conditions: `continuation_required=true`, an active todo remains incomplete, no user input is required, no external blocker exists, and no source change/evidence satisfies the todo. In that state, continue implementing.
 
 Stop for a terminal task, required user input or approval, an external or manual
 blocker, another actor's lock, an unrecoverable tool or environment failure, or an

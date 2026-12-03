@@ -723,6 +723,9 @@ def _verify_untouched_sources(
     fingerprints = journal.get("source_fingerprints")
     if not isinstance(fingerprints, list):
         raise LaunchError("Mixed-recovery journal source fingerprints are invalid.")
+    if journal.get("status") == "complete":
+        # Fingerprints guard migration apply and rollback, not later task work.
+        return
     mutated = _journal_paths._mutated_source_paths(journal)
     for item in fingerprints:
         if not isinstance(item, dict):
@@ -732,11 +735,6 @@ def _verify_untouched_sources(
         if not isinstance(relative, str) or not isinstance(expected, str):
             raise LaunchError("Mixed-recovery journal source fingerprint is invalid.")
         if relative in mutated:
-            continue
-        if journal.get("status") == "complete" and relative in {
-            "ledger_manifest",
-            "storage_meta",
-        }:
             continue
         path = _journal_paths._path_for_fingerprint(paths, relative)
         if _path_fingerprint(path) != expected:
@@ -1607,14 +1605,7 @@ def _verify_completed_reallocations(
             raise LaunchError(
                 f"Completed reallocation paths disagree: {source}, {destination}."
             )
-        if _path_fingerprint(destination) != item.get("edited_fingerprint"):
-            raise LaunchError(f"Completed reallocation bundle differs: {destination}.")
-        for edit in _reallocation_edits(item):
-            path = destination / str(edit["path"])
-            if not _journal_paths._source_hash_matches(
-                path, edit.get("expected_sha256")
-            ):
-                raise LaunchError(f"Completed reallocation metadata differs: {path}.")
+        # Complete bundles remain mutable; identity is checked from task.md below.
         task_path = destination / "task.md"
         metadata, _ = read_markdown_front_matter(task_path)
         if (
@@ -1666,14 +1657,25 @@ def validate_completed_mixed_recovery(
             raise LaunchError(f"Completed mixed recovery disagrees with {destination}.")
     for item in _journal_list(journal, "relation_backfills"):
         path = paths.ledger_dir / str(item["path"])
-        if not _journal_paths._source_hash_matches(path, item.get("expected_sha256")):
-            raise LaunchError(f"Completed mixed recovery relation differs: {path}.")
+        if not path.is_file():
+            raise LaunchError(f"Completed mixed recovery relation is missing: {path}.")
     _validate_migrated_storage(paths, require_relation_uuids=True)
     current_snapshot = _inventory_snapshot(paths)
     if journal.get("schema_version") == 3:
-        if current_snapshot != _journal_inventory(journal, "inventory_after"):
+        expected_identities = {
+            (task_id, task_uuid, legacy_task_id)
+            for task_id, task_uuid, _state, legacy_task_id in _journal_inventory(
+                journal, "inventory_after"
+            )
+        }
+        current_identities = {
+            (task_id, task_uuid, legacy_task_id)
+            for task_id, task_uuid, _state, legacy_task_id in current_snapshot
+        }
+        if not expected_identities.issubset(current_identities):
             raise LaunchError(
-                "Completed reallocation differs from its final identity inventory.",
+                "Completed reallocation lost an identity from its final identity "
+                "inventory.",
                 code="TASKLEDGER_TASK_IDENTITY_CONFLICT",
             )
         return

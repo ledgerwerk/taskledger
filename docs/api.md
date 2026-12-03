@@ -109,6 +109,7 @@ from taskledger.errors import (
 - `repair_task_record`
 - `repair_orphaned_planning_run`
 - `repair_planning_command_changes`
+- `repair_non_implementation_changes`
 
 ### `taskledger.api.plans`
 
