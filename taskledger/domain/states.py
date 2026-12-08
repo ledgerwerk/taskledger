@@ -6,7 +6,7 @@ from taskledger.errors import LaunchError
 
 TASKLEDGER_SCHEMA_VERSION = 1
 TASKLEDGER_V2_FILE_VERSION = "v2"
-TASKLEDGER_STORAGE_LAYOUT_VERSION = 6
+TASKLEDGER_STORAGE_LAYOUT_VERSION = 7
 TASKLEDGER_RECORD_SCHEMA_VERSION = TASKLEDGER_SCHEMA_VERSION
 TASKLEDGER_TASK_FILE_VERSION = TASKLEDGER_V2_FILE_VERSION
 OBJECT_TYPES = frozenset(
@@ -200,7 +200,7 @@ def require_transition(current: TaskStatusStage, target: TaskStatusStage) -> Non
 def normalize_task_status_stage(value: str) -> TaskStatusStage:
     if value not in ALLOWED_STAGE_TRANSITIONS:
         raise LaunchError(f"Unsupported task stage: {value}")
-    return value
+    return cast(TaskStatusStage, value)
 
 
 def normalize_run_type(value: str) -> RunType:

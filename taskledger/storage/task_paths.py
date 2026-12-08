@@ -20,7 +20,7 @@ def task_markdown_path(paths: TaskledgerStoragePaths, task_id: str) -> Path:
 def task_lock_path(paths: TaskledgerStoragePaths, task_id: str) -> Path:
     from taskledger.storage.task_identity import task_uuid_from_ref
 
-    lock_dir = paths.runtime_root / "checkouts" / paths.ledger_ref / "locks"
+    lock_dir = paths.runtime_root / "locks"
     try:
         lock_name = str(task_uuid_from_ref(paths, task_id))
     except LaunchError:

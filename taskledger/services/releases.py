@@ -84,10 +84,8 @@ def tag_release(
             "previous_version": release.previous_version,
         },
     )
-    paths = resolve_taskledger_paths(workspace_root)
     return {
         "kind": "release",
-        "ledger_ref": paths.ledger_ref,
         "release": release.to_dict(),
         "boundary_task": _task_summary(boundary_task),
         "events": [event_id] if event_id is not None else [],
@@ -103,10 +101,8 @@ def show_release(workspace_root: Path, version: str) -> dict[str, object]:
     boundary_task = resolve_task(
         workspace_root, release.boundary_task_uuid or release.boundary_task_id
     )
-    paths = resolve_taskledger_paths(workspace_root)
     return {
         "kind": "release",
-        "ledger_ref": paths.ledger_ref,
         "release": release.to_dict(),
         "boundary_task": _task_summary(boundary_task),
     }

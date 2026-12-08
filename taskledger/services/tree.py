@@ -1,39 +1,33 @@
-"""Read-only tree view of taskledger workspace, ledgers, and tasks."""
+"""Read-only project-scoped tree view of Taskledger tasks."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from taskledger.domain.models import ReleaseRecord, TaskLock, TaskRecord
+from taskledger.domain.models import TaskLock, TaskRecord
 from taskledger.domain.policies import derive_active_stage
-from taskledger.storage.frontmatter import read_markdown_front_matter
 from taskledger.storage.locks import lock_is_expired
 from taskledger.storage.project_context import load_project_context
 from taskledger.storage.task_store import (
-    TaskledgerStoragePaths,
     list_changes,
     list_plans,
     list_questions,
     list_releases,
-    list_releases_from_paths,
     list_runs,
     list_tasks,
-    list_tasks_from_paths,
     load_active_locks,
     load_active_task_state,
     load_todos,
     resolve_task,
-    resolve_taskledger_paths,
     task_numeric_sort_key,
 )
 
 
 @dataclass(slots=True, frozen=True)
 class TreeOptions:
-    include_all_ledgers: bool = False
     task_ref: str | None = None
     details: bool = False
     plain: bool = False
@@ -47,129 +41,48 @@ class TreeOptions:
 
 def build_tree(workspace_root: Path, options: TreeOptions) -> dict[str, Any]:
     context = load_project_context(workspace_root)
-    paths = resolve_taskledger_paths(workspace_root)
     active_state = load_active_task_state(workspace_root)
     active_task_id = active_state.task_id if active_state else None
-
-    scope = "current_ledger"
-    if options.task_ref:
-        scope = "task_subtree"
-    elif options.include_all_ledgers:
-        scope = "all_ledgers"
-
-    ledgers: list[dict[str, Any]] = []
-    payload: dict[str, Any] = {
+    project_tree = _build_ledger(
+        workspace_root,
+        is_current=True,
+        active_task_id=active_task_id,
+        task_ref=options.task_ref,
+        details=options.details,
+        include_archived=options.include_archived,
+    )
+    return {
         "kind": "taskledger_tree",
         "workspace_root": str(context.project_root),
-        "config_path": str(context.config_path),
-        "taskledger_dir": str(context.paths.data_root),
-        "current_ledger_ref": context.ledger_state.ref,
-        "scope": scope,
-        "include_all_ledgers": options.include_all_ledgers,
+        "scope": "task_subtree" if options.task_ref else "project",
+        "active_task_id": project_tree["active_task_id"],
+        "next_task_id": project_tree["next_task_id"],
+        "task_count": project_tree["task_count"],
+        "release_count": project_tree["release_count"],
+        "releases": project_tree["releases"],
+        "tasks": project_tree["tasks"],
+        "orphaned_children": project_tree["orphaned_children"],
         "include_archived": options.include_archived,
         "details": options.details,
-        "ledgers": ledgers,
     }
-
-    if options.include_all_ledgers:
-        ledgers_dir = paths.ledger_dir.parent
-        if ledgers_dir.exists():
-            current_ref = context.ledger_state.ref
-            for ledger_path in sorted(ledgers_dir.iterdir()):
-                if ledger_path.is_dir():
-                    ref = ledger_path.name
-                    is_current = ref == current_ref
-                    tasks, releases = _ledger_records(ledger_path, paths)
-                    ledger_data = _build_ledger(
-                        workspace_root,
-                        ref,
-                        ledger_dir=ledger_path,
-                        is_current=is_current,
-                        active_task_id=active_task_id if is_current else None,
-                        task_ref=options.task_ref if is_current else None,
-                        details=options.details,
-                        include_archived=options.include_archived,
-                        tasks=tasks,
-                        releases=releases,
-                    )
-                    ledgers.append(ledger_data)
-    else:
-        ledger_data = _build_ledger(
-            workspace_root,
-            paths.ledger_ref,
-            ledger_dir=paths.ledger_dir,
-            is_current=True,
-            active_task_id=active_task_id,
-            task_ref=options.task_ref,
-            details=options.details,
-            include_archived=options.include_archived,
-        )
-        ledgers.append(ledger_data)
-
-    return payload
-
-
-def _ledger_records(
-    ledger_dir: Path, paths: TaskledgerStoragePaths
-) -> tuple[list[TaskRecord], list[ReleaseRecord]]:
-    ledger_paths = replace(
-        paths,
-        ledger_ref=ledger_dir.name,
-        ledger_dir=ledger_dir,
-        project_dir=ledger_dir,
-        tasks_dir=ledger_dir / "tasks",
-        releases_dir=ledger_dir / "releases",
-    )
-    tasks = list_tasks_from_paths(ledger_paths)
-    tasks.sort(key=lambda item: task_numeric_sort_key(item.id))
-    releases = list_releases_from_paths(ledger_paths)
-    releases.sort(
-        key=lambda item: (
-            task_numeric_sort_key(item.boundary_task_id),
-            item.version,
-        )
-    )
-    return tasks, releases
-
-
-def _load_task_record(path: Path) -> TaskRecord:
-    metadata, body = read_markdown_front_matter(path)
-    payload = dict(metadata)
-    payload["body"] = body.rstrip("\n")
-    return TaskRecord.from_dict(payload)
-
-
-def _load_release_record(path: Path) -> ReleaseRecord:
-    metadata, body = read_markdown_front_matter(path)
-    payload = dict(metadata)
-    payload["body"] = body.rstrip("\n")
-    return ReleaseRecord.from_dict(payload)
 
 
 def _build_ledger(
     workspace_root: Path,
-    ledger_ref: str,
-    ledger_dir: Path,
     *,
     is_current: bool,
     active_task_id: str | None,
     task_ref: str | None,
     details: bool,
     include_archived: bool,
-    tasks: list[TaskRecord] | None = None,
-    releases: list[ReleaseRecord] | None = None,
 ) -> dict[str, Any]:
-    if tasks is None:
-        all_tasks = list_tasks(workspace_root)
-    else:
-        all_tasks = list(tasks)
+    all_tasks = list_tasks(workspace_root)
     tasks = (
         all_tasks
         if include_archived
         else [task for task in all_tasks if task.archived_at is None]
     )
-    if releases is None:
-        releases = list_releases(workspace_root)
+    releases = list_releases(workspace_root)
 
     locks = load_active_locks(workspace_root) if is_current else []
     lock_by_task: dict[str, TaskLock] = {}
@@ -199,10 +112,6 @@ def _build_ledger(
     ]
 
     return {
-        "ref": ledger_ref,
-        "is_current": is_current,
-        "parent_ref": None,
-        "ledger_dir": str(ledger_dir),
         "active_task_id": active_task_id,
         "next_task_id": next_task_id,
         "task_count": len(tasks),
@@ -376,89 +285,60 @@ _ASCII = {"mid": "+- ", "last": "`- ", "pipe": "|  ", "space": "   "}
 def render_tree_text(payload: dict[str, Any], *, plain: bool = False) -> str:
     glyphs = _ASCII if plain else _UNICODE
     lines: list[str] = ["TASKLEDGER TREE", str(payload["workspace_root"])]
+    active = payload.get("active_task_id")
+    lines.append(
+        f"Project tasks={payload.get('task_count', 0)} active={active or 'none'}"
+    )
+    if payload.get("next_task_id"):
+        lines.append(f"  next={payload['next_task_id']}")
 
-    ledgers = payload["ledgers"]
-    if not isinstance(ledgers, list):
-        return "\n".join(lines)
-
-    for li, ledger in enumerate(ledgers):
-        is_last_ledger = li == len(ledgers) - 1
-        branch = glyphs["last"] if is_last_ledger else glyphs["mid"]
-        prefix_cont = glyphs["space"] if is_last_ledger else glyphs["pipe"]
-
-        ledger_line = _ledger_header(ledger)
-        lines.append(f"{branch}{ledger_line}")
-
-        children_count = _count_ledger_children(ledger)
-        ci = 0
-
-        # Releases
-        releases = ledger.get("releases", [])
-        if isinstance(releases, list) and releases:
-            ci += 1
-            is_last = ci == children_count
-            rb = glyphs["last"] if is_last else glyphs["mid"]
-            rp = prefix_cont + (glyphs["space"] if is_last else glyphs["pipe"])
-            lines.append(f"{prefix_cont}{rb}releases")
-            for ri, rel in enumerate(releases):
-                r_is_last = ri == len(releases) - 1
-                r_branch = glyphs["last"] if r_is_last else glyphs["mid"]
-                lines.append(
-                    f"{rp}{r_branch}{rel['version']} -> {rel['boundary_task_id']}"
-                )
-
-        # Tasks
-        tasks = ledger.get("tasks", [])
-        orphaned = ledger.get("orphaned_children", [])
-        if isinstance(tasks, list):
-            ci += 1
-            is_last = ci == children_count and not orphaned
-            tb = glyphs["last"] if is_last else glyphs["mid"]
-            tp = prefix_cont + (glyphs["space"] if is_last else glyphs["pipe"])
-            if not tasks and not orphaned:
-                lines.append(f"{prefix_cont}{tb}(no tasks)")
-            else:
-                lines.append(f"{prefix_cont}{tb}tasks")
-                for ti, task in enumerate(tasks):
-                    t_is_last = ti == len(tasks) - 1 and not orphaned
-                    _render_task_node(lines, task, tp, t_is_last, glyphs)
-
-                # Orphaned children
-                if isinstance(orphaned, list) and orphaned:
-                    o_branch = glyphs["last"]
-                    o_prefix = tp + glyphs["space"]
-                    lines.append(f"{tp}{o_branch}orphaned children")
-                    for oi, orphan in enumerate(orphaned):
-                        o_is_last = oi == len(orphaned) - 1
-                        _render_task_node(lines, orphan, o_prefix, o_is_last, glyphs)
-
-    return "\n".join(lines)
-
-
-def _count_ledger_children(ledger: dict[str, Any]) -> int:
-    count = 0
-    releases = ledger.get("releases", [])
+    releases = payload.get("releases", [])
+    tasks = payload.get("tasks", [])
+    orphaned_raw = payload.get("orphaned_children", [])
+    orphaned = orphaned_raw if isinstance(orphaned_raw, list) else []
+    task_values = tasks if isinstance(tasks, list) else []
+    sections = []
     if isinstance(releases, list) and releases:
-        count += 1
-    tasks = ledger.get("tasks", [])
-    orphaned = ledger.get("orphaned_children", [])
-    if isinstance(tasks, list) and (tasks or (isinstance(orphaned, list) and orphaned)):
-        count += 1
-    return count
-
-
-def _ledger_header(ledger: dict[str, Any]) -> str:
-    parts = [f"ledger {ledger['ref']}"]
-    if ledger.get("is_current"):
-        parts.append("(current)")
-    task_count = ledger.get("task_count", 0)
-    parts.append(f"tasks={task_count}")
-    active = ledger.get("active_task_id")
-    parts.append(f"active={active or 'none'}")
-    nxt = ledger.get("next_task_id")
-    if nxt:
-        parts.append(f"next={nxt}")
-    return " ".join(parts)
+        sections.append(("releases", releases))
+    if task_values or orphaned:
+        sections.append(("tasks", task_values))
+    for index, (name, values) in enumerate(sections):
+        is_last = index == len(sections) - 1
+        branch = glyphs["last"] if is_last else glyphs["mid"]
+        prefix = glyphs["space"] if is_last else glyphs["pipe"]
+        lines.append(f"{branch}{name}")
+        if name == "releases":
+            for item_index, release in enumerate(values):
+                item_branch = (
+                    glyphs["last"] if item_index == len(values) - 1 else glyphs["mid"]
+                )
+                lines.append(
+                    f"{prefix}{item_branch}{release['version']} -> "
+                    f"{release['boundary_task_id']}"
+                )
+        else:
+            for item_index, task in enumerate(values):
+                _render_task_node(
+                    lines,
+                    task,
+                    prefix,
+                    item_index == len(values) - 1 and not orphaned,
+                    glyphs,
+                )
+            if orphaned:
+                orphan_prefix = prefix + glyphs["space"]
+                lines.append(f"{prefix}{glyphs['last']}orphaned children")
+                for item_index, task in enumerate(orphaned):
+                    _render_task_node(
+                        lines,
+                        task,
+                        orphan_prefix,
+                        item_index == len(orphaned) - 1,
+                        glyphs,
+                    )
+    if not sections:
+        lines.append(f"{glyphs['last']}(no tasks)")
+    return "\n".join(lines)
 
 
 def _render_task_node(

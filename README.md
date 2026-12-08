@@ -531,19 +531,22 @@ Ledgercore data and index mounts. The canonical config path is always
 `.ledger/taskledger/config.toml`; it is inactive until the manifest registers
 Taskledger.
 
-Markdown files are canonical. Task, plan, and run listings scan only the current
-ledger by default. JSON files under the current ledger's `indexes/` directory are
-optional derived caches or registries and are not required for task correctness.
+Markdown files are canonical within legacy source namespaces. Layout-7 task and
+index paths are project-scoped, as described below.
 
-### Branch-scoped ledgers
+### Project-scoped storage
 
-Canonical projects may optionally isolate task histories by ledger ref.
-`taskledger ledger fork`, `ledger switch`, and `ledger adopt` operate across
-Ledgercore-resolved mounts and update `.ledger/taskledger/config.toml`. See
-[docs/usage.md](docs/usage.md#branch-scoped-ledger-work) for the workflow.
-Legacy root `taskledger.toml` pointers and `.taskledger/` directories are
-migration inputs only.
+Taskledger maintains one active task namespace per project. Git branches, worktrees,
+and checkout-local paths do not select separate task histories. Existing layout-6
+projects must use the reviewed migration flow:
 
+```bash
+taskledger migrate plan
+taskledger migrate apply --plan-id PLAN_ID
+```
+
+Source ledger refs are retained as migration provenance, not runtime selectors.
+Legacy namespace recovery is available only through explicit migration commands.
 Canonical Taskledger storage uses the schema-3 Ledgercore mounts:
 
 ```bash
@@ -893,4 +896,4 @@ source refs, evidence refs, reviews, and handoffs.
 
 ## Canonical Ledger layout
 
-New projects use a schema-3 Ledgercore manifest. Taskledger configuration is stored at `.ledger/taskledger/config.toml`. The mounts are durable `data` (external `../ledger` by default), checkout-local `runtime` (user-data), diagnostic `logs` (user-data), and rebuildable `indexes` (cache). A machine-local `.ledger/ledger.local.toml` may select `user-data` for `data`; use `taskledger storage where`, `taskledger storage set`, and `taskledger storage clear-override` for storage operations. Legacy `.taskledger/` projects remain readable only for explicit migration. Canonical task bundles live under `<data-root>/ledgers/<ledger_ref>/tasks/<uuidv7>/`; UUIDv7 is the stable storage and relationship identity, while `task-####` remains the derived CLI/display alias and is not a directory name. Layout-5 bundles migrate deterministically and recoverably to layout 6 before the first mutation; read-only commands do not migrate.
+New projects use a schema-3 Ledgercore manifest. Taskledger configuration is stored at `.ledger/taskledger/config.toml`. The mounts are durable `data` (external `../ledger` by default), checkout-local `runtime` (user-data), diagnostic `logs` (user-data), and rebuildable `indexes` (cache). A machine-local `.ledger/ledger.local.toml` may select `user-data` for `data`; use `taskledger storage where`, `taskledger storage set`, and `taskledger storage clear-override` for storage operations. Legacy `.taskledger/` and layout-6 namespace trees remain migration inputs only. Canonical task bundles live under `<data-root>/tasks/<uuidv7>/`; UUIDv7 is the stable storage and relationship identity, while `task-####` remains the derived CLI/display alias. Layout-6 projects migrate to layout 7 through the explicit reviewed `taskledger migrate plan` and `taskledger migrate apply --plan-id` workflow; read-only commands do not migrate.

@@ -51,6 +51,9 @@ _LOCK_NAME = ".task-directory-uuidv7-migration.lock"
 
 def migrate_v5_task_directories_to_uuidv7(workspace_root: Path) -> None:
     """Migrate every canonical ledger before the global layout can advance."""
+    from taskledger.migrations.layout6_branch_layout import (
+        taskledger_paths_for_layout6_ref,
+    )
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.paths import probe_taskledger_project
     from taskledger.storage.project_context import load_project_context
@@ -58,7 +61,6 @@ def migrate_v5_task_directories_to_uuidv7(workspace_root: Path) -> None:
         discover_canonical_ledger_refs,
         inspect_ledger_task_directory_layout,
     )
-    from taskledger.storage.workspace_paths import taskledger_paths_for_ledger_ref
 
     probe = probe_taskledger_project(workspace_root)
     if probe.source == "legacy":
@@ -81,7 +83,7 @@ def migrate_v5_task_directories_to_uuidv7(workspace_root: Path) -> None:
         meta = read_storage_meta(context.project_root)
         declared_version = meta.storage_layout_version if meta is not None else None
         ledger_paths = {
-            ledger_ref: taskledger_paths_for_ledger_ref(context, ledger_ref)
+            ledger_ref: taskledger_paths_for_layout6_ref(context, ledger_ref)
             for ledger_ref in ledger_refs
         }
         inspections = {
@@ -350,7 +352,7 @@ def _build_rename_plan(
         assert project_uuid is not None
         task_uuid = deterministic_legacy_task_uuid(
             project_uuid=project_uuid,
-            ledger_ref=paths.ledger_ref,
+            ledger_ref=paths.source_ledger_ref or "project",
             legacy_task_id=legacy_id,
             created_at=created_at,
         )
@@ -421,7 +423,7 @@ def _plan_tombstones(
         assert project_uuid is not None
         task_uuid = deterministic_legacy_task_uuid(
             project_uuid=project_uuid,
-            ledger_ref=paths.ledger_ref,
+            ledger_ref=paths.source_ledger_ref or "project",
             legacy_task_id=legacy_id,
             created_at=str(document["created_at"]),
         )
@@ -465,7 +467,7 @@ def _plan_legacy_gap_reservations(
     for legacy_id in missing_ids:
         task_uuid = deterministic_legacy_task_uuid(
             project_uuid=project_uuid,
-            ledger_ref=paths.ledger_ref,
+            ledger_ref=paths.source_ledger_ref or "project",
             legacy_task_id=legacy_id,
             created_at=LEGACY_GAP_CREATED_AT,
         )

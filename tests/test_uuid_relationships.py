@@ -162,7 +162,7 @@ def test_legacy_numeric_ref_is_resolved_or_rejected_as_ambiguous(
     first_created_at = "2024-01-01T00:00:00+00:00"
     first_legacy_uuid = deterministic_legacy_task_uuid(
         project_uuid=project_uuid,
-        ledger_ref=paths.ledger_ref,
+        ledger_ref="main",
         legacy_task_id="task-0001",
         created_at=first_created_at,
     )
@@ -216,7 +216,7 @@ def test_legacy_numeric_ref_is_resolved_or_rejected_as_ambiguous(
     second_created_at = "2024-01-02T00:00:00+00:00"
     second_legacy_uuid = deterministic_legacy_task_uuid(
         project_uuid=project_uuid,
-        ledger_ref=paths.ledger_ref,
+        ledger_ref="main",
         legacy_task_id="task-0001",
         created_at=second_created_at,
     )

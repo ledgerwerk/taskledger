@@ -134,40 +134,6 @@ PROJECT_CONFIG_KEY_SCHEMA: tuple[ConfigKeyHelp, ...] = (
         mutable=False,
     ),
     ConfigKeyHelp(
-        "ledger_ref",
-        "Active ledger reference name.",
-        "string",
-        mutable=False,
-    ),
-    ConfigKeyHelp(
-        "ledger_parent_ref", "Parent ledger reference name.", "string", mutable=False
-    ),
-    ConfigKeyHelp(
-        "ledger_next_task_number",
-        "Next task number for this ledger.",
-        "integer",
-        mutable=False,
-    ),
-    ConfigKeyHelp(
-        "ledger_branch_guard",
-        "Ledger branch guard policy.",
-        "string",
-        allowed_values=("off", "warn", "error"),
-        mutable=False,
-    ),
-    ConfigKeyHelp(
-        "ledger.code",
-        "Stable code for this ledger.",
-        "string",
-        mutable=False,
-    ),
-    ConfigKeyHelp(
-        "ledger.name",
-        "Display name for this ledger.",
-        "string",
-        mutable=False,
-    ),
-    ConfigKeyHelp(
         "artifact_max_bytes",
         "Maximum stored size of a Taskledger-owned artifact file; may only lower "
         "the hard ceiling.",

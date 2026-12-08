@@ -162,8 +162,7 @@ def render_archive_export_human(payload: dict[str, object]) -> str:
     return (
         f"exported taskledger archive: {payload['path']}\n"
         f"project: {project_label}\n"
-        f"ledger: {payload['ledger_ref']}\n"
-        f"scope: {payload.get('archive_scope', 'ledger')}\n"
+        f"scope: {payload.get('archive_scope', 'project')}\n"
         f"tasks: {counts.get('tasks', 0)}"
     )
 
@@ -296,7 +295,6 @@ def import_command(
         human = (
             f"dry-run archive import: {source}\n"
             f"project: {project_label}\n"
-            f"ledger: {payload['ledger_ref']}\n"
             f"replace: {payload['replace']}\n"
             f"counts: {payload.get('imported', {})}"
         )
@@ -304,9 +302,8 @@ def import_command(
         human = (
             f"imported taskledger archive: {source}\n"
             f"project: {project_label}\n"
-            f"ledger: {payload['ledger_ref']}\n"
             f"replace: {payload['replace']}\n"
-            f"scope: {payload.get('archive_scope', 'ledger')}"
+            f"scope: {payload.get('archive_scope', 'project')}"
         )
     task_id_map = payload.get("task_id_map")
     if isinstance(task_id_map, dict) and task_id_map:

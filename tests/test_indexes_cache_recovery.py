@@ -181,9 +181,7 @@ def test_non_empty_unbound_cache_is_quarantined_and_rebuilt(
 
     quarantines = sorted(context.paths.indexes_root.parent.glob("indexes.quarantine-*"))
     assert len(quarantines) == 1
-    assert (quarantines[0] / "ledgers" / "main" / "tasks.json").read_text(
-        encoding="utf-8"
-    ) == old_index
+    assert (quarantines[0] / "tasks.json").read_text(encoding="utf-8") == old_index
     assert (context.paths.indexes_root / ".ledger-project.toml").is_file()
     assert len(list_tasks(project)) == 2
 
@@ -430,7 +428,7 @@ def test_local_state_recovery_initializes_missing_or_empty_mounts(
     assert recovery is not None
     assert {item.mount for item in recovery.recoveries} == {"runtime", "logs"}
     assert all((root / ".ledger-project.toml").is_file() for root in roots)
-    assert context.paths.runtime_root.joinpath("checkouts", "main").is_dir()
+    assert context.paths.runtime_root.is_dir()
     assert context.paths.events_dir.is_dir()
     assert context.paths.agent_logs_dir.is_dir()
     assert (

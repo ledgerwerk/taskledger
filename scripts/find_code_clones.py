@@ -49,7 +49,7 @@ def _function_blocks(path: Path, root: Path) -> list[FunctionBlock]:
     tree = ast.parse(text)
     blocks: list[FunctionBlock] = []
     for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
         if not hasattr(node, "lineno") or not hasattr(node, "end_lineno"):
             continue

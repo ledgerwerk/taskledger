@@ -365,7 +365,6 @@ def build_task_markdown_export_payload(
         "skipped_files": skipped_files,
         "options": options,
         "task_ref": task_ref,
-        "ledger_ref": paths.ledger_ref,
     }
 
 
@@ -391,8 +390,6 @@ def render_task_markdown_export(payload: dict[str, object]) -> str:
     assert isinstance(skipped_files, list)
     options = payload["options"]
     assert isinstance(options, TaskMarkdownExportOptions)
-    ledger_ref = payload["ledger_ref"]
-    assert isinstance(ledger_ref, str)
 
     lines: list[str] = []
 
@@ -402,7 +399,6 @@ def render_task_markdown_export(payload: dict[str, object]) -> str:
     lines.append("export_version: 1")
     lines.append(f'generated_at: "{utc_now_iso()}"')
     lines.append(f"task_id: {task.id}")
-    lines.append(f"ledger_ref: {ledger_ref}")
     lines.append(f"taskledger_version: {__version__}")
     lines.append(f"include_source_files: {options.include_source_files}")
     lines.append(f"include_command_output: {options.include_command_output}")

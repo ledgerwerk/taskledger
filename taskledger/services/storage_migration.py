@@ -103,9 +103,30 @@ def apply_migration(
     )
 
 
+def plan_taskledger_layout_migration(
+    start: Path, *, active_task: str | None = None
+) -> dict[str, object]:
+    from taskledger.migrations.layout6_to_layout7 import plan_layout6_to_layout7
+
+    return plan_layout6_to_layout7(start, active_task=active_task)
+
+
+def apply_taskledger_layout_migration(
+    start: Path,
+    *,
+    plan_id: str | None = None,
+    active_task: str | None = None,
+) -> dict[str, object]:
+    from taskledger.migrations.layout6_to_layout7 import apply_layout6_to_layout7
+
+    return apply_layout6_to_layout7(start, plan_id=plan_id, active_task=active_task)
+
+
 __all__ = [
     "MigrationOptions",
     "TaskledgerMigrationInspection",
     "apply_migration",
+    "apply_taskledger_layout_migration",
     "inspect_migration",
+    "plan_taskledger_layout_migration",
 ]

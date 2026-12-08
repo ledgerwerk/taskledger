@@ -31,6 +31,8 @@ it shrinks, and split only when ownership becomes clearer.
 
 - `taskledger/cli_repair.py` (1336): Repair CLI command family remains cohesive.
 - `taskledger/exchange.py` (1401): Archive validation and import/export are one cohesive boundary.
+- `taskledger/migrations/layout6_to_layout7.py` (2352): Reviewed one-way layout transition with collision preflight and
+  staged verification.
 - `taskledger/services/allocation_recovery.py` (1472): Allocation recovery preserves transaction and identity invariants.
 - `taskledger/services/doctor_checks/project_inspection.py` (1346): Project inspection coordinates ordered read-only diagnostics.
 - `taskledger/services/repair.py` (1394): Repair facade coordinates domain-specific repair flows.
@@ -125,6 +127,8 @@ policy churn.
 The reviewed resilience sites include storage validation, migration command
 and hook handling, and project-config parsing boundaries listed in the test
 constants.
+The layout-6 migration catches source and staged-write failures so it can block
+before publication or roll back staged state.
 
 Policy intent:
 

@@ -40,7 +40,6 @@ from taskledger.storage.project_config import (
 from taskledger.storage.task_store import (
     load_harness_state,
     resolve_lock,
-    resolve_taskledger_paths,
 )
 from taskledger.timeutils import utc_now_iso
 
@@ -328,7 +327,7 @@ class AgentCommandRecorder:
 
         record = AgentCommandLogRecord(
             log_id=_next_log_id(self.workspace_root, self.started_at),
-            ledger_ref=resolve_taskledger_paths(self.workspace_root).ledger_ref,
+            ledger_ref=None,
             started_at=self.started_at,
             finished_at=finished_at,
             duration_ms=duration_ms,
@@ -499,7 +498,7 @@ def record_managed_shell_command(
 
     record = AgentCommandLogRecord(
         log_id=log_id,
-        ledger_ref=resolve_taskledger_paths(workspace_root).ledger_ref,
+        ledger_ref=None,
         started_at=started_at,
         finished_at=started_at,
         duration_ms=0,

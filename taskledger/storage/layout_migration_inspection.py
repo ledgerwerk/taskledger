@@ -599,7 +599,6 @@ def _classify_migration_target(
             and target_binding.project_uuid == selected_uuid
             and target_binding.ledger == "taskledger"
             and target_binding.mount == "data"
-            and (target_data / "state.toml").is_file()
             and (target_data / "storage.yaml").is_file()
         ):
             source_kind = "canonical-0.4-sibling"

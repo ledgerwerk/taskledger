@@ -94,6 +94,7 @@ LEDGERCORE_IMPORT_ALLOWLIST: set[str] = {
     "taskledger/storage/ledger_config.py",
     "taskledger/storage/project_config.py",
     "taskledger/storage/project_identity.py",
+    "taskledger/storage/ledger_identity.py",
     "taskledger/storage/yaml_store.py",
     "taskledger/storage/layout_migration_apply.py",
 }

@@ -28,7 +28,6 @@ def repair_change_runs_command(
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
-
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -82,7 +81,6 @@ def repair_planning_command_changes_command(
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
-
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:

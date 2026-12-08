@@ -583,7 +583,7 @@ def _allocate_completed_reuse_identities(
     for index, item in enumerate(ordered_candidates, start=1):
         task_uuid = deterministic_reallocated_task_uuid(
             project_uuid=str(paths.project_uuid),
-            ledger_ref=paths.ledger_ref,
+            ledger_ref=paths.source_ledger_ref or "project",
             source_legacy_task_id=str(item["legacy_task_id"]),
             source_path=str(item["source_relative"]),
             source_fingerprint=str(item["source_fingerprint"]),
@@ -1129,7 +1129,7 @@ def _plan_completed_receipt_reallocations(
                     "events": list(event_assessment.unresolved),
                     "event_groups": list(event_assessment.unresolved_groups),
                     "event_ids": event_ids,
-                    "ledger_ref": paths.ledger_ref,
+                    "ledger_ref": paths.source_ledger_ref,
                     "aliases": aliases,
                     "remediation": [
                         (
@@ -1150,7 +1150,7 @@ def _plan_completed_receipt_reallocations(
     except LaunchError as exc:
         blockers.append(_blocker(exc))
     return MixedLayoutRecoveryPlan(
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref or "project",
         apply_safe=not blockers,
         blockers=tuple(blockers),
         task_renames=(),
@@ -1223,12 +1223,12 @@ def plan_mixed_layout_recovery(
     try:
         source_fingerprint, source_fingerprints = _storage_fingerprints(paths)
         metadata = read_storage_meta(paths.workspace_root)
-        if (
-            metadata is None
-            or metadata.storage_layout_version != TASKLEDGER_STORAGE_LAYOUT_VERSION
-        ):
+        if metadata is None or metadata.storage_layout_version not in {
+            6,
+            TASKLEDGER_STORAGE_LAYOUT_VERSION,
+        }:
             raise LaunchError(
-                "Mixed-layout recovery requires declared storage layout 6.",
+                "Mixed-layout recovery requires declared storage layout 6 or 7.",
                 code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
             )
         legacy_dirs, uuid_dirs, invalid_entries = _inspect_task_directories(
@@ -1414,7 +1414,7 @@ def plan_mixed_layout_recovery(
         )
 
     return MixedLayoutRecoveryPlan(
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref or "project",
         apply_safe=not blockers,
         blockers=tuple(blockers),
         task_renames=tuple(task_renames),

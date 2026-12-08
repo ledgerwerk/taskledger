@@ -806,7 +806,9 @@ def _plan_event_attributions(
     from taskledger.storage.events import load_events
 
     reviewed_event_map = (
-        load_reviewed_event_map(event_map_path, ledger_ref=paths.ledger_ref)
+        load_reviewed_event_map(
+            event_map_path, ledger_ref=paths.source_ledger_ref or "project"
+        )
         if event_map_path is not None
         else None
     )
@@ -849,7 +851,7 @@ def _plan_event_attributions(
             attributions.append(attribution)
 
     unresolved_groups = _build_unresolved_event_groups(
-        paths.ledger_ref, events_by_alias, unresolved
+        paths.source_ledger_ref or "project", events_by_alias, unresolved
     )
 
     event_mapping: dict[str, object] | None = None
@@ -875,7 +877,7 @@ def _plan_event_attributions(
             ),
         }
         unresolved_groups = _build_unresolved_event_groups(
-            paths.ledger_ref, events_by_alias, unresolved
+            paths.source_ledger_ref or "project", events_by_alias, unresolved
         )
     unresolved.sort(key=lambda item: str(item["event_id"]))
     return EventAttributionAssessment(

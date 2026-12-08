@@ -1019,7 +1019,7 @@ def test_doctor_reports_oversized_artifact_without_reading_content(
     config_path = tmp_path / ".ledger" / "taskledger" / "config.toml"
     config_text = config_path.read_text(encoding="utf-8")
     config_path.write_text(
-        config_text.replace("[ledger]\n", "artifact_max_bytes = 10\n\n[ledger]\n"),
+        config_text + "\nartifact_max_bytes = 10\n",
         encoding="utf-8",
     )
 

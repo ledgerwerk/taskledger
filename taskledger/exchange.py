@@ -121,7 +121,7 @@ IMPORT_ID_POLICIES: tuple[ImportIdPolicy, ...] = (
     "renumber-on-conflict",
     "fail-on-conflict",
 )
-ArchiveScope = Literal["ledger", "tasks"]
+ArchiveScope = Literal["project", "tasks"]
 
 
 @dataclass(frozen=True)
@@ -143,10 +143,10 @@ def export_project_payload(
         include_bodies=include_bodies,
         selected_task_ids=set(selected_ids) if selected_ids else None,
     )
-    archive_scope: ArchiveScope = "tasks" if selected_ids else "ledger"
+    archive_scope: ArchiveScope = "tasks" if selected_ids else "project"
     return {
         "kind": "taskledger_export",
-        "version": 4,
+        "version": 5,
         "schema_version": 2,
         "generated_at": utc_now_iso(),
         "project_dir": str(resolve_taskledger_paths(workspace_root).project_dir),
@@ -169,7 +169,7 @@ def resolve_export_selection(
     workspace_root: Path, task_refs: Sequence[str]
 ) -> ExportSelection:
     if not task_refs:
-        return ExportSelection(scope="ledger")
+        return ExportSelection(scope="project")
     ordered: list[str] = []
     seen: set[str] = set()
     for task_ref in task_refs:
@@ -214,7 +214,7 @@ def import_project_payload(
     dry_run: bool = False,
     lock_policy: ImportLockPolicy | str = "quarantine",
     id_policy: ImportIdPolicy | str = "preserve",
-    archive_scope: ArchiveScope = "ledger",
+    archive_scope: ArchiveScope = "project",
 ) -> dict[str, object]:
     normalized_lock_policy = normalize_import_lock_policy(lock_policy)
     normalized_id_policy = normalize_import_id_policy(id_policy)
@@ -272,7 +272,7 @@ def import_project_payload(
             "project_uuid": payload.get("project_uuid"),
             "project_name": payload.get("project_name"),
             "project_slug": payload.get("project_slug"),
-            "ledger_ref": payload.get("ledger_ref"),
+            "source_ledger_ref": payload.get("ledger_ref"),
             "counts": counts,
             "task_id_map": task_id_map,
             "task_uuid_map": task_uuid_map,
@@ -313,7 +313,7 @@ def import_project_payload(
         "project_uuid": payload.get("project_uuid"),
         "project_name": payload.get("project_name"),
         "project_slug": payload.get("project_slug"),
-        "ledger_ref": payload.get("ledger_ref"),
+        "source_ledger_ref": payload.get("ledger_ref"),
         "counts": counts,
         "task_id_map": task_id_map,
         "task_uuid_map": task_uuid_map,
@@ -621,7 +621,7 @@ def _prepare_import_task_uuids(
         )
     ledger_ref = payload.get("ledger_ref")
     if not isinstance(ledger_ref, str) or not ledger_ref:
-        ledger_ref = "main"
+        ledger_ref = "project"
     for item in legacy_tasks:
         task_id = item.get("id")
         created_at = item.get("created_at")
@@ -916,7 +916,7 @@ def _clear_taskledger_state(paths: TaskledgerStoragePaths) -> None:
         paths.introductions_dir,
         paths.releases_dir,
         paths.events_dir,
-        paths.runtime_root / "checkouts" / paths.ledger_ref / "locks",
+        paths.runtime_root / "locks",
     ):
         if directory.exists():
             shutil.rmtree(directory)
@@ -959,11 +959,10 @@ def write_project_archive(
         include_run_artifacts=include_run_artifacts,
         selected_task_ids=selection.task_ids,
     )
-    payload["version"] = 4
+    payload["version"] = 5
     payload["project_uuid"] = project_uuid
     payload["project_name"] = project_name
     payload["project_slug"] = project_slug
-    payload["ledger_ref"] = paths.ledger_ref
 
     payload_bytes = (
         json.dumps(payload, indent=2, sort_keys=True).encode("utf-8") + b"\n"
@@ -974,7 +973,6 @@ def write_project_archive(
         project_uuid=project_uuid,
         project_name=project_name,
         project_slug=project_slug,
-        ledger_ref=paths.ledger_ref,
         payload_sha=payload_sha,
         payload=payload,
         include_bodies=include_bodies,
@@ -986,11 +984,10 @@ def write_project_archive(
         default_archive_path = (
             _default_task_archive_path(
                 project_slug,
-                paths.ledger_ref,
                 selection.task_ids[0] if selection.task_ids else "task-0000",
             )
             if selection.scope == "tasks"
-            else _default_archive_path(project_slug, paths.ledger_ref)
+            else _default_archive_path(project_slug)
         )
         output_path = context.project_root / default_archive_path
     if output_path.exists():
@@ -1028,15 +1025,14 @@ def write_project_archive(
         "project_uuid": project_uuid,
         "project_name": project_name,
         "project_slug": project_slug,
-        "ledger_ref": paths.ledger_ref,
         "archive_scope": selection.scope,
         "selected_task_ids": list(selection.task_ids),
         "counts": payload["counts"],
         "include_run_artifacts": include_run_artifacts,
         "filename_policy": (
-            "project-task-ledger-timestamp-v1"
+            "project-task-timestamp-v2"
             if selection.scope == "tasks"
-            else "project-ledger-timestamp-v1"
+            else "project-archive-timestamp-v2"
         ),
         "artifact_members": len(artifact_members),
     }
@@ -1079,10 +1075,10 @@ def read_project_archive(
         raise LaunchError(f"Unknown archive kind: {manifest.get('kind')!r}")
 
     archive_version = manifest.get("archive_version")
-    if archive_version != ARCHIVE_VERSION:
+    if archive_version not in {1, ARCHIVE_VERSION}:
         raise LaunchError(
-            f"Unsupported archive version: {archive_version}."
-            f" Expected {ARCHIVE_VERSION}."
+            f"Unsupported archive version: {archive_version}. "
+            f"Expected 1 or {ARCHIVE_VERSION}."
         )
 
     declared_sha = manifest.get("payload", {}).get("sha256")
@@ -1137,7 +1133,7 @@ def import_project_archive(
     manifest = cast(dict[str, object], archive["manifest"])
     artifact_members = cast(list[str], archive.get("artifact_members", []))
     scope = manifest.get("scope")
-    archive_scope: ArchiveScope = "ledger"
+    archive_scope: ArchiveScope = "project"
     if isinstance(scope, dict):
         kind = scope.get("kind")
         if kind == "tasks":
@@ -1164,12 +1160,16 @@ def import_project_archive(
     if not isinstance(project_slug, str) or not project_slug.strip():
         project_slug = None
     manifest_ledger_ref = project.get("ledger_ref")
-    if isinstance(manifest_ledger_ref, str) and manifest_ledger_ref.strip():
-        ledger_ref = manifest_ledger_ref
-    else:
-        ledger_ref = (
-            str(payload.get("ledger_ref", "")) if isinstance(payload, dict) else ""
-        )
+    payload_ledger_ref = payload.get("ledger_ref")
+    source_ledger_ref = (
+        manifest_ledger_ref
+        if isinstance(manifest_ledger_ref, str) and manifest_ledger_ref.strip()
+        else payload_ledger_ref
+        if isinstance(payload_ledger_ref, str) and payload_ledger_ref.strip()
+        else None
+    )
+    if source_ledger_ref is not None and payload_ledger_ref is None:
+        payload["ledger_ref"] = source_ledger_ref
     local_uuid = load_project_context(workspace_root).project_uuid
     if local_uuid is None:
         raise LaunchError("Project manifest does not define a project UUID.")
@@ -1195,7 +1195,7 @@ def import_project_archive(
             "project_uuid": archive_uuid,
             "project_name": project_name,
             "project_slug": project_slug,
-            "ledger_ref": ledger_ref,
+            "source_ledger_ref": source_ledger_ref,
             "archive_scope": archive_scope,
             "replace": replace,
             "dry_run": True,
@@ -1232,7 +1232,7 @@ def import_project_archive(
         "project_uuid": archive_uuid,
         "project_name": project_name,
         "project_slug": project_slug,
-        "ledger_ref": ledger_ref,
+        "source_ledger_ref": source_ledger_ref,
         "archive_scope": archive_scope,
         "replace": replace,
         "dry_run": False,
@@ -1349,7 +1349,6 @@ def _build_manifest(
     project_uuid: str,
     project_name: str,
     project_slug: str,
-    ledger_ref: str,
     payload_sha: str,
     payload: dict[str, object],
     include_bodies: bool,
@@ -1368,7 +1367,6 @@ def _build_manifest(
             "uuid": project_uuid,
             "name": project_name,
             "slug": project_slug,
-            "ledger_ref": ledger_ref,
         },
         "payload": {
             "path": PAYLOAD_MEMBER,

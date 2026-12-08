@@ -18,7 +18,7 @@ TaskDirectoryLayoutKind = Literal["empty", "legacy", "uuid", "mixed", "invalid"]
 
 @dataclass(frozen=True, slots=True)
 class LedgerTaskDirectoryLayout:
-    ledger_ref: str
+    ledger_ref: str | None
     tasks_dir: Path
     kind: TaskDirectoryLayoutKind
     legacy_dirs: tuple[str, ...] = ()
@@ -60,8 +60,7 @@ class LedgerTaskDirectoryLayout:
         return True
 
     def to_dict(self) -> dict[str, object]:
-        return {
-            "ledger_ref": self.ledger_ref,
+        payload: dict[str, object] = {
             "tasks_dir": str(self.tasks_dir),
             "kind": self.kind,
             "legacy_dirs": list(self.legacy_dirs),
@@ -75,6 +74,9 @@ class LedgerTaskDirectoryLayout:
             "current": self.is_current,
             "repairable": self.repairable,
         }
+        if self.ledger_ref is not None:
+            payload["source_ledger_ref"] = self.ledger_ref
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,41 +95,28 @@ class TaskDirectoryLayoutInspection:
         return not self.current
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "declared_version": self.declared_version,
             "expected_version": self.target_version,
-            "ledgers": [ledger.to_dict() for ledger in self.ledgers],
-            "legacy_ledgers": list(self.legacy_ledgers),
-            "mixed_ledgers": list(self.mixed_ledgers),
-            "invalid_ledgers": list(self.invalid_ledgers),
+            "task_directories": [layout.to_dict() for layout in self.ledgers],
             "current": self.current,
             "repairable": self.repairable,
             "requires_reconciliation": self.needs_reconciliation,
         }
+        if any(layout.ledger_ref is not None for layout in self.ledgers):
+            payload["source_namespaces"] = [layout.to_dict() for layout in self.ledgers]
+        return payload
 
 
 def discover_canonical_ledger_refs(
     context: TaskledgerProjectContext,
 ) -> tuple[str, ...]:
-    """Return every physical canonical ledger namespace in deterministic order."""
-    ledgers_root = context.paths.data_root / "ledgers"
-    if ledgers_root.is_symlink():
-        raise LaunchError(f"Canonical ledger directory is a symlink: {ledgers_root}")
-    if not ledgers_root.exists():
-        return ()
-    if not ledgers_root.is_dir():
-        raise LaunchError(f"Canonical ledger path is not a directory: {ledgers_root}")
+    """Return every layout-6 namespace in deterministic order."""
+    from taskledger.migrations.layout6_branch_layout import (
+        discover_layout6_source_for_context,
+    )
 
-    from taskledger.storage.project_context import paths_for_ledger_ref
-
-    refs: list[str] = []
-    for entry in sorted(ledgers_root.iterdir(), key=lambda path: path.name):
-        if entry.is_symlink() or not entry.is_dir():
-            raise LaunchError(f"Invalid canonical ledger directory: {entry}")
-        # Use the same single-segment validation as canonical path construction.
-        paths_for_ledger_ref(context, entry.name)
-        refs.append(entry.name)
-    return tuple(refs)
+    return discover_layout6_source_for_context(context).refs
 
 
 def _inspect_task_directories(
@@ -403,7 +392,7 @@ def inspect_ledger_task_directory_layout(
             else []
         )
         recovery_plan = {
-            "ledger_ref": paths.ledger_ref,
+            "source_ledger_ref": paths.source_ledger_ref,
             "recovery_kind": "mixed_journal_synthesis",
             "proof_status": "journaled",
             "apply_safe": journal_status == "prepared",
@@ -426,7 +415,7 @@ def inspect_ledger_task_directory_layout(
                 and journal.get("schema_version") == 1
             )
         )
-        and declared_version == TASKLEDGER_STORAGE_LAYOUT_VERSION
+        and declared_version in {6, TASKLEDGER_STORAGE_LAYOUT_VERSION}
     ):
         from taskledger.storage.mixed_layout_recovery import (
             plan_mixed_layout_recovery,
@@ -447,7 +436,7 @@ def inspect_ledger_task_directory_layout(
         recovery_plan = tombstone_plan
 
     return LedgerTaskDirectoryLayout(
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref,
         tasks_dir=paths.tasks_dir,
         kind=kind,
         legacy_dirs=tuple(legacy_dirs),
@@ -464,39 +453,24 @@ def inspect_ledger_task_directory_layout(
 def inspect_task_directory_layout(
     workspace_root: Path,
 ) -> TaskDirectoryLayoutInspection:
-    """Inspect every canonical ledger's physical task-directory layout."""
+    """Inspect the project-scoped physical task-directory layout."""
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.project_context import load_project_context
-    from taskledger.storage.workspace_paths import taskledger_paths_for_ledger_ref
+    from taskledger.storage.workspace_paths import taskledger_paths_from_context
 
     context = load_project_context(workspace_root, require_initialized=False)
     meta = read_storage_meta(context.project_root)
     declared_version = meta.storage_layout_version if meta is not None else None
-    ledger_layouts = tuple(
-        inspect_ledger_task_directory_layout(
-            taskledger_paths_for_ledger_ref(context, ledger_ref),
-            declared_version=declared_version,
-        )
-        for ledger_ref in discover_canonical_ledger_refs(context)
-    )
-    legacy_ledgers = tuple(
-        ledger.ledger_ref for ledger in ledger_layouts if ledger.legacy_dirs
-    )
-    mixed_ledgers = tuple(
-        ledger.ledger_ref
-        for ledger in ledger_layouts
-        if ledger.legacy_dirs and ledger.uuid_dirs
-    )
-    invalid_ledgers = tuple(
-        ledger.ledger_ref for ledger in ledger_layouts if ledger.invalid_entries
+    layout = inspect_ledger_task_directory_layout(
+        taskledger_paths_from_context(context), declared_version=declared_version
     )
     return TaskDirectoryLayoutInspection(
         declared_version=declared_version,
         target_version=TASKLEDGER_STORAGE_LAYOUT_VERSION,
-        ledgers=ledger_layouts,
-        legacy_ledgers=legacy_ledgers,
-        mixed_ledgers=mixed_ledgers,
-        invalid_ledgers=invalid_ledgers,
-        current=all(ledger.is_current for ledger in ledger_layouts),
-        repairable=all(ledger.repairable for ledger in ledger_layouts),
+        ledgers=(layout,),
+        legacy_ledgers=(),
+        mixed_ledgers=(),
+        invalid_ledgers=(),
+        current=layout.is_current,
+        repairable=layout.repairable,
     )

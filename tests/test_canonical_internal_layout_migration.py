@@ -60,7 +60,7 @@ def test_complete_canonical_store_without_receipt_is_up_to_date(
     assert list((context.paths.data_root / "migrations").glob("*.json")) == []
 
 
-def test_complete_canonical_apply_reconciles_stale_task_directory_layout(
+def test_complete_canonical_apply_preserves_unresolved_layout7_allocation(
     tmp_path: Path,
 ) -> None:
     context = _canonical_project(tmp_path / "project")
@@ -81,11 +81,15 @@ def test_complete_canonical_apply_reconciles_stale_task_directory_layout(
     status_payload = _invoke_json(context.project_root, "migrate", "status")
     assert status_payload["result"]["status"] == "migration_needed"
 
-    apply_payload = _invoke_json(context.project_root, "migrate", "apply")
-    final = inspect_migration(context.project_root)
+    apply_result = CliRunner().invoke(
+        app,
+        ["--root", str(context.project_root), "--json", "migrate", "apply"],
+    )
+    assert apply_result.exit_code != 0
+    apply_payload = json.loads(apply_result.stdout)
+    assert apply_payload["error"]["code"] == "TASKLEDGER_STORAGE_MIGRATION_INCOMPLETE"
 
-    assert apply_payload["result"]["status"] == "applied"
-    assert apply_payload["result"]["internal_layout"]["current"] is True
-    assert not legacy_dir.exists()
-    assert final.internal_layout_status == "current"
-    assert final.to_dict()["status"] == "up_to_date"
+    final = inspect_migration(context.project_root)
+    assert legacy_dir.is_dir()
+    assert final.internal_layout_status == "reconciliation_required"
+    assert final.to_dict()["status"] == "migration_needed"

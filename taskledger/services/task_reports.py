@@ -391,7 +391,7 @@ def render_task_report(
         "preset": options.preset,
         "sections": (
             list(payload["sections"])
-            if isinstance(payload["sections"], (list, tuple))
+            if isinstance(payload["sections"], list | tuple)
             else []
         ),
         "content": content,

@@ -137,7 +137,7 @@ def _append_requirements(
         lines.append("- none")
         lines.append("")
         return
-    if isinstance(reqs, (list, tuple)):
+    if isinstance(reqs, list | tuple):
         for req in reqs:
             if isinstance(req, DependencyRequirement):
                 rid = req.required_task_id or req.task_id
@@ -166,7 +166,7 @@ def _append_files(
         lines.append("- none")
         lines.append("")
         return
-    if isinstance(links, (list, tuple)):
+    if isinstance(links, list | tuple):
         for link in links:
             if isinstance(link, FileLink):
                 lines.append(f"- `{link.path}` — {link.kind}")
@@ -436,7 +436,7 @@ def _append_todos(
         lines.append("")
         return
 
-    todo_list = list(todos) if isinstance(todos, (list, tuple)) else []
+    todo_list = list(todos) if isinstance(todos, list | tuple) else []
     done_count = sum(1 for t in todo_list if isinstance(t, TaskTodo) and t.done)
     total = len(todo_list)
     lines.append(f"Progress: {done_count}/{total} done")

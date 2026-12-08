@@ -266,7 +266,7 @@ def test_legacy_task_directory_allocation_error_has_migration_details(
     assert caught.value.code == "TASKLEDGER_TASK_DIRECTORY_MIGRATION_REQUIRED"
     assert caught.value.exit_code == 4
     assert caught.value.details == {
-        "ledger_ref": "main",
+        "source_ledger_ref": None,
         "tasks_dir": str(paths.tasks_dir),
     }
     assert caught.value.remediation == [
@@ -279,7 +279,6 @@ def test_legacy_task_directory_allocation_error_has_migration_details(
 def test_legacy_tombstone_canonicalization_preserves_identity_and_provenance(
     tmp_path: Path,
 ) -> None:
-
     from taskledger.storage.task_identity import canonicalize_legacy_tombstones
 
     project = _init(tmp_path)
@@ -302,7 +301,7 @@ def test_legacy_tombstone_canonicalization_preserves_identity_and_provenance(
     )
     expected_uuid = deterministic_legacy_task_uuid(
         project_uuid=str(paths.project_uuid),
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref or "project",
         legacy_task_id="task-0077",
         created_at=original["created_at"],
     )
@@ -331,7 +330,6 @@ def test_legacy_tombstone_canonicalization_preserves_identity_and_provenance(
 def test_legacy_tombstone_canonicalization_collision_refuses_without_mutation(
     tmp_path: Path,
 ) -> None:
-
     from taskledger.storage.task_identity import (
         canonicalize_legacy_tombstones,
         write_task_identity_tombstone,
@@ -350,7 +348,7 @@ def test_legacy_tombstone_canonicalization_collision_refuses_without_mutation(
     legacy_document = tomllib.loads(source.read_text(encoding="utf-8"))
     expected_uuid = deterministic_legacy_task_uuid(
         project_uuid=str(paths.project_uuid),
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref or "project",
         legacy_task_id="task-0077",
         created_at=legacy_document["created_at"],
     )

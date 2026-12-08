@@ -57,6 +57,12 @@ COMMAND_DISPOSITIONS: dict[str, CommandDisposition] = {
     "search": CommandDisposition("REMOVE"),
     "grep": CommandDisposition("REMOVE"),
     "symbols": CommandDisposition("REMOVE"),
+    "ledger status": CommandDisposition("REMOVE"),
+    "ledger list": CommandDisposition("REMOVE"),
+    "ledger fork": CommandDisposition("REMOVE"),
+    "ledger switch": CommandDisposition("REMOVE"),
+    "ledger adopt": CommandDisposition("REMOVE"),
+    "ledger doctor": CommandDisposition("REMOVE"),
     "deps": CommandDisposition("REMOVE"),
 }
 

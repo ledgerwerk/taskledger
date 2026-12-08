@@ -364,9 +364,9 @@ def test_export_import_preserves_active_task(tmp_path: Path) -> None:
         app,
         ["--root", str(dest), "import", str(archive_path), "--replace"],
     )
-    assert import_result.exit_code == 0, (
-        f"{import_result.stdout}\n{import_result.stderr}"
-    )
+    assert (
+        import_result.exit_code == 0
+    ), f"{import_result.stdout}\n{import_result.stderr}"
     active = _json(
         runner.invoke(app, ["--root", str(dest), "--json", "task", "active"])
     )

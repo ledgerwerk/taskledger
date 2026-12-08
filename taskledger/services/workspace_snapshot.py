@@ -373,13 +373,14 @@ def workspace_snapshot_manifest_path(
     task_id: str,
     run_id: str,
 ) -> Path:
+    from taskledger.storage.task_identity import task_identity_for_ref
+
     paths = resolve_taskledger_paths(workspace_root)
+    task_uuid = task_identity_for_ref(paths, task_id).task_uuid
     return (
         paths.runtime_root
-        / "checkouts"
-        / paths.ledger_ref
         / "workspace-snapshots"
-        / task_id
+        / str(task_uuid)
         / f"{run_id}.workspace-snapshot.json"
     )
 
@@ -388,7 +389,7 @@ def _snapshot_path_from_ref(workspace_root: Path, ref: str | None) -> Path | Non
     if not ref:
         return None
     paths = resolve_taskledger_paths(workspace_root)
-    if ref.startswith("runtime/checkouts/"):
+    if ref.startswith(("runtime/checkouts/", "runtime/workspace-snapshots/")):
         return paths.runtime_root / Path(ref).relative_to("runtime")
     return paths.ledger_dir / ref
 
@@ -513,7 +514,6 @@ def save_workspace_snapshot_manifest(
     run_id: str,
     snapshot: WorkspaceContentSnapshot,
 ) -> str:
-    paths = resolve_taskledger_paths(workspace_root)
     path = workspace_snapshot_manifest_path(workspace_root, task_id, run_id)
     snapshot_root = git_root(workspace_root)
     if snapshot_root is not None:
@@ -533,10 +533,7 @@ def save_workspace_snapshot_manifest(
         path,
         json.dumps(snapshot.to_dict(), indent=2, sort_keys=True) + "\n",
     )
-    return (
-        f"runtime/checkouts/{paths.ledger_ref}/workspace-snapshots/"
-        f"{task_id}/{path.name}"
-    )
+    return f"runtime/workspace-snapshots/{path.parent.name}/{path.name}"
 
 
 def load_workspace_snapshot_manifest(
@@ -545,7 +542,7 @@ def load_workspace_snapshot_manifest(
     ref: str,
 ) -> WorkspaceContentSnapshot | None:
     paths = resolve_taskledger_paths(workspace_root)
-    if ref.startswith("runtime/checkouts/"):
+    if ref.startswith(("runtime/checkouts/", "runtime/workspace-snapshots/")):
         path = paths.runtime_root / Path(ref).relative_to("runtime")
     else:
         path = paths.ledger_dir / ref

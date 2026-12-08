@@ -17,6 +17,7 @@ from taskledger.services.task_lifecycle import activate_task, record_completed_t
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.task_store import (
     list_runs_from_paths,
+    list_tasks_from_paths,
     resolve_taskledger_paths,
     save_run,
     task_artifacts_dir,
@@ -111,12 +112,13 @@ def test_gc_runtime_snapshot_requires_terminal_summarized_run_and_retention(
         for run in list_runs_from_paths(paths, task_id)
         if run.run_type == "implementation"
     )
+    task_uuid = next(
+        task.task_uuid for task in list_tasks_from_paths(paths) if task.id == task_id
+    )
     snapshot = (
         paths.runtime_root
-        / "checkouts"
-        / paths.ledger_ref
         / "workspace-snapshots"
-        / task_id
+        / str(task_uuid)
         / f"{run.run_id}.workspace-snapshot.json"
     )
     _make_old(snapshot, days=20)

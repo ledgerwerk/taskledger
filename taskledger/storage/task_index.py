@@ -145,12 +145,11 @@ def _task_summary_from_record(
 
 
 def _index_envelope(
-    entries: list[dict[str, object]], ledger_ref: str, generated_at: str
+    entries: list[dict[str, object]], generated_at: str
 ) -> dict[str, object]:
     return {
         "schema_version": TASK_INDEX_SCHEMA_VERSION,
         "object_type": "task_index",
-        "ledger_ref": ledger_ref,
         "generated_at": generated_at,
         "entries": entries,
     }
@@ -173,7 +172,7 @@ def rebuild_task_index(paths: TaskledgerStoragePaths) -> dict[str, int]:
             entries.append(summary.to_dict())
         except Exception:
             logger.warning("Skipping unparseable task file: %s", path, exc_info=True)
-    envelope = _index_envelope(entries, paths.ledger_ref, utc_now_iso())
+    envelope = _index_envelope(entries, utc_now_iso())
     write_json(_task_index_path(paths), envelope)
     from taskledger.storage.indexes import clear_index_dirty
 
@@ -242,7 +241,6 @@ def _best_effort_update_task_index(
     task_id: str,
     update: Callable[[list[dict[str, object]]], None],
 ) -> None:
-
     from taskledger.storage.indexes import index_is_dirty, mark_index_dirty
     from taskledger.timeutils import utc_now_iso
 

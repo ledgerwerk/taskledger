@@ -477,16 +477,16 @@ def test_service_boundary_whitelist_doc_matches_test_constants() -> None:
 
     # Module whitelist entries must appear in the doc
     for module_path in MODULE_LINE_WHITELIST:
-        assert module_path in doc, (
-            f"Module whitelist entry missing from doc: {module_path}"
-        )
+        assert (
+            module_path in doc
+        ), f"Module whitelist entry missing from doc: {module_path}"
 
     # Function whitelist entries must appear in the doc
     for func_path in FUNCTION_LINE_WHITELIST:
         # Doc uses :: separator same as test keys
-        assert func_path in doc, (
-            f"Function whitelist entry missing from doc: {func_path}"
-        )
+        assert (
+            func_path in doc
+        ), f"Function whitelist entry missing from doc: {func_path}"
 
     # CLI services import whitelist entries must appear in the doc
     for import_ref in CLI_SERVICES_IMPORT_WHITELIST:

@@ -52,7 +52,7 @@ class TaskledgerStoragePaths:
     workspace_root: Path
     taskledger_root: Path
     runtime_root: Path
-    ledger_ref: str
+
     ledger_dir: Path
     project_dir: Path
     introductions_dir: Path
@@ -71,6 +71,8 @@ class TaskledgerStoragePaths:
     dependencies_index_path: Path
     introductions_index_path: Path
     project_uuid: str | None = None
+
+    source_ledger_ref: str | None = None
 
 
 def resolve_taskledger_root(workspace_root: Path) -> Path:
@@ -255,26 +257,15 @@ def project_paths_for_root(
     project_dir: Path,
     *,
     config_path: Path | None = None,
-    ledger_ref: str = "main",
 ) -> ProjectPaths:
-    from taskledger.storage.ledger_config import load_ledger_config
-
-    if config_path is not None and config_path.exists():
-        try:
-            ledger = load_ledger_config(config_path)
-            ledger_ref = ledger.ref
-        except Exception:  # noqa: BLE001, S110
-            pass
-    ledger_dir = project_dir / "ledgers" / ledger_ref
-    indexes_dir = ledger_dir / "indexes"
     return ProjectPaths(
         workspace_root=workspace_root,
-        project_dir=ledger_dir,
+        project_dir=project_dir,
         taskledger_dir=project_dir,
         config_path=config_path or workspace_root / CANONICAL_PROJECT_CONFIG_FILENAME,
-        releases_dir=ledger_dir / "releases",
-        repos_dir=project_dir / "repos",
-        repo_index_path=indexes_dir / "repos.json",
+        releases_dir=project_dir / "releases",
+        repos_dir=project_dir,
+        repo_index_path=project_dir / "repos.json",
     )
 
 

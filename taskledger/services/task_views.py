@@ -223,7 +223,7 @@ def _show_direct_uuid_task_with_relation_errors(
     task, plans, questions, runs, changes = load_task_bundle_details_by_uuid(
         paths, task_uuid
     )
-    lock_root = paths.runtime_root / "checkouts" / paths.ledger_ref / "locks"
+    lock_root = paths.runtime_root / "locks"
     lock_candidates = [lock_root / f"{task_uuid}.yaml"]
     if task.id.startswith("task-"):
         lock_candidates.append(lock_root / f"{task.id}.yaml")

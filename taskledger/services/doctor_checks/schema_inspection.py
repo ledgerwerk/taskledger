@@ -165,7 +165,6 @@ def inspect_schema(
     *,
     inspect_project: Callable[[Path], dict[str, object]] | None = None,
 ) -> dict[str, object]:
-
     try:
         load_project_context(workspace_root, require_initialized=False)
     except LaunchError as exc:

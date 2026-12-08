@@ -50,7 +50,6 @@ def _strip_ansi(text: str) -> str:
         ["doctor", "--help"],
         ["repair", "--help"],
         ["handoff", "--help"],
-        ["ledger", "--help"],
         ["actor", "--help"],
         ["harness", "--help"],
     ],

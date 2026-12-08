@@ -290,7 +290,6 @@ def rebuild_sidecar_index(paths: TaskledgerStoragePaths) -> dict[str, int]:
     envelope = {
         "schema_version": SIDECAR_INDEX_SCHEMA_VERSION,
         "object_type": "task_sidecar_index",
-        "ledger_ref": paths.ledger_ref,
         "generated_at": utc_now_iso(),
         "entries": entries,
     }

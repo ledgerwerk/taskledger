@@ -45,7 +45,6 @@ class StorageLocationReport:
     taskledger_dir: str
     project_uuid: str | None
     project_name: str
-    ledger_ref: str
     inside_workspace: bool
     is_git_repo: bool
     git_root: str | None
@@ -274,7 +273,6 @@ def build_storage_location_report(
         taskledger_dir=data_root.as_posix(),
         project_uuid=context.project_uuid,
         project_name=context.project_name,
-        ledger_ref=context.ledger_state.ref,
         inside_workspace=_is_within(data_root, context.project_root),
         is_git_repo=git_root is not None,
         git_root=git_root.as_posix() if git_root is not None else None,

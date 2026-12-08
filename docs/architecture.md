@@ -1,6 +1,6 @@
 ---
 title: "Architecture Documentation"
-version: 12
+version: 13
 generator: "archledger 0.4.0"
 arc42_template_version: "9.0-EN"
 ---
@@ -108,7 +108,7 @@ Key architectural choices:
 - **Policy-based gate decisions** — All lifecycle transitions go through functions in `taskledger/domain/policies.py` that return `Decision` objects with `allowed`, `code`, `message`, and `exit_code`. This keeps gate logic testable and separate from I/O.
 - **Atomic file writes** — All writes use `atomic_write_text` (write to temp, fsync, `os.replace`) from `ledgercore`.
 - **Editable plan input with preflight** — `taskledger plan check` parses editable plan input through `taskledger/services/plan_input.py`, applies worker-pipeline validation, and returns indexed issues before any plan upsert.
-- **Implementation workspace snapshots** — `taskledger/services/workspace_snapshot.py` captures Git and content snapshots when an implementation run starts, and `validate start` blocks when the workspace diverges. `implement snapshot refresh --reason ...` records new snapshots with an audit trail.
+- **Implementation workspace snapshots** — `taskledger/services/workspace_snapshot.py` captures Git and content snapshots when an implementation run finishes, and `validate start` blocks when the workspace diverges. `implement snapshot refresh --reason ...` records new snapshots with an audit trail.
 - **Opaque cross-ledger references** — Task refs, plan versions, file links, and external handoff targets are stored as opaque strings. Taskledger does not interpret ledgercore global refs, archledger IDs, or other external system identifiers.
 - **Read-model reuse** — `view`, `status`, `tree`, and `monitor` consume service-level read models. These presentations are read-only and do not bypass lifecycle services.
 
@@ -289,7 +289,7 @@ The runtime view traces the main operational scenarios through the system:
 
 1. **Task lifecycle** — A task is created in `draft`, moves to `planning` (lock acquired, run started), then `plan_review` after a plan is proposed. The user approves -> `approved`. Implementation starts -> `implementing`, finishes -> `implemented`. Validation starts -> `validating`, passes -> `done`.
 2. **Plan input flow** — `taskledger plan start` opens planning. `plan guidance` reports the active project planning profile. `plan template` writes a fresh plan skeleton; `plan check --file plan.md` runs the preflight parser in `taskledger/services/plan_input.py` without mutating state. `plan upsert --file plan.md` (or `--from-answers`) persists the plan; `plan lint --version N` surfaces blocking issues; `plan review --version N` produces the approval brief; `plan accept --version N --note ...` records the user-only decision.
-3. **Implementation workspace snapshot** — `implement start` captures a Git and content snapshot in `taskledger/services/workspace_snapshot.py`. `validate start` blocks when the current workspace diverges from the implementation snapshot. `implement snapshot refresh --reason ...` records a new snapshot with an audit trail and is the normal recovery path when validation is blocked by snapshot mismatch.
+3. **Implementation workspace snapshot** — `implement finish` captures a Git and content snapshot in `taskledger/services/workspace_snapshot.py`. `validate start` blocks when the current workspace diverges from the implementation snapshot. `implement snapshot refresh --reason ...` records a new snapshot with an audit trail and is the normal recovery path when validation is blocked by snapshot mismatch.
 4. **Lock lifecycle** — Starting a stage (planning, implementation, validation) acquires a lock and creates a run. Locks have lease timers and heartbeats. Stale locks require explicit break flow with audit trail.
 5. **Handoff flow** — A worker creates a handoff with generated context (task state, plan, todos, questions, lock info). Another worker claims it, optionally transferring the lock. The handoff is closed when the receiving worker completes.
 6. **Doctor checks** — Inspects lock/run consistency, front matter integrity, index staleness, and storage layout version. Reports diagnostics with severity, code, and repair hints.
@@ -348,7 +348,11 @@ The runtime view traces the main operational scenarios through the system:
 
 ## Doctor integrity check
 
-**Key source**: `taskledger/services/doctor.py` (facade), `taskledger/services/doctor_checks/project_inspection.py`, `taskledger/services/doctor_checks/lock_inspection.py`, `taskledger/services/doctor_checks/schema_inspection.py`, `taskledger/services/doctor_checks/index_inspection.py`, `taskledger/services/doctor_checks/task_checks.py`, and `taskledger/services/doctor_checks/migration_checks.py`.
+Doctor checks that each change record references an implementation run belonging to the same task. Missing runs and non-implementation runs are reported with repair hints. A Git-backed change scan is implementation evidence; it does not repair earlier run attribution.
+
+`taskledger repair change-runs` previews records without implementation provenance and returns a fingerprinted plan ID. Applying the reviewed plan requires `--apply`, `--plan-id`, and `--reason`, plus an idle task with no lock or running run and task event logging enabled. If the plan has drifted, apply is refused. The repair preserves the original record bytes in a `repair.change_run_reconciliation` audit event before removing the change sidecars and their task references and rebuilding indexes. It does not infer a replacement run. Legacy planning command records also have a targeted `taskledger repair planning-command-changes` flow.
+
+**Key source**: `taskledger/services/doctor.py`, `taskledger/services/doctor_checks/task_checks.py`, and `taskledger/services/task_repair.py`.
 
 ## Branch-scoped ledger selection and fork
 
@@ -367,19 +371,12 @@ This scenario describes legacy branch-scoped ledgers only. It applies to project
 
 ## Implementation workspace snapshot lifecycle
 
-**Trigger**: `taskledger implement start` captures a workspace snapshot; `taskledger validate start` enforces it before validation runs.
+1. `implement start` checks the accepted plan and dependencies, starts the implementation run, and acquires the stage lock. It does not establish the validation baseline.
+2. `implement finish` requires the running implementation and completed mandatory todos. It captures the current Git and worktree content, saves the snapshot manifest, and checks that the baseline is stable before marking the run finished and releasing the lock.
+3. `validate start` compares the current workspace against the finished implementation baseline. Content drift blocks validation; staging-only changes do not.
+4. To accept an intentional baseline change, use `implement snapshot refresh --reason "..."` or `validate start --refresh-implementation-snapshot --reason "..."`. Refresh records an `implementation.snapshot.refreshed` event.
 
-**Flow**:
-
-1. `implement start` -> Acquires implementation lock, creates an implementation run, calls `capture_workspace_content_snapshot` in `taskledger/services/workspace_snapshot.py`, and persists snapshot metadata on the run.
-2. Implementation finishes via `implement finish`. The snapshot is the source of truth for what was implemented.
-3. `validate start` -> Calls `compare_implementation_snapshot`. If the current workspace diverges, validation is blocked with a `reason_code` such as `content_snapshot_mismatch` or `legacy_snapshot_mismatch`.
-4. `validate start --refresh-implementation-snapshot --reason "..."` -> `refresh_implementation_snapshot` records a new snapshot, appends an `implementation.snapshot.refreshed` event, and resumes the normal validation flow.
-5. `implement snapshot refresh --reason "..."` is the same recovery path when called outside `validate start`.
-
-**Result**: Validation only proceeds when the current workspace matches the implementation snapshot; otherwise an explicit refresh with audit trail is required.
-
-**Key source**: `taskledger/services/workspace_snapshot.py`, `taskledger/services/implementation_flow.py`, `taskledger/services/validation_flow.py`, `taskledger/cli_implement.py`.
+**Key source**: `taskledger/services/implementation_flow.py`, `taskledger/services/workspace_snapshot.py`, and `taskledger/services/validation_flow.py`.
 
 ## Git sync workflow for shared state
 
@@ -396,7 +393,11 @@ This scenario describes legacy branch-scoped ledgers only. It applies to project
 
 ## Migration, reindex, and doctor interaction
 
-**Key source**: `taskledger/storage/task_directory_migration.py`, `taskledger/storage/task_identity.py`, `taskledger/storage/task_layout.py`, `taskledger/storage/task_store.py`, and the `taskledger/services/doctor.py` facade.
+Use `taskledger migrate inspect` to identify layout changes and blockers before applying a migration. Migration and recovery are explicit operations, not side effects of normal task reads. For interrupted Ledgercore migrations, use the journal status and recovery flow. Without a Ledgercore journal, `taskledger migrate recover` inspects the active ledger for a task-directory recovery plan; apply, resume, and rollback are explicit actions.
+
+Mixed-layout recovery may need a reviewed event-to-source-generation map and an explicit choice to clear or rebind an ambiguous active-task pointer. These inputs are not inferred from task slugs. Keep recovery separate from reindexing: indexes can be rebuilt from canonical records but cannot resolve ambiguous historical ownership. Run doctor again after recovery to verify the resulting state.
+
+**Key source**: `taskledger/cli_migrate.py`, `taskledger/storage/task_directory_migration.py`, `taskledger/storage/mixed_layout_recovery.py`, and `taskledger/storage/event_map.py`.
 
 ## Worker pipeline guided handoff
 
@@ -498,7 +499,9 @@ Editable plan input is a preflight parser in `taskledger/services/plan_input.py`
 
 ## Implementation workspace snapshot
 
-When `taskledger implement start` is called, `taskledger/services/workspace_snapshot.py` captures a Git and content snapshot of the implementation workspace. The content snapshot (`worktree-content:v1`) records per-path status, kind, size, and content hash while excluding the legacy `.taskledger/` root and any Taskledger-managed roots inside the worktree that Ledgercore resolves for `data`, `runtime`, `logs`, and `indexes`. The implementation run persists `workspace_git_commit`, `workspace_dirty`, `workspace_diff_hash`, `workspace_status_hash`, `workspace_snapshot_at`, `workspace_content_hash`, `workspace_paths_hash`, `workspace_entry_count`, `workspace_snapshot_format`, and `workspace_snapshot_ref`. `taskledger validate start` calls `compare_implementation_snapshot` and blocks validation when the current workspace diverges. The sanctioned recovery path is `taskledger implement snapshot refresh --reason "..."`, which records a new snapshot, appends an `implementation.snapshot.refreshed` event, and returns a structured payload with `old_snapshot` and `new_snapshot` details.
+The finished implementation run owns the validation baseline. `taskledger implement finish` stores Git and content fingerprints and a reference to the `worktree-content:v1` manifest. The manifest tracks per-path status, kind, size, and content hash. Snapshot capture excludes the legacy `.taskledger/` root and Ledgercore-resolved Taskledger data, runtime, logs, and indexes inside the worktree, so writing ledger state does not invalidate the baseline.
+
+Implementation command records capture their own workspace fingerprint. That fingerprint is evidence of what the command ran against, not a substitute for the finish baseline. Validation checks the finish baseline before it starts. An explicit snapshot refresh with a reason records old and new snapshot details and appends an audit event.
 
 ## Durable code-review evidence
 
@@ -517,7 +520,7 @@ Key architecture decisions documented as ADR records:
 
 ## Markdown/YAML front matter as canonical format
 
-**Document version:** 12
+**Document version:** 13
 
 ## Context
 
@@ -542,7 +545,7 @@ Store all records as Markdown files with YAML front matter (`---` delimited). Me
 
 ## Sidecar summary index as derived rebuildable cache
 
-**Document version:** 12
+**Document version:** 13
 
 ## Context
 
@@ -567,7 +570,7 @@ Maintain JSON index files in the Ledgercore-resolved Taskledger `indexes` mount 
 
 ## Explicit lifecycle gates with policy decisions
 
-**Document version:** 12
+**Document version:** 13
 
 ## Context
 
@@ -591,7 +594,7 @@ Implement lifecycle gates as pure policy functions in `taskledger/domain/policie
 
 ## Typer CLI framework
 
-**Document version:** 12
+**Document version:** 13
 
 ## Context
 
@@ -615,7 +618,7 @@ Use Typer (built on Click) for the CLI. Typer provides type-annotated parameters
 
 ## Task bundle directory layout
 
-**Document version:** 12
+**Document version:** 13
 
 ## Context
 
@@ -645,7 +648,7 @@ Storage layout 6 migrates layout-5 numeric task bundles to deterministic UUIDv7 
 
 ## External skill packaging
 
-**Document version:** 12
+**Document version:** 13
 
 ## Context
 

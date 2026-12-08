@@ -449,7 +449,6 @@ def _validate_mixed_relations(
     rename_roots: dict[str, str],
     preexisting_uuid_roots: set[str],
 ) -> None:
-
     guard_version = journal.get("relation_guard_version")
     for item in _journal_list(journal, "relation_backfills"):
         path = safe_relative_path(item.get("path"))

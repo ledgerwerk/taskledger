@@ -514,7 +514,7 @@ def test_export_import_roundtrip_preserves_code_reviews(tmp_path: Path) -> None:
 
 
 # specmason: req=REQ-0065 ac=AC-0727
-def test_default_export_filename_includes_project_slug_and_ledger(
+def test_default_export_filename_is_project_scoped(
     tmp_path: Path,
 ) -> None:
     workspace = tmp_path / "source"
@@ -534,9 +534,9 @@ def test_default_export_filename_includes_project_slug_and_ledger(
     archive_path = Path(cast(str, result["path"]))
     assert archive_path.parent == workspace
     filename = archive_path.name
-    assert filename.startswith("taskledger-export-taskledger-main-")
+    assert filename.startswith("taskledger-export-taskledger-")
     assert filename.endswith(".tar.gz")
-    assert result["filename_policy"] == "project-ledger-timestamp-v1"
+    assert result["filename_policy"] == "project-archive-timestamp-v2"
     assert result["project_slug"] == "taskledger"
 
 
@@ -558,7 +558,7 @@ def test_default_export_filename_sanitizes_project_name(tmp_path: Path) -> None:
     archive_path = Path(cast(str, export_result["result"]["path"]))
     assert archive_path.parent == workspace
     filename = archive_path.name
-    assert filename.startswith("taskledger-export-odoo-17-addons-main-")
+    assert filename.startswith("taskledger-export-odoo-17-addons-")
 
 
 # specmason: req=REQ-0065 ac=AC-0748
@@ -656,7 +656,7 @@ def test_export_positional_tar_gz_still_means_output_path(tmp_path: Path) -> Non
     )
     payload = cast(dict[str, Any], export_result["result"])
     assert payload["path"] == str(archive_path)
-    assert payload["archive_scope"] == "ledger"
+    assert payload["archive_scope"] == "project"
 
 
 # specmason: req=REQ-0065 ac=AC-0725
@@ -680,7 +680,9 @@ def test_archive_manifest_includes_project_name_slug_and_uuid(tmp_path: Path) ->
     assert project["uuid"] == payload["project_uuid"]
     assert project["name"] == "Taskledger"
     assert project["slug"] == "taskledger"
-    assert project["ledger_ref"] == "main"
+    assert "ledger_ref" not in project
+    assert "ledger_ref" not in payload
+    assert manifest["scope"]["kind"] == "project"
 
 
 # specmason: req=REQ-0065 ac=AC-0724

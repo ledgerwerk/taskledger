@@ -111,7 +111,7 @@ def _iter_strings(value: object) -> Iterator[str]:
     elif isinstance(value, dict):
         for child in value.values():
             yield from _iter_strings(child)
-    elif isinstance(value, (list, tuple)):
+    elif isinstance(value, list | tuple):
         for child in value:
             yield from _iter_strings(child)
 
@@ -222,7 +222,6 @@ def _load_reference_records(
     tasks: list[TaskRecord],
     agent_logs: list[AgentCommandLogRecord],
 ) -> list[SerializableRecord]:
-
     from taskledger.storage.task_store import (
         list_changes_from_paths,
         list_checks_from_paths,
@@ -377,9 +376,7 @@ def _build_runtime_candidates(
     override: timedelta | None,
     unsafe_paths: list[str],
 ) -> list[GCCandidate]:
-    snapshot_root = (
-        paths.runtime_root / "checkouts" / paths.ledger_ref / "workspace-snapshots"
-    )
+    snapshot_root = paths.runtime_root / "workspace-snapshots"
     if snapshot_root.is_symlink():
         unsafe_paths.append(str(snapshot_root))
         return []
@@ -402,6 +399,7 @@ def _build_runtime_candidates(
         task = task_by_id.get(task_id)
         if (
             task is None
+            or task.task_uuid is None
             or task.status_stage not in {"done", "cancelled"}
             or task_id in lock_task_ids
             or task_id == active_task_id
@@ -419,8 +417,8 @@ def _build_runtime_candidates(
             ):
                 continue
             expected_reference = (
-                f"runtime/checkouts/{paths.ledger_ref}/workspace-snapshots/"
-                f"{task_id}/{run.run_id}.workspace-snapshot.json"
+                f"runtime/workspace-snapshots/{task.task_uuid}/"
+                f"{run.run_id}.workspace-snapshot.json"
             )
             if reference != expected_reference:
                 unsafe_paths.append(reference)

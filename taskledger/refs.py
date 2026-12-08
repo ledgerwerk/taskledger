@@ -7,7 +7,7 @@ from ledgercore.errors import IdFormatError
 from ledgercore.refs import LedgerResourceRef, parse_resource_ref
 
 from taskledger.errors import LaunchError
-from taskledger.storage.ledger_config import load_ledger_identity
+from taskledger.storage.ledger_identity import load_ledger_identity
 from taskledger.storage.project_context import load_project_context
 
 TASKLEDGER_RESOURCE_KINDS = frozenset(

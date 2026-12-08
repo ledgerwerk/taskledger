@@ -143,9 +143,9 @@ def test_diagnose_lock_local_dead_pid_for_planning_only_recommends_repair() -> N
     )
 
     assert diag.classification == CLASSIFICATION_ACTIVE_DEAD_LOCAL_PROCESS
-    assert all("implement resume" not in cmd for cmd in diag.remediation), (
-        diag.remediation
-    )
+    assert all(
+        "implement resume" not in cmd for cmd in diag.remediation
+    ), diag.remediation
 
 
 # specmason: req=REQ-0030 ac=AC-0343
@@ -164,9 +164,9 @@ def test_diagnose_lock_local_live_pid_other_actor_classifies_other_actor() -> No
     assert diag.classification == CLASSIFICATION_ACTIVE_OTHER_ACTOR
     assert diag.holder_pid_check == PID_CHECK_ALIVE
     # Live other-actor locks must not advertise `repair lock`.
-    assert all("taskledger repair lock" not in cmd for cmd in diag.remediation), (
-        diag.remediation
-    )
+    assert all(
+        "taskledger repair lock" not in cmd for cmd in diag.remediation
+    ), diag.remediation
 
 
 # specmason: req=REQ-0030 ac=AC-0344
@@ -278,9 +278,9 @@ def test_diagnose_lock_unknown_pid_check_stays_unverifiable() -> None:
         == CLASSIFICATION_ACTIVE_UNVERIFIABLE_REMOTE_OR_UNKNOWN_PROCESS
     )
     assert diag.holder_pid_check == PID_CHECK_UNKNOWN
-    assert all("taskledger repair lock" not in cmd for cmd in diag.remediation), (
-        diag.remediation
-    )
+    assert all(
+        "taskledger repair lock" not in cmd for cmd in diag.remediation
+    ), diag.remediation
 
 
 # specmason: req=REQ-0030 ac=AC-0351

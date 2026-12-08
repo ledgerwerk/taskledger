@@ -16,12 +16,11 @@ if TYPE_CHECKING:
 def _taskledger_paths_from_project_paths(
     context: TaskledgerProjectContext, paths: TaskledgerPaths
 ) -> TaskledgerStoragePaths:
-    ledger_dir = paths.ledger_data_dir
+    ledger_dir = paths.data_root
     return TaskledgerStoragePaths(
         workspace_root=context.project_root,
         taskledger_root=paths.data_root,
         runtime_root=paths.runtime_root,
-        ledger_ref=paths.ledger_ref,
         ledger_dir=ledger_dir,
         project_dir=ledger_dir,
         introductions_dir=paths.introductions_dir,
@@ -32,7 +31,7 @@ def _taskledger_paths_from_project_paths(
         runs_dir=ledger_dir / "runs",
         changes_dir=ledger_dir / "changes",
         events_dir=paths.events_dir,
-        indexes_dir=paths.ledger_indexes_dir,
+        indexes_dir=paths.indexes_root,
         active_task_path=paths.active_task_path,
         actor_path=paths.actor_path,
         harness_path=paths.harness_path,
@@ -52,16 +51,6 @@ def taskledger_paths_from_context(
     e.g. from a command-scoped runtime.
     """
     return _taskledger_paths_from_project_paths(context, context.paths)
-
-
-def taskledger_paths_for_ledger_ref(
-    context: TaskledgerProjectContext, ledger_ref: str
-) -> TaskledgerStoragePaths:
-    """Derive paths for any canonical ledger namespace."""
-    from taskledger.storage.project_context import paths_for_ledger_ref
-
-    paths = paths_for_ledger_ref(context, ledger_ref)
-    return _taskledger_paths_from_project_paths(context, paths)
 
 
 def resolve_taskledger_paths(workspace_root: Path) -> TaskledgerStoragePaths:

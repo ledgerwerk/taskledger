@@ -72,7 +72,7 @@ def legacy_taskledger_paths(context: LegacyProjectContext) -> TaskledgerStorageP
         workspace_root=context.project_paths.workspace_root,
         taskledger_root=taskledger_root,
         runtime_root=taskledger_root,
-        ledger_ref=context.ledger_state.ref,
+        source_ledger_ref=context.ledger_state.ref,
         ledger_dir=ledger_dir,
         project_dir=ledger_dir,
         introductions_dir=ledger_dir / "intros",

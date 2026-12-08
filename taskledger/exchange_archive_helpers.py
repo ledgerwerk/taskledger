@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from taskledger.errors import LaunchError
-from taskledger.ids import slugify_project_ref
 from taskledger.storage.artifact_policy import ABSOLUTE_MAX_ARTIFACT_BYTES
 from taskledger.storage.task_store import require_taskledger_layout
 from taskledger.timeutils import utc_now_iso
@@ -17,7 +16,7 @@ from taskledger.timeutils import utc_now_iso
 if TYPE_CHECKING:
     from taskledger.storage.task_store import TaskledgerStoragePaths
 
-ARCHIVE_VERSION = 1
+ARCHIVE_VERSION = 2
 MANIFEST_MEMBER = "manifest.json"
 PAYLOAD_MEMBER = "payload/taskledger-export.json"
 ARTIFACTS_PREFIX = "artifacts/"
@@ -44,24 +43,16 @@ def _add_file_member(tar: tarfile.TarFile, name: str, source_path: Path) -> None
     tar.addfile(info, io.BytesIO(data))
 
 
-def _default_archive_path(project_slug: str, ledger_ref: str) -> Path:
+def _default_archive_path(project_slug: str) -> Path:
     ts = utc_now_iso()
     safe_ts = ts.replace(":", "").replace("-", "").replace("+00:00", "Z").split(".")[0]
-    safe_ledger = slugify_project_ref(ledger_ref, empty="main")
-    filename = f"taskledger-export-{project_slug}-{safe_ledger}-{safe_ts}.tar.gz"
-    return Path(filename)
+    return Path(f"taskledger-export-{project_slug}-{safe_ts}.tar.gz")
 
 
-def _default_task_archive_path(
-    project_slug: str, ledger_ref: str, task_id: str
-) -> Path:
+def _default_task_archive_path(project_slug: str, task_id: str) -> Path:
     ts = utc_now_iso()
     safe_ts = ts.replace(":", "").replace("-", "").replace("+00:00", "Z").split(".")[0]
-    safe_ledger = slugify_project_ref(ledger_ref, empty="main")
-    filename = (
-        f"taskledger-task-{project_slug}-{safe_ledger}-{task_id}-{safe_ts}.tar.gz"
-    )
-    return Path(filename)
+    return Path(f"taskledger-task-{project_slug}-{task_id}-{safe_ts}.tar.gz")
 
 
 def _relative_artifact_path(paths: TaskledgerStoragePaths, source_path: Path) -> str:

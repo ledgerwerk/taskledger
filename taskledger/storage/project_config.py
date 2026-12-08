@@ -132,6 +132,14 @@ def merge_project_config(
 
 def _validate_project_config_overrides(data: dict[str, object], path: Path) -> None:
     for key in data:
+        if key in {
+            "ledger",
+            "ledger_ref",
+            "ledger_parent_ref",
+            "ledger_next_task_number",
+            "ledger_branch_guard",
+        }:
+            continue
         if key in REMOVED_PROJECT_CONFIG_KEYS:
             raise LaunchError(
                 f"Project config key '{key}' was removed in Taskledger 0.8.0. "
@@ -158,34 +166,7 @@ def _validate_project_config_overrides(data: dict[str, object], path: Path) -> N
             raise LaunchError(
                 f"Project config key 'project_name' is invalid in {path}: {exc}"
             ) from exc
-    ledger = data.get("ledger")
-    if ledger is not None:
-        if not isinstance(ledger, dict):
-            raise LaunchError(f"Project config key 'ledger' must be a table in {path}")
-        unknown = set(ledger) - {"code", "name"}
-        if unknown:
-            raise LaunchError(
-                f"Unsupported [ledger] key(s) in {path}: {', '.join(sorted(unknown))}"
-            )
-        code = ledger.get("code", "tl")
-        name = ledger.get("name", "taskledger")
-        if not isinstance(code, str):
-            raise LaunchError(
-                f"Project config key 'ledger.code' must be a string in {path}"
-            )
-        if not isinstance(name, str):
-            raise LaunchError(
-                f"Project config key 'ledger.name' must be a string in {path}"
-            )
-        try:
-            normalize_ref_token(code, label="ledger code")
-        except Exception as exc:
-            raise LaunchError(
-                f"Project config key 'ledger.code' is invalid in {path}: {exc}"
-            ) from exc
-        name_stripped = name.strip()
-        if not name_stripped or any(ch in name_stripped for ch in ("\n", "\r", "\t")):
-            raise LaunchError(f"Project config key 'ledger.name' is invalid in {path}")
+    _validate_legacy_ledger_identity(data.get("ledger"), path)
     if "artifact_max_bytes" in data:
         validate_artifact_limit(
             data["artifact_max_bytes"],
@@ -209,6 +190,37 @@ def _validate_project_config_overrides(data: dict[str, object], path: Path) -> N
     _validate_event_logging(data.get("event_logging"), path)
     validate_worker_pipeline(data.get("worker_pipeline"), path)
     _validate_sync_config(data.get("sync"), path)
+
+
+def _validate_legacy_ledger_identity(raw: object, path: Path) -> None:
+    if raw is None:
+        return
+    if not isinstance(raw, dict):
+        raise LaunchError(f"Project config key 'ledger' must be a table in {path}")
+    unknown = set(raw) - {"code", "name"}
+    if unknown:
+        raise LaunchError(
+            f"Unsupported [ledger] key(s) in {path}: {', '.join(sorted(unknown))}"
+        )
+    code = raw.get("code", "tl")
+    name = raw.get("name", "taskledger")
+    if not isinstance(code, str):
+        raise LaunchError(
+            f"Project config key 'ledger.code' must be a string in {path}"
+        )
+    if not isinstance(name, str):
+        raise LaunchError(
+            f"Project config key 'ledger.name' must be a string in {path}"
+        )
+    try:
+        normalize_ref_token(code, label="ledger code")
+    except Exception as exc:
+        raise LaunchError(
+            f"Project config key 'ledger.code' is invalid in {path}: {exc}"
+        ) from exc
+    name_stripped = name.strip()
+    if not name_stripped or any(ch in name_stripped for ch in ("\n", "\r", "\t")):
+        raise LaunchError(f"Project config key 'ledger.name' is invalid in {path}")
 
 
 def _validate_sync_config(raw: object, path: Path) -> None:
@@ -372,7 +384,7 @@ def _parse_prompt_profile(
     topics_raw = planning.get("required_question_topics")
     defaults = DEFAULT_PROMPT_PROFILE
     topics = defaults.required_question_topics
-    if isinstance(topics_raw, (list, tuple)):
+    if isinstance(topics_raw, list | tuple):
         topics = tuple(str(t) for t in topics_raw)
     return PromptProfile(
         profile=str(planning.get("profile", defaults.profile)),
@@ -553,19 +565,14 @@ def render_canonical_taskledger_config(
     config: ProjectConfig | None = None,
     *,
     config_version: int = 3,
-    ledger_code: str = "tl",
-    ledger_name: str = "taskledger",
 ) -> str:
+    del config
     if config_version != 3:
         raise LaunchError("Canonical Taskledger config version must be 3.")
     return (
         "# Project-local Taskledger configuration.\n"
-        "# Storage topology belongs to Ledgercore; branch state belongs to "
-        "data/state.toml.\n"
-        "config_version = 3\n\n"
-        "[ledger]\n"
-        f"code = {ledger_code!r}\n"
-        f"name = {ledger_name!r}\n"
+        "# Storage topology belongs to Ledgercore.\n"
+        "config_version = 3\n"
     )
 
 

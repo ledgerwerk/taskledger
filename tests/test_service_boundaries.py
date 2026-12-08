@@ -11,6 +11,9 @@ MAX_FUNCTION_LINES = 250
 MODULE_LINE_WHITELIST: dict[str, str] = {
     "taskledger/cli_repair.py": "Repair CLI command family remains cohesive.",
     "taskledger/exchange.py": "Archive validation and I/O share an ownership boundary.",
+    "taskledger/migrations/layout6_to_layout7.py": (
+        "Reviewed layout transition remains isolated in migration-only code."
+    ),
     "taskledger/services/allocation_recovery.py": (
         "Allocation recovery preserves transaction and identity invariants."
     ),
@@ -33,6 +36,7 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
 MODULE_LINE_BUDGETS: dict[str, int] = {
     "taskledger/cli_repair.py": 1336,
     "taskledger/exchange.py": 1401,
+    "taskledger/migrations/layout6_to_layout7.py": 2352,
     "taskledger/services/allocation_recovery.py": 1472,
     "taskledger/services/doctor_checks/project_inspection.py": 1346,
     "taskledger/services/repair.py": 1394,
@@ -338,10 +342,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "Ledger config loader reports parse/runtime differences consistently "
         "across Python versions."
     ),
-    "taskledger/storage/ledger_config.py::_load_toml_mapping:except-1": (
-        "Ledger config loader reports parse/runtime differences consistently "
-        "across Python versions."
-    ),
     "taskledger/storage/migrations.py::_get_task_created_at:except-1": (
         "Migration scanner continues past one malformed legacy entry."
     ),
@@ -354,9 +354,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/storage/init.py::init_canonical_project_state:except-1": (
         "Canonical initialization restores the previous manifest after a failed write."
     ),
-    "taskledger/storage/paths.py::project_paths_for_root:except-1": (
-        "Path resolution falls back when environment inspection raises errors."
-    ),
     "taskledger/migrations/hooks.py::finalize_migration:except-1": (
         "Migration index rebuild failures are translated into actionable launch errors."
     ),
@@ -365,7 +362,7 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     ),
     (
         "taskledger/storage/project_config.py::"
-        "_validate_project_config_overrides:except-1"
+        "_validate_legacy_ledger_identity:except-1"
     ): ("Project config validation translates reference normalization failures."),
     "taskledger/storage/sidecar_index.py::rebuild_sidecar_index:except-1": (
         "Sidecar index rebuild skips tasks with read failures and continues."
@@ -519,6 +516,37 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     ): ("Lock and physical-run inventory failures block allocation movement."),
     "taskledger/storage/physical_runs.py::list_physical_runs_from_paths:except-1": (
         "Unreadable physical run records fail inspection instead of being omitted."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_active_task_candidates:except-1": (
+        "Migration blocks when layout-6 active-task state cannot be resolved."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_collect_introductions:except-1": (
+        "Migration reports malformed introductions before applying any changes."
+    ),
+    (
+        "taskledger/migrations/layout6_to_layout7.py::"
+        "_collect_release_conflicts:except-1"
+    ): ("Migration blocks on malformed or conflicting release records."),
+    "taskledger/migrations/layout6_to_layout7.py::_inspect_locks:except-1": (
+        "Migration blocks on malformed lock state rather than guessing ownership."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_inspect_secondary_state:except-1": (
+        "Migration reports invalid task-sidecar metadata during preflight."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_inspect_secondary_state:except-2": (
+        "Migration blocks when secondary-state references cannot be verified."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_preflight_task_sources:except-1": (
+        "Migration records source verification failures before any mutation."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_read_sources:except-1": (
+        "Migration reports unreadable source records in the reviewed plan."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_write_events:except-1": (
+        "Migration restores staged event output when verification fails."
+    ),
+    "taskledger/migrations/layout6_to_layout7.py::_write_snapshots:except-1": (
+        "Migration rolls back staged snapshots when staged verification fails."
     ),
 }
 
@@ -777,9 +805,9 @@ def test_task_service_facade_has_been_removed() -> None:
                 )
             ):
                 imports.append((str(source_path.relative_to(ROOT)), node.lineno))
-    assert not imports, (
-        f"Production imports of the task service facade remain: {imports}"
-    )
+    assert (
+        not imports
+    ), f"Production imports of the task service facade remain: {imports}"
 
 
 # specmason: req=REQ-0048 ac=AC-0531

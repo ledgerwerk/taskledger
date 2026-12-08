@@ -164,6 +164,5 @@ from taskledger.storage.task_sidecars import (  # noqa: F401
 )
 from taskledger.storage.workspace_paths import (  # noqa: F401
     resolve_taskledger_paths,
-    taskledger_paths_for_ledger_ref,
     taskledger_paths_from_context,
 )

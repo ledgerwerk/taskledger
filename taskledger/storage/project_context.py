@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import importlib
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
+from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
 from taskledger.ledgercore_adapter.storage import (
     DATA_MOUNT,
@@ -18,17 +18,11 @@ from taskledger.ledgercore_adapter.storage import (
     load_taskledger_ledger_layout,
     locate_taskledger_project,
 )
-from taskledger.storage.ledger_config import LedgerConfig
 from taskledger.storage.paths import ProjectPaths, probe_taskledger_project
 from taskledger.storage.project_config import (
     ProjectConfig,
     load_canonical_project_config,
 )
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:  # pragma: no cover
-    tomllib = importlib.import_module("tomli")
 
 ProjectMode = Literal["canonical"]
 InitializationStatus = Literal[
@@ -52,7 +46,8 @@ InitializationStatus = Literal[
 CANONICAL_LEDGER_NAME = "taskledger"
 CANONICAL_LEDGER_CODE = "tl"
 CANONICAL_CONFIG_VERSION = 3
-CANONICAL_STORAGE_LAYOUT_VERSION = 6
+CANONICAL_STORAGE_LAYOUT_VERSION = TASKLEDGER_STORAGE_LAYOUT_VERSION
+
 CANONICAL_MOUNT_NAMES = (DATA_MOUNT, RUNTIME_MOUNT, LOGS_MOUNT, INDEX_MOUNT)
 CANONICAL_DATA_RELATIVE_PATH = Path("data")
 CANONICAL_INDEX_RELATIVE_PATH = Path("indexes")
@@ -73,13 +68,9 @@ class TaskledgerPaths:
     logs_root: Path
     indexes_root: Path
     storage_meta_path: Path
-    state_path: Path
     actor_path: Path
     harness_path: Path
-    ledger_ref: str
-    ledger_data_dir: Path
-    ledger_logs_dir: Path
-    ledger_indexes_dir: Path
+
     introductions_dir: Path
     releases_dir: Path
     tasks_dir: Path
@@ -95,11 +86,11 @@ class TaskledgerPaths:
 
     @property
     def project_dir(self) -> Path:
-        return self.ledger_data_dir
+        return self.data_root
 
     @property
     def ledger_dir(self) -> Path:
-        return self.ledger_data_dir
+        return self.data_root
 
     @property
     def repo_index_path(self) -> Path:
@@ -114,7 +105,7 @@ class TaskledgerProjectContext:
     project_name: str
     config_path: Path
     config: ProjectConfig
-    ledger_state: LedgerConfig
+
     paths: TaskledgerPaths
     initialization: TaskledgerInitializationState
     layout: Any | None
@@ -147,20 +138,7 @@ def _paths_for_mounts(
     runtime_root: Path,
     logs_root: Path,
     indexes_root: Path,
-    ledger_ref: str,
 ) -> TaskledgerPaths:
-    if (
-        not ledger_ref
-        or ledger_ref in {".", ".."}
-        or "/" in ledger_ref
-        or "\\" in ledger_ref
-    ):
-        raise LaunchError(
-            f"Invalid ledger reference for path construction: {ledger_ref!r}"
-        )
-    data_ledger = _safe_child(data_root, "ledgers", ledger_ref)
-    logs_ledger = _safe_child(logs_root, "ledgers", ledger_ref)
-    indexes_ledger = _safe_child(indexes_root, "ledgers", ledger_ref)
     return TaskledgerPaths(
         workspace_root=workspace_root,
         config_path=config_path,
@@ -169,55 +147,21 @@ def _paths_for_mounts(
         logs_root=logs_root,
         indexes_root=indexes_root,
         storage_meta_path=_safe_child(data_root, "storage.yaml"),
-        state_path=_safe_child(data_root, "state.toml"),
         actor_path=_safe_child(runtime_root, "actor.yaml"),
         harness_path=_safe_child(runtime_root, "harness.yaml"),
-        ledger_ref=ledger_ref,
-        ledger_data_dir=data_ledger,
-        ledger_logs_dir=logs_ledger,
-        ledger_indexes_dir=indexes_ledger,
-        introductions_dir=_safe_child(data_ledger, "intros"),
-        releases_dir=_safe_child(data_ledger, "releases"),
-        tasks_dir=_safe_child(data_ledger, "tasks"),
-        events_dir=_safe_child(logs_ledger, "events"),
-        agent_logs_dir=_safe_child(logs_ledger, "agent-logs"),
-        active_task_path=_safe_child(
-            _safe_child(runtime_root, "checkouts", ledger_ref),
-            "active-task.yaml",
-        ),
-        repo_registry_path=_safe_child(data_ledger, "repos.json"),
-        task_index_path=_safe_child(indexes_ledger, "tasks.json"),
-        sidecar_index_path=_safe_child(indexes_ledger, "task_sidecars.json"),
-        active_locks_index_path=_safe_child(indexes_ledger, "active_locks.json"),
-        dependencies_index_path=_safe_child(indexes_ledger, "dependencies.json"),
-        introductions_index_path=_safe_child(indexes_ledger, "introductions.json"),
+        introductions_dir=_safe_child(data_root, "intros"),
+        releases_dir=_safe_child(data_root, "releases"),
+        tasks_dir=_safe_child(data_root, "tasks"),
+        events_dir=_safe_child(logs_root, "events"),
+        agent_logs_dir=_safe_child(logs_root, "agent-logs"),
+        active_task_path=_safe_child(runtime_root, "active-task.yaml"),
+        repo_registry_path=_safe_child(data_root, "repos.json"),
+        task_index_path=_safe_child(indexes_root, "tasks.json"),
+        sidecar_index_path=_safe_child(indexes_root, "task_sidecars.json"),
+        active_locks_index_path=_safe_child(indexes_root, "active_locks.json"),
+        dependencies_index_path=_safe_child(indexes_root, "dependencies.json"),
+        introductions_index_path=_safe_child(indexes_root, "introductions.json"),
     )
-
-
-def paths_for_ledger_ref(
-    context: TaskledgerProjectContext, ledger_ref: str
-) -> TaskledgerPaths:
-    """Build canonical mount paths for any physical ledger namespace."""
-    paths = context.paths
-    return _paths_for_mounts(
-        context.project_root,
-        context.config_path,
-        paths.data_root,
-        paths.runtime_root,
-        paths.logs_root,
-        paths.indexes_root,
-        ledger_ref,
-    )
-
-
-def _load_toml(path: Path) -> dict[str, object]:
-    try:
-        value = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise LaunchError(f"Unable to read Ledger configuration {path}: {exc}") from exc
-    if not isinstance(value, dict):
-        raise LaunchError(f"Ledger configuration {path} must contain a TOML table.")
-    return cast(dict[str, object], value)
 
 
 def _validate_registration(layout: Any) -> None:
@@ -280,7 +224,7 @@ def _context_from_layout(
     runtime_root = runtime_mount.path if runtime_mount is not None else data_root
     logs_root = logs_mount.path if logs_mount is not None else data_root
     indexes_root = layout.mounts[INDEX_MOUNT].path
-    ledger = _load_state(data_root / "state.toml")
+
     paths = _paths_for_mounts(
         layout.project_root,
         config_path,
@@ -288,7 +232,6 @@ def _context_from_layout(
         runtime_root,
         logs_root,
         indexes_root,
-        ledger.ref,
     )
     if require_initialized:
         if not data_root.exists() or not paths.storage_meta_path.exists():
@@ -318,7 +261,6 @@ def _context_from_layout(
         project_name=loaded.manifest.project_name or layout.project_root.name,
         config_path=config_path,
         config=config,
-        ledger_state=ledger,
         paths=paths,
         initialization=init_state,
         layout=layout,
@@ -403,42 +345,15 @@ def require_mutable_project_context(start: Path) -> TaskledgerProjectContext:
     return context
 
 
-def _load_state(path: Path) -> LedgerConfig:
-    if not path.exists():
-        return LedgerConfig()
-    document = _load_toml(path)
-    try:
-        schema_version = document.get("schema_version", 1)
-        if schema_version != 2:
-            raise LaunchError(
-                f"Canonical ledger state {path} must use schema_version = 2."
-            )
-        if "ledger_next_task_number" in document:
-            raise LaunchError(
-                "Canonical ledger state contains forbidden ledger_next_task_number; "
-                "run taskledger migrate."
-            )
-        return LedgerConfig(
-            ref=str(document.get("ledger_ref", "main")),
-            parent_ref=(str(document.get("ledger_parent_ref")) or None),
-            branch_guard=cast(
-                Literal["off", "warn", "error"],
-                str(document.get("ledger_branch_guard", "off")),
-            ),
-        )
-    except (TypeError, ValueError) as exc:
-        raise LaunchError(f"Invalid canonical ledger state {path}: {exc}") from exc
-
-
 def resolve_project_paths(workspace_root: Path) -> ProjectPaths:
     context = load_project_context(workspace_root, require_initialized=False)
     return ProjectPaths(
         workspace_root=context.project_root,
-        project_dir=context.paths.ledger_data_dir,
+        project_dir=context.paths.data_root,
         taskledger_dir=context.paths.data_root,
         config_path=context.config_path,
         releases_dir=context.paths.releases_dir,
-        repos_dir=context.paths.ledger_data_dir,
+        repos_dir=context.paths.data_root,
         repo_index_path=context.paths.repo_registry_path,
     )
 

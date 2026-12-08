@@ -181,7 +181,7 @@ def _shadowed_migrated_allocation(
     assert isinstance(created_at, str)
     migrated_uuid = deterministic_legacy_task_uuid(
         project_uuid=project_uuid,
-        ledger_ref=paths.ledger_ref,
+        ledger_ref="main",
         legacy_task_id=legacy_task_id,
         created_at=created_at,
     )
@@ -206,13 +206,7 @@ def _write_ambiguous_runtime_lock(
     expires_at: str,
     request: pytest.FixtureRequest,
 ) -> Path:
-    lock_path = (
-        paths.runtime_root
-        / "checkouts"
-        / paths.ledger_ref
-        / "locks"
-        / f"{task_id}.yaml"
-    )
+    lock_path = paths.runtime_root / "locks" / f"{task_id}.yaml"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     previous_test_lock = lock_path.parent / "task-0012.yaml"
     if previous_test_lock.exists():
@@ -269,7 +263,7 @@ def _shadowed_migrated_allocation_batch(
         assert isinstance(created_at, str)
         migrated_uuid = deterministic_legacy_task_uuid(
             project_uuid=project_uuid,
-            ledger_ref=paths.ledger_ref,
+            ledger_ref="main",
             legacy_task_id=task_id,
             created_at=created_at,
         )
@@ -303,7 +297,7 @@ def _two_conflict_tombstone_reconciliation_fixture(
     correlated_uuid_claim: bool = False,
 ) -> tuple[Path, object]:
     workspace = _workspace(tmp_path)
-    paths = resolve_taskledger_paths(workspace)
+    paths = replace(resolve_taskledger_paths(workspace), source_ledger_ref="main")
     project_uuid = load_project_uuid(
         workspace / ".ledger" / "taskledger" / "config.toml"
     )
@@ -328,7 +322,7 @@ def _two_conflict_tombstone_reconciliation_fixture(
         assert isinstance(created_at, str)
         migrated_uuid = deterministic_legacy_task_uuid(
             project_uuid=project_uuid,
-            ledger_ref=paths.ledger_ref,
+            ledger_ref="main",
             legacy_task_id=legacy_id,
             created_at=created_at,
         )
@@ -417,7 +411,7 @@ def test_identity_conflict_inspection_groups_all_sources_and_shares_mutation_loc
         assert isinstance(created_at, str)
         migrated_uuid = deterministic_legacy_task_uuid(
             project_uuid=project_uuid,
-            ledger_ref=paths.ledger_ref,
+            ledger_ref="main",
             legacy_task_id=legacy_id,
             created_at=created_at,
         )

@@ -11,7 +11,6 @@ from taskledger.storage.task_store import resolve_taskledger_paths
 
 
 def inspect_locks(workspace_root: Path) -> dict[str, object]:
-
     errors: list[str] = []
     diagnostics: list[dict[str, object]] = []
     try:

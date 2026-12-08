@@ -15,8 +15,6 @@ class LockPathSet(Protocol):
     def runtime_root(self) -> Path: ...
 
     @property
-    def ledger_ref(self) -> str: ...
-
     @property
     def tasks_dir(self) -> Path: ...
 
@@ -29,9 +27,7 @@ class LockRecordRead:
 
 
 def read_lock_records(paths: LockPathSet) -> tuple[LockRecordRead, ...]:
-    lock_paths = list(
-        (paths.runtime_root / "checkouts" / paths.ledger_ref / "locks").glob("*.yaml")
-    )
+    lock_paths = list((paths.runtime_root / "locks").glob("*.yaml"))
     lock_paths.extend(paths.tasks_dir.glob("*/lock.yaml"))
     records: list[LockRecordRead] = []
     for lock_path in sorted(lock_paths):
@@ -134,7 +130,7 @@ def load_lock_records_from_paths(paths: TaskledgerStoragePaths) -> list[TaskLock
     )
 
     locks: list[TaskLock] = []
-    lock_dir = paths.runtime_root / "checkouts" / paths.ledger_ref / "locks"
+    lock_dir = paths.runtime_root / "locks"
     lock_paths = list(lock_dir.glob("*.yaml"))
     # Read bundle-local locks during the compatibility window.
     lock_paths.extend(paths.tasks_dir.glob("*/lock.yaml"))

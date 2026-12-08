@@ -68,8 +68,7 @@ class TestEmptyLedger:
         result = _tree(tmp_path)
         assert result.exit_code == 0, result.output
         assert "TASKLEDGER TREE" in result.output
-        assert "ledger main" in result.output
-        assert "(current)" in result.output
+        assert "Project tasks=0" in result.output
         assert "(no tasks)" in result.output
 
     def test_json_payload_structure(self, tmp_path: Path) -> None:
@@ -77,16 +76,13 @@ class TestEmptyLedger:
         data = _json_tree(tmp_path)
         payload = data["result"]
         assert payload["kind"] == "taskledger_tree"
-        assert payload["scope"] == "current_ledger"
-        ledgers = payload["ledgers"]
-        assert len(ledgers) == 1
-        ledger = ledgers[0]
-        assert ledger["ref"] == "main"
-        assert ledger["is_current"] is True
-        assert ledger["task_count"] == 0
-        assert ledger["tasks"] == []
-        assert ledger["orphaned_children"] == []
-        assert ledger["active_task_id"] is None
+        payload = data["result"]
+        assert payload["kind"] == "taskledger_tree"
+        assert payload["scope"] == "project"
+        assert payload["task_count"] == 0
+        assert payload["tasks"] == []
+        assert payload["orphaned_children"] == []
+        assert payload["active_task_id"] is None
 
     def test_json_envelope_ok(self, tmp_path: Path) -> None:
         _init(tmp_path)
@@ -125,7 +121,7 @@ class TestCurrentLedgerTasks:
         _activate(tmp_path, "second")
 
         data = _json_tree(tmp_path)
-        tasks = data["result"]["ledgers"][0]["tasks"]
+        tasks = data["result"]["tasks"]
         assert len(tasks) == 2
         assert tasks[0]["is_active"] is False
         assert tasks[1]["is_active"] is True
@@ -228,7 +224,7 @@ class TestFollowUpNesting:
         assert result.exit_code == 0, result.output
 
         data = _json_tree(tmp_path)
-        tasks = data["result"]["ledgers"][0]["tasks"]
+        tasks = data["result"]["tasks"]
         parent = tasks[0]
         assert parent["id"] == "task-0001"
         assert len(parent["children"]) == 1
@@ -269,7 +265,7 @@ class TestTaskSubtree:
         data = _json_tree(tmp_path, "--task", "alpha")
         payload = data["result"]
         assert payload["scope"] == "task_subtree"
-        tasks = payload["ledgers"][0]["tasks"]
+        tasks = payload["tasks"]
         assert len(tasks) == 1
         assert tasks[0]["slug"] == "alpha"
 
@@ -312,7 +308,7 @@ class TestTaskSubtree:
 
         # Subtree of parent should include child
         data = _json_tree(tmp_path, "--task", "parent")
-        tasks = data["result"]["ledgers"][0]["tasks"]
+        tasks = data["result"]["tasks"]
         assert len(tasks) == 1
         assert tasks[0]["id"] == "task-0001"
         assert len(tasks[0]["children"]) == 1
@@ -336,7 +332,7 @@ class TestDetails:
         assert result.exit_code == 0, result.output
 
         data = _json_tree(tmp_path, "--details")
-        tasks = data["result"]["ledgers"][0]["tasks"]
+        tasks = data["result"]["tasks"]
         assert len(tasks) == 1
         counts = tasks[0]["counts"]
         assert counts is not None
@@ -362,62 +358,21 @@ class TestDetails:
         _create_task(tmp_path, "Simple task", slug="simple")
 
         data = _json_tree(tmp_path)
-        tasks = data["result"]["ledgers"][0]["tasks"]
+        tasks = data["result"]["tasks"]
         assert tasks[0]["counts"] is None
 
 
 # ---------------------------------------------------------------------------
-# 9.6 All ledgers
+# ---------------------------------------------------------------------------
+# 9.6 Project-scoped behavior
 # ---------------------------------------------------------------------------
 
 
-class TestAllLedgers:
-    # specmason: req=REQ-0069 ac=AC-0773
-    def test_all_ledgers_shows_multiple(self, tmp_path: Path) -> None:
+class TestProjectScope:
+    def test_all_ledgers_option_is_removed(self, tmp_path: Path) -> None:
         _init(tmp_path)
-        _create_task(tmp_path, "Main task", slug="main-task")
-
-        # Fork to feature-a
-        result = runner.invoke(
-            app, ["--root", str(tmp_path), "ledger", "fork", "feature-a"]
-        )
-        assert result.exit_code == 0, result.output
-
-        # Create a task in feature-a
-        _create_task(tmp_path, "Feature task", slug="feature-task")
-
-        data = _json_tree(tmp_path, "--all-ledgers")
-        payload = data["result"]
-        assert payload["scope"] == "all_ledgers"
-        ledgers = payload["ledgers"]
-        assert len(ledgers) == 2
-        refs = [ledger["ref"] for ledger in ledgers]
-        assert "main" in refs
-        assert "feature-a" in refs
-        # Exactly one is current
-        current = [ledger for ledger in ledgers if ledger["is_current"]]
-        assert len(current) == 1
-
-    # specmason: req=REQ-0069 ac=AC-0772
-    def test_all_ledgers_does_not_mutate_config(self, tmp_path: Path) -> None:
-        _init(tmp_path)
-        _create_task(tmp_path, "Main task", slug="main-task")
-        result = runner.invoke(
-            app, ["--root", str(tmp_path), "ledger", "fork", "feature-a"]
-        )
-        assert result.exit_code == 0, result.output
-
-        # Read config before
-        config_before = (
-            tmp_path / ".ledger" / "taskledger" / "config.toml"
-        ).read_text()
-
-        # Run tree --all-ledgers
-        _tree(tmp_path, "--all-ledgers")
-
-        # Config should be unchanged
-        config_after = (tmp_path / ".ledger" / "taskledger" / "config.toml").read_text()
-        assert config_before == config_after
+        result = _tree(tmp_path, "--all-ledgers")
+        assert result.exit_code != 0
 
 
 class TestReleaseRendering:
@@ -462,58 +417,10 @@ class TestReleaseRendering:
         assert "0.1.0 -> task-0001" in result.output
 
         data = _json_tree(tmp_path)
-        ledger = data["result"]["ledgers"][0]
-        assert ledger["release_count"] == 1
-        assert ledger["releases"][0]["version"] == "0.1.0"
-        assert ledger["releases"][0]["boundary_task_id"] == "task-0001"
-
-    # specmason: req=REQ-0069 ac=AC-0774
-    def test_all_ledgers_uses_each_ledger_release_records(self, tmp_path: Path) -> None:
-        _init(tmp_path)
-        result = runner.invoke(
-            app,
-            [
-                "--root",
-                str(tmp_path),
-                "task",
-                "record",
-                "Main done",
-                "--slug",
-                "main-done",
-                "--description",
-                "done",
-                "--allow-empty-record",
-                "--reason",
-                "test",
-            ],
-        )
-        assert result.exit_code == 0, result.output
-        result = runner.invoke(
-            app,
-            [
-                "--root",
-                str(tmp_path),
-                "release",
-                "tag",
-                "0.1.0",
-                "--at-task",
-                "main-done",
-            ],
-        )
-        assert result.exit_code == 0, result.output
-        result = runner.invoke(
-            app, ["--root", str(tmp_path), "ledger", "fork", "feature-a"]
-        )
-        assert result.exit_code == 0, result.output
-
-        data = _json_tree(tmp_path, "--all-ledgers")
-        ledgers = {ledger["ref"]: ledger for ledger in data["result"]["ledgers"]}
-        assert ledgers["main"]["releases"][0]["version"] == "0.1.0"
-        assert ledgers["feature-a"]["releases"] == []
-
-        result = _tree(tmp_path, "--all-ledgers")
-        assert result.exit_code == 0, result.output
-        assert result.output.count("0.1.0 -> task-0001") == 1
+        project = data["result"]
+        assert project["release_count"] == 1
+        assert project["releases"][0]["version"] == "0.1.0"
+        assert project["releases"][0]["boundary_task_id"] == "task-0001"
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +497,7 @@ class TestRecordedTaskType:
         assert result.exit_code == 0, result.output
 
         data = _json_tree(tmp_path)
-        tasks = data["result"]["ledgers"][0]["tasks"]
+        tasks = data["result"]["tasks"]
         assert len(tasks) == 1
         assert tasks[0]["task_type"] == "recorded"
 

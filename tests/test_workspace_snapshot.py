@@ -145,14 +145,17 @@ def test_workspace_content_snapshot_never_hashes_its_own_manifest(
     assert not any(path.endswith(manifest.name) for path in paths)
 
 
-def test_snapshot_manifests_are_stored_outside_the_source_repository(
+def test_snapshot_manifests_are_project_scoped_outside_the_source_repository(
     tmp_path: Path,
 ) -> None:
+    from taskledger.services.task_lifecycle import create_task
+
     _init_git(tmp_path)
     context, _ = init_canonical_project_state(tmp_path, data_storage="project")
+    task = create_task(tmp_path, title="Snapshot task", description="", slug="snapshot")
     manifest_ref = (
-        "runtime/checkouts/main/workspace-snapshots/"
-        "task-0004/run-0002.workspace-snapshot.json"
+        f"runtime/workspace-snapshots/{task.task_uuid}/"
+        "run-0002.workspace-snapshot.json"
     )
     snapshot = WorkspaceContentSnapshot(
         git_commit="HEAD",
@@ -174,12 +177,17 @@ def test_snapshot_manifests_are_stored_outside_the_source_repository(
     )
 
     saved_ref = save_workspace_snapshot_manifest(
-        tmp_path, "task-0004", "run-0002", snapshot
+        tmp_path, task.id, "run-0002", snapshot
     )
-    assert saved_ref == manifest_ref
+    expected_ref = (
+        f"runtime/workspace-snapshots/{task.task_uuid}/run-0002.workspace-snapshot.json"
+    )
+    assert saved_ref == expected_ref
     assert (
-        context.paths.runtime_root / "checkouts/main/workspace-snapshots/task-0004/"
-        "run-0002.workspace-snapshot.json"
+        context.paths.runtime_root
+        / "workspace-snapshots"
+        / str(task.task_uuid)
+        / "run-0002.workspace-snapshot.json"
     ).is_file()
 
 
@@ -312,7 +320,10 @@ def test_project_local_snapshot_manifest_path_is_resolved_and_excluded(
 ) -> None:
     _init_git(tmp_path)
     context, _ = init_canonical_project_state(tmp_path, data_storage="project")
-    output = workspace_snapshot_manifest_path(tmp_path, "task-0001", "run-0001")
+    from taskledger.services.task_lifecycle import create_task
+
+    task = create_task(tmp_path, title="Snapshot", description="", slug="snapshot")
+    output = workspace_snapshot_manifest_path(tmp_path, task.id, "run-0001")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("old\n", encoding="utf-8")
     (tmp_path / "tracked.txt").write_text("changed\n", encoding="utf-8")

@@ -136,13 +136,9 @@ def tree_command(
     task_ref: Annotated[
         str | None,
         typer.Option(
-            "--task", help="Render one task subtree instead of the full ledger."
+            "--task", help="Render one task subtree instead of the full project."
         ),
     ] = None,
-    all_ledgers: Annotated[
-        bool,
-        typer.Option("--all-ledgers", help="Include every local ledger namespace."),
-    ] = False,
     details: Annotated[
         bool,
         typer.Option("--details", help="Show compact per-task counts."),
@@ -164,7 +160,6 @@ def tree_command(
         payload = project_tree(
             state.cwd,
             task_ref=task_ref,
-            include_all_ledgers=all_ledgers,
             details=details,
             include_archived=include_archived,
         )
@@ -194,7 +189,7 @@ def _status_human(payload: dict[str, Any]) -> str:
         return "\n".join(lines)
     workspace = payload.get("workspace_root", "?")
     config_path = payload.get("config_path", "?")
-    ledger_ref = payload.get("ledger_ref", "?")
+
     project_uuid = payload.get("project_uuid")
     project_name = payload.get("project_name")
     active_task = payload.get("active_task")
@@ -209,7 +204,6 @@ def _status_human(payload: dict[str, Any]) -> str:
             lines.append(f"Project: {project_name}")
     elif isinstance(project_uuid, str) and project_uuid.strip():
         lines.append(f"Project UUID: {project_uuid}")
-    lines.append(f"Ledger: {ledger_ref}")
     if isinstance(active_task, dict):
         task_id = active_task.get("task_id", "?")
         slug = active_task.get("slug", "?")

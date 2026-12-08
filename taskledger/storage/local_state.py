@@ -163,7 +163,7 @@ def ensure_local_state_for_mutation(
 
         paths = context.paths
         for directory in (
-            paths.runtime_root / "checkouts" / paths.ledger_ref,
+            paths.runtime_root,
             paths.events_dir,
             paths.agent_logs_dir,
         ):

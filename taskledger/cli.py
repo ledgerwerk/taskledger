@@ -35,7 +35,6 @@ from taskledger.cli_handoff import register_handoff_commands
 from taskledger.cli_help import register_help_command
 from taskledger.cli_implement import register_implement_commands
 from taskledger.cli_intro import register_intro_commands
-from taskledger.cli_ledger import ledger_app
 from taskledger.cli_link import register_link_commands
 from taskledger.cli_lock import register_lock_commands
 from taskledger.cli_maintenance import app as maintenance_app
@@ -134,7 +133,6 @@ app.add_typer(maintenance_app, name="maintenance")
 app.add_typer(runtime_app, name="runtime")
 app.add_typer(actors_app, name="actor")
 app.add_typer(harness_app, name="harness")
-app.add_typer(ledger_app, name="ledger")
 app.add_typer(pipeline_app, name="pipeline")
 app.add_typer(review_app, name="review")
 app.add_typer(config_app, name="config")

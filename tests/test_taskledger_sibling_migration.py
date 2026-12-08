@@ -13,7 +13,7 @@ LEGACY_UUID = "bf999c8f-4e9e-46d6-9275-892c24d19f85"
 
 
 def _manifest_without_taskledger() -> str:
-    return f'''schema_version = 3
+    return f"""schema_version = 3
 
 [project]
 uuid = "{CANONICAL_UUID}"
@@ -24,7 +24,7 @@ storage = "project"
 
 [ledgers.releaseledger.mounts.indexes]
 storage = "cache"
-'''
+"""
 
 
 def _legacy_source(path: Path, *, task_text: str = "legacy") -> None:

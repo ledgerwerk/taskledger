@@ -86,7 +86,7 @@ class CodeChangeRecord:
 @dataclass(slots=True, frozen=True)
 class AgentCommandLogRecord:
     log_id: str
-    ledger_ref: str
+    ledger_ref: str | None
     started_at: str
     finished_at: str
     duration_ms: int
@@ -190,7 +190,7 @@ class AgentCommandLogRecord:
             raise LaunchError("Missing or invalid 'command_line' value.")
         return cls(
             log_id=_string_value(data, "log_id"),
-            ledger_ref=_string_value(data, "ledger_ref"),
+            ledger_ref=_optional_string(data.get("ledger_ref")),
             started_at=_string_value(data, "started_at"),
             finished_at=_string_value(data, "finished_at"),
             duration_ms=_int_value(data, "duration_ms"),

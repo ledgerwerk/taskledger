@@ -79,7 +79,7 @@ class TaskLock:
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> TaskLock:
         _require_contract(data, expected_object_type="lock")
-        stage = _lock_stage_from_data(data)
+        stage = cast(ActiveTaskStatusStage, _lock_stage_from_data(data))
         if stage not in {"planning", "implementing", "validating"}:
             raise LaunchError(f"Unsupported lock stage: {stage}")
 

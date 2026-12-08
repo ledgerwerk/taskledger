@@ -49,39 +49,12 @@ def _lock(
 
 
 def _make_taskledger_paths(workspace: Path) -> TaskledgerStoragePaths:
-    """Build paths without walking parent directories."""
-    ledger_dir = workspace / ".taskledger" / "ledgers" / "main"
-    indexes_dir = ledger_dir / "indexes"
-    for d in (
-        ledger_dir,
-        ledger_dir / "tasks",
-        ledger_dir / "events",
-        indexes_dir,
-    ):
-        d.mkdir(parents=True, exist_ok=True)
-    return TaskledgerStoragePaths(
-        workspace_root=workspace,
-        taskledger_root=workspace / ".taskledger",
-        runtime_root=workspace / ".taskledger",
-        ledger_ref="main",
-        ledger_dir=ledger_dir,
-        project_dir=ledger_dir,
-        introductions_dir=ledger_dir / "intros",
-        releases_dir=ledger_dir / "releases",
-        tasks_dir=ledger_dir / "tasks",
-        plans_dir=ledger_dir / "plans",
-        questions_dir=ledger_dir / "questions",
-        runs_dir=ledger_dir / "runs",
-        changes_dir=ledger_dir / "changes",
-        events_dir=ledger_dir / "events",
-        indexes_dir=indexes_dir,
-        active_task_path=ledger_dir / "active-task.yaml",
-        actor_path=workspace / ".taskledger" / "actor.yaml",
-        harness_path=workspace / ".taskledger" / "harness.yaml",
-        active_locks_index_path=indexes_dir / "active_locks.json",
-        dependencies_index_path=indexes_dir / "dependencies.json",
-        introductions_index_path=indexes_dir / "introductions.json",
-    )
+    """Build project-scoped paths without parent-directory discovery."""
+    from taskledger.storage.init import init_canonical_project_state
+    from taskledger.storage.task_store import resolve_taskledger_paths
+
+    init_canonical_project_state(workspace, data_storage="project")
+    return resolve_taskledger_paths(workspace)
 
 
 def _setup_project(tmp_path: Path) -> TaskledgerStoragePaths:

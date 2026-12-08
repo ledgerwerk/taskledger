@@ -943,7 +943,7 @@ def _replacement_tombstone_identity(
         raise LaunchError("Task tombstone recovery requires the project UUID.")
     task_uuid = deterministic_legacy_task_uuid(
         project_uuid=paths.project_uuid,
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref or "project",
         legacy_task_id=source_id,
         created_at=created_at,
     )

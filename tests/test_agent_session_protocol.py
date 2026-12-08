@@ -516,9 +516,9 @@ def test_plan_command_no_change_records(
     )
     payload = _json(result)
     assert result.exit_code == 0
-    assert payload["result"]["change"] is None, (
-        "plan command should not create change records"
-    )
+    assert (
+        payload["result"]["change"] is None
+    ), "plan command should not create change records"
 
     view_result = runner.invoke(
         app,
@@ -533,9 +533,9 @@ def test_plan_command_no_change_records(
     )
     view_payload = _json(view_result)
     task_data = view_payload["result"]["task"]
-    assert len(task_data.get("code_change_log", [])) == 0, (
-        "plan command should not add to code_change_log"
-    )
+    assert (
+        len(task_data.get("code_change_log", [])) == 0
+    ), "plan command should not add to code_change_log"
 
 
 # specmason: req=REQ-0005 ac=AC-0075

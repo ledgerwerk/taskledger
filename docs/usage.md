@@ -68,25 +68,19 @@ registrations and the legacy source remain in place by default. Metadata-only ta
 are backed up and replaced atomically; authoritative split-brain targets are blocked.
 Do not create bindings or copy task directories manually.
 
-## Branch-scoped ledger work
+## Project-scoped storage
 
-Canonical projects may optionally isolate task history by ledger ref. These
-commands create and select namespaces across Ledgercore-resolved mounts; they
-are not required for the normal task workflow:
+Taskledger stores one active task namespace per project. Git branches, worktrees,
+and checkout-local paths do not select separate task histories. Existing layout-6
+projects must use the reviewed migration flow:
 
 ```bash
-git checkout -b feature-a
-taskledger ledger fork feature-a
-git add .ledger/taskledger/config.toml
+taskledger migrate plan
+taskledger migrate apply --plan-id PLAN_ID
 ```
 
-When Git restores the parent branch's `.ledger/taskledger/config.toml`, commands
-use the parent ledger again. Duplicate logical task IDs across ledgers are
-expected. Use `taskledger ledger switch REF` to select an existing namespace or
-`taskledger ledger adopt --from REF TASK_REF` to copy a task into the current
-ledger. Legacy root `taskledger.toml` pointers and `.taskledger/` directories are
-migration inputs only.
-
+Source ledger refs are retained as migration provenance, not runtime selectors.
+Legacy namespace recovery is available only through explicit migration commands.
 Task-first workflow
 \-------------------
 

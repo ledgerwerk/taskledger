@@ -93,7 +93,7 @@ def test_break_lock_writes_audit_file_and_repair_event(tmp_path: Path) -> None:
     assert audit_path_ref.startswith("tasks/")
     assert "/audit/broken-lock-" in audit_path_ref
 
-    project_dir = _data_root(tmp_path) / "ledgers" / "main"
+    project_dir = _data_root(tmp_path)
     audit_path = project_dir / payload["result"]["audit_path"]
     audit_payload = yaml.safe_load(audit_path.read_text(encoding="utf-8"))
     assert audit_payload["broken_reason"] == "recover stale planning lock"
@@ -101,9 +101,7 @@ def test_break_lock_writes_audit_file_and_repair_event(tmp_path: Path) -> None:
 
     events = [
         json.loads(line)
-        for path in sorted(
-            (_logs_root(tmp_path) / "ledgers" / "main" / "events").glob("*.ndjson")
-        )
+        for path in sorted((_logs_root(tmp_path) / "events").glob("**/*.ndjson"))
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]

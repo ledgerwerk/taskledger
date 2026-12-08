@@ -42,10 +42,8 @@ def test_custom_ledger_code_derives_refs(tmp_path: Path) -> None:
     workspace = _init_project(tmp_path)
     config_path = workspace / ".ledger" / "taskledger" / "config.toml"
     config_path.write_text(
-        config_path.read_text(encoding="utf-8").replace(
-            "[ledger]\ncode = 'tl'\nname = 'taskledger'\n",
-            "[ledger]\ncode = 'xx'\nname = 'taskledger'\n",
-        ),
+        config_path.read_text(encoding="utf-8")
+        + "\n[ledger]\ncode = 'xx'\nname = 'taskledger'\n",
         encoding="utf-8",
     )
     assert global_ref_for_local_id(workspace, "task-0001") == "xx:task-0001"

@@ -425,7 +425,7 @@ def _plan_legacy_conflict_action(
         replacement_task_uuid = str(
             deterministic_legacy_task_uuid(
                 project_uuid=paths.project_uuid,
-                ledger_ref=paths.ledger_ref,
+                ledger_ref=paths.source_ledger_ref or "project",
                 legacy_task_id=source_id,
                 created_at=replacement_created_at,
             )

@@ -89,7 +89,6 @@ def _editable_front_matter(plan: PlanRecord) -> dict[str, object]:
 
 
 def _todo_payload(todo: object) -> dict[str, object]:
-
     if not isinstance(todo, TaskTodo):
         raise TypeError("todo must be TaskTodo")
     payload: dict[str, object] = {

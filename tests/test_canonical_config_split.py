@@ -2,9 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
-from taskledger.errors import LaunchError
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.project_config import load_canonical_project_config
 
@@ -23,12 +20,17 @@ def test_canonical_config_is_version_three_without_topology_state(
     assert load_canonical_project_config(config)
 
 
-def test_canonical_parser_rejects_legacy_state_fields(tmp_path: Path) -> None:
+def test_canonical_parser_tolerates_legacy_migration_fields_without_runtime_state(
+    tmp_path: Path,
+) -> None:
     config = tmp_path / "config.toml"
     config.write_text(
         'config_version = 3\nledger_ref = "main"\n'
         '[ledger]\ncode = "tl"\nname = "taskledger"\n',
         encoding="utf-8",
     )
-    with pytest.raises(LaunchError, match="forbidden|legacy fields|Unsupported"):
-        load_canonical_project_config(config)
+
+    parsed = load_canonical_project_config(config)
+
+    assert not hasattr(parsed, "ledger_ref")
+    assert not hasattr(parsed, "ledger")

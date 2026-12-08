@@ -146,7 +146,6 @@ def project_status_summary(
             else None,
             "taskledger_dir": str(probe.project_root / ".ledger" / "taskledger"),
             "project_dir": None,
-            "ledger_ref": None,
             "project_uuid": None,
             "project_name": None,
             "counts": {},
@@ -170,7 +169,6 @@ def project_status_summary(
         "config_path": str(paths.config_path),
         "taskledger_dir": str(paths.taskledger_dir),
         "project_dir": str(paths.project_dir),
-        "ledger_ref": identity["ledger_ref"],
         "project_uuid": identity["project_uuid"],
         "project_name": identity["project_name"],
         "counts": _project_counts_fast(workspace_root),
@@ -192,7 +190,6 @@ def project_status(workspace_root: Path) -> dict[str, object]:
         "config_path": str(paths.config_path),
         "taskledger_dir": str(paths.taskledger_dir),
         "project_dir": str(paths.project_dir),
-        "ledger_ref": identity["ledger_ref"],
         "project_uuid": identity["project_uuid"],
         "project_name": identity["project_name"],
         "counts": _project_counts(workspace_root),
@@ -284,7 +281,6 @@ def project_tree(
     workspace_root: Path,
     *,
     task_ref: str | None = None,
-    include_all_ledgers: bool = False,
     details: bool = False,
     include_archived: bool = False,
 ) -> dict[str, Any]:
@@ -292,7 +288,6 @@ def project_tree(
         workspace_root,
         TreeOptions(
             task_ref=task_ref,
-            include_all_ledgers=include_all_ledgers,
             details=details,
             include_archived=include_archived,
         ),
@@ -372,7 +367,6 @@ def _project_identity(workspace_root: Path) -> dict[str, object]:
 
     context = load_project_context(workspace_root)
     return {
-        "ledger_ref": context.ledger_state.ref,
         "project_uuid": context.project_uuid,
         "project_name": context.project_name,
     }

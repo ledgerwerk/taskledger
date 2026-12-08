@@ -158,20 +158,17 @@ If any `taskledger ...` command fails with a Python traceback before taskledger 
    - task-resource commands: `taskledger task show TASK_REF`, `taskledger task cancel TASK_REF --reason "..."`, `taskledger task uncancel TASK_REF --reason "..."`
    - workflow commands: `taskledger plan start --task TASK_REF`, `taskledger implement start --task TASK_REF`, `taskledger validate start --task TASK_REF`
 
-## Branch-scoped ledger protocol
+## Project-scoped storage protocol
 
-Ledger refs are optional namespaces for isolating task history. They are not
-required for normal task work.
+Taskledger stores one active task namespace per project. Git branches, worktrees,
+and checkout-local paths do not select separate task histories.
 
-- In canonical projects, `taskledger ledger fork REF` creates a namespace across
-  Ledgercore-resolved mounts and updates `.ledger/taskledger/config.toml`.
-- Commit that config change with the Git branch when the active ledger pointer
-  should follow the branch.
-- Use `taskledger ledger switch REF` to select an existing namespace, and
-  `taskledger ledger adopt --from REF TASK_REF` to copy a task into the current
-  ledger.
-- Legacy root `taskledger.toml` pointers and `.taskledger/` directories are
-  migration inputs only. Canonical runtime does not fall back to them.
+- Do not use `taskledger ledger` commands. That command group is removed.
+- Preserve layout-6 source refs only as migration provenance, never as runtime selectors.
+- For an existing layout-6 project, inspect `taskledger migrate plan`, review its
+  blockers and backup paths, then apply only with the reviewed `--plan-id`.
+- Use `taskledger migrate recover` only for explicit migration recovery; it is not
+  normal runtime namespace selection.
 
 ## Release boundary protocol
 
@@ -625,11 +622,6 @@ taskledger import ./taskledger-transfer.tar.gz --dry-run
 taskledger export --task task-0040
 taskledger export task-0040 -o ./task0040.tar.gz
 taskledger import ./task0040.tar.gz --id-policy renumber-on-conflict
-taskledger ledger status
-taskledger ledger fork feature-a
-taskledger ledger switch main
-taskledger ledger adopt --from feature-a task-0030
-taskledger ledger doctor
 taskledger storage where
 taskledger sync preflight
 taskledger sync status

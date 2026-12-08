@@ -10,7 +10,7 @@ from taskledger.api.project import init_project as init_project_api
 from taskledger.cli import app
 from taskledger.errors import LaunchError
 from taskledger.services.doctor import inspect_project
-from taskledger.storage.ledger_config import load_ledger_identity
+from taskledger.storage.ledger_identity import load_ledger_identity
 from taskledger.storage.meta import StorageMeta
 from taskledger.storage.project_config import (
     REMOVED_PROJECT_CONFIG_KEYS,
@@ -107,7 +107,7 @@ def test_public_api_init_with_external_taskledger_dir_uses_ledgercore_mount(
         workspace / ".ledger" / "taskledger" / "config.toml"
     )
     assert (data_root / "storage.yaml").exists()
-    assert (data_root / "ledgers" / "main" / "tasks").is_dir()
+    assert (data_root / "tasks").is_dir()
     assert tmp_path / "cloud" in data_root.parents
     assert not (workspace / ".taskledger").exists()
     assert not (workspace / "taskledger.toml").exists()
@@ -134,7 +134,7 @@ def test_task_create_uses_configured_external_storage(tmp_path: Path) -> None:
     )
 
     assert result.exit_code == 0, result.stdout
-    assert any((data_root / "ledgers" / "main" / "tasks").glob("*/task.md"))
+    assert any((data_root / "tasks").glob("*/task.md"))
     assert not (workspace / ".taskledger" / "tasks").exists()
 
 
@@ -628,7 +628,11 @@ def test_validate_project_config_rejects_invalid_ledger_code() -> None:
 
 def test_load_ledger_identity_defaults_when_table_missing(tmp_path: Path) -> None:
     config_path = tmp_path / "taskledger.toml"
-    config_path.write_text('config_version = 2\ntaskledger_dir = ".taskledger"\n')
+    config_path.write_text(
+        'config_version = 2\ntaskledger_dir = ".taskledger"\n'
+        'ledger_ref = "feature"\nledger_parent_ref = "main"\n'
+        'ledger_next_task_number = 99\nledger_branch_guard = "on"\n'
+    )
     identity = load_ledger_identity(config_path)
     assert identity.code == "tl"
     assert identity.name == "taskledger"

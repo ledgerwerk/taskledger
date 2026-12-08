@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 from taskledger.errors import LaunchError
@@ -58,7 +59,6 @@ def ensure_project_exists(workspace_root: Path) -> ProjectPaths:
         context.project_root,
         context.paths.data_root,
         config_path=context.config_path,
-        ledger_ref=context.ledger_state.ref,
     )
 
 
@@ -185,14 +185,16 @@ def init_canonical_project_state(
         raise
     paths = load_project_context(root, require_initialized=False).paths
     for directory in (
-        paths.ledger_data_dir,
+        paths.data_root,
         paths.introductions_dir,
         paths.releases_dir,
         paths.tasks_dir,
         paths.events_dir,
         paths.agent_logs_dir,
-        paths.runtime_root / "checkouts" / paths.ledger_ref,
-        paths.ledger_data_dir / "tombstones",
+        paths.runtime_root,
+        paths.runtime_root / "locks",
+        paths.runtime_root / "workspace-snapshots",
+        paths.data_root / "tombstones",
         paths.data_root / "migrations",
     ):
         if not directory.exists():
@@ -208,16 +210,6 @@ def init_canonical_project_state(
             StorageMeta(created_with_taskledger=version).to_dict(),
         )
         created.append(str(paths.storage_meta_path))
-    if not paths.state_path.exists():
-        atomic_write_text(
-            paths.state_path,
-            "schema_version = 2\n"
-            'ledger_ref = "main"\n'
-            'ledger_parent_ref = ""\n'
-            'ledger_branch_guard = "off"\n',
-        )
-        created.append(str(paths.state_path))
-    from dataclasses import replace
 
     from taskledger.storage.index_cache import ensure_indexes_cache_for_mutation
 

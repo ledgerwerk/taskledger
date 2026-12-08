@@ -3,9 +3,6 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-import pytest
-
-from taskledger.errors import LaunchError
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.project_context import load_project_context
 
@@ -28,12 +25,15 @@ def test_authoritative_and_cache_mounts_are_separate_and_lazy(tmp_path: Path) ->
     # assert not context.paths.indexes_root.exists()
 
 
-def test_malformed_ledger_reference_cannot_escape_mount(tmp_path: Path) -> None:
+def test_layout6_state_pointer_does_not_select_runtime_mount(tmp_path: Path) -> None:
     project, (context, _) = _init(tmp_path)
-    state = context.paths.state_path
+    state = context.paths.data_root / "state.toml"
     state.write_text('schema_version = 2\nledger_ref = "../escape"\n', encoding="utf-8")
-    with pytest.raises(LaunchError):
-        load_project_context(project)
+
+    reloaded = load_project_context(project)
+
+    assert reloaded.paths.data_root == context.paths.data_root
+    assert not (tmp_path / "escape").exists()
 
 
 def test_task_records_survive_cache_mount_deletion(tmp_path: Path) -> None:

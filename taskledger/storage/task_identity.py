@@ -296,7 +296,7 @@ def _inventory_from_sources(
         for task_id in missing_ids:
             task_uuid = deterministic_legacy_task_uuid(
                 project_uuid=project_uuid,
-                ledger_ref=paths.ledger_ref,
+                ledger_ref=paths.source_ledger_ref or "project",
                 legacy_task_id=task_id,
                 created_at=LEGACY_GAP_CREATED_AT,
             )
@@ -404,7 +404,7 @@ def _scan_task_directories(paths: TaskledgerStoragePaths) -> list[_IdentitySourc
             assert project_uuid is not None
             task_uuid = deterministic_legacy_task_uuid(
                 project_uuid=project_uuid,
-                ledger_ref=paths.ledger_ref,
+                ledger_ref=paths.source_ledger_ref or "project",
                 legacy_task_id=task_id,
                 created_at=source[1],
             )
@@ -563,7 +563,7 @@ def _legacy_tombstone_uuid(
         raise LaunchError(f"Legacy task tombstone {entry} has no created_at.")
     return deterministic_legacy_task_uuid(
         project_uuid=project_uuid,
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref or "project",
         legacy_task_id=task_id,
         created_at=created_at,
     )
@@ -744,7 +744,7 @@ def allocate_task_identity(
                     "Run `taskledger doctor schema` if migration does not converge.",
                 ],
                 details={
-                    "ledger_ref": paths.ledger_ref,
+                    "source_ledger_ref": paths.source_ledger_ref,
                     "tasks_dir": str(paths.tasks_dir),
                 },
             )
@@ -922,7 +922,7 @@ def _legacy_tombstone_conversion_plan(
             )
         task_uuid = deterministic_legacy_task_uuid(
             project_uuid=project_uuid,
-            ledger_ref=paths.ledger_ref,
+            ledger_ref=paths.source_ledger_ref or "project",
             legacy_task_id=task_id,
             created_at=created_at,
         )
@@ -985,7 +985,7 @@ def plan_legacy_tombstone_canonicalization(
         json.dumps(inventory_before, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     payload: dict[str, object] = {
-        "ledger_ref": paths.ledger_ref,
+        "source_ledger_ref": paths.source_ledger_ref,
         "recovery_kind": "legacy_tombstone_canonicalization",
         "proof_status": "proven",
         "apply_safe": bool(actions),

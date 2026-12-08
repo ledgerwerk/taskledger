@@ -80,7 +80,6 @@ def _render_legacy_storage_where(payload: dict[str, object]) -> str:
             f"Project: {payload.get('project_name')} "
             f"[{payload.get('project_uuid') or 'no UUID'}]"
         ),
-        f"Ledger: {payload.get('ledger_ref')}",
         f"Inside workspace: {payload.get('inside_workspace')}",
     ]
     git = payload.get("git")
@@ -174,7 +173,6 @@ def _render_storage_where(payload: dict[str, object]) -> str:
 
 
 def register_storage_commands(app: typer.Typer) -> None:
-
     @app.command("where")
     def where_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)

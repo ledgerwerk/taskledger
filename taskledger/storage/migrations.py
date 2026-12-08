@@ -23,6 +23,7 @@ from taskledger.storage.task_layout import (
 )
 
 Record = dict[str, Any]
+LAST_AUTOMATIC_LAYOUT_VERSION = 6
 MigrationFunc = Callable[[Path], None]
 RecordMigrationFunc = Callable[[Record], Record]
 
@@ -110,7 +111,27 @@ LAYOUT_MIGRATIONS: tuple[LayoutMigration, ...] = (
             workspace_root
         ),
     ),
+    LayoutMigration(
+        from_version=6,
+        to_version=7,
+        name="project-scoped-taskledger",
+        apply=lambda workspace_root: _require_reviewed_layout7_migration(
+            workspace_root
+        ),
+    ),
 )
+
+
+def _require_reviewed_layout7_migration(workspace_root: Path) -> None:
+    from taskledger.migrations.layout6_to_layout7 import plan_layout6_to_layout7
+
+    plan = plan_layout6_to_layout7(workspace_root)
+    raise LaunchError(
+        "Layout-6 to layout-7 migration requires an explicitly reviewed plan ID.",
+        code="TASKLEDGER_MIGRATION_PLAN_ID_REQUIRED",
+        details={"plan": plan},
+    )
+
 
 RECORD_MIGRATIONS: tuple[RecordMigration, ...] = ()
 
@@ -144,13 +165,18 @@ def inspect_storage_layout(workspace_root: Path) -> TaskDirectoryLayoutInspectio
 def _task_directory_recovery_context(
     workspace_root: Path, ledger_ref: str | None
 ) -> tuple[TaskledgerStoragePaths, int | None]:
+    from taskledger.migrations.layout6_branch_layout import (
+        discover_layout6_source_for_context,
+        taskledger_paths_for_layout6_ref,
+    )
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.project_context import load_project_context
-    from taskledger.storage.workspace_paths import taskledger_paths_for_ledger_ref
 
     context = load_project_context(workspace_root, require_initialized=False)
-    selected_ref = ledger_ref or context.paths.ledger_ref
-    paths = taskledger_paths_for_ledger_ref(context, selected_ref)
+    selected_ref = (
+        ledger_ref or discover_layout6_source_for_context(context).selected_ref
+    )
+    paths = taskledger_paths_for_layout6_ref(context, selected_ref)
     metadata = read_storage_meta(context.project_root)
     declared_version = metadata.storage_layout_version if metadata is not None else None
     return paths, declared_version
@@ -197,7 +223,7 @@ def plan_task_directory_recovery(
         return {
             "kind": "task_directory_recovery_plan",
             "status": "up_to_date" if inspection.is_current else "blocked",
-            "ledger_ref": paths.ledger_ref,
+            "ledger_ref": paths.source_ledger_ref,
             "apply_safe": False,
             "plan_id": None,
             "actions": [],
@@ -233,7 +259,9 @@ def write_task_directory_event_map_template(
     paths, _declared_version = _task_directory_recovery_context(
         workspace_root, ledger_ref
     )
-    plan = plan_task_directory_recovery(workspace_root, ledger_ref=paths.ledger_ref)
+    plan = plan_task_directory_recovery(
+        workspace_root, ledger_ref=paths.source_ledger_ref
+    )
     if plan.get("recovery_mode") != "completed_receipt_reallocation":
         raise LaunchError(
             "An event-map template requires completed-receipt mixed recovery.",
@@ -256,14 +284,14 @@ def write_task_directory_event_map_template(
             "Event-map templates must be written outside the selected ledger data."
         )
     contents = render_event_map_template(
-        paths.ledger_ref,
+        paths.source_ledger_ref or "project",
         [item for item in unresolved if isinstance(item, dict)],
         [item for item in groups if isinstance(item, dict)],
     )
     write_event_map_template(output_path, contents)
     return {
         "kind": "task_event_map_template",
-        "ledger_ref": paths.ledger_ref,
+        "ledger_ref": paths.source_ledger_ref,
         "plan_id": plan.get("plan_id"),
         "path": str(output_path),
         "event_ids": [
@@ -314,7 +342,7 @@ def recover_task_directory_layout(
     )
     plan = plan_task_directory_recovery(
         workspace_root,
-        ledger_ref=paths.ledger_ref,
+        ledger_ref=paths.source_ledger_ref,
         event_map=event_map,
         active_task=active_task,
         active_task_rebind_uuid=active_task_rebind_uuid,
@@ -379,7 +407,7 @@ def recover_task_directory_layout(
         )
     return {
         "kind": "task_directory_recovery",
-        "ledger_ref": paths.ledger_ref,
+        "ledger_ref": paths.source_ledger_ref,
         "action": action,
         "plan_id": plan_id,
         "reason": reason.strip(),
@@ -440,8 +468,16 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
             code="TASKLEDGER_STORAGE_MIGRATION_INCOMPLETE",
         )
     if meta.storage_layout_version != TASKLEDGER_STORAGE_LAYOUT_VERSION:
-        return reconcile_storage_layout(context.project_root).changed
-
+        raise LaunchError(
+            "TASKLEDGER_MIGRATION_REQUIRED: Storage layout migration must be reviewed "
+            "and applied explicitly with `taskledger migrate plan` and "
+            "`taskledger migrate apply`.",
+            code="TASKLEDGER_MIGRATION_REQUIRED",
+            details={
+                "storage_layout_version": meta.storage_layout_version,
+                "target_version": TASKLEDGER_STORAGE_LAYOUT_VERSION,
+            },
+        )
     from taskledger.storage.task_layout import inspect_ledger_task_directory_layout
     from taskledger.storage.workspace_paths import taskledger_paths_from_context
 
@@ -451,11 +487,12 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
     )
     if not before.repairable:
         raise LaunchError(
-            f"Taskledger storage layout for selected ledger {paths.ledger_ref!r} "
+            f"Taskledger storage layout for selected ledger "
+            f"{paths.source_ledger_ref!r} "
             "requires explicit recovery.",
             code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
             details={
-                "ledger_ref": paths.ledger_ref,
+                "ledger_ref": paths.source_ledger_ref,
                 "internal_layout": before.to_dict(),
             },
         )
@@ -469,11 +506,12 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
             or recovery_plan.get("apply_safe") is not True
         ):
             raise LaunchError(
-                f"Taskledger storage layout for selected ledger {paths.ledger_ref!r} "
+                f"Taskledger storage layout for selected ledger "
+                f"{paths.source_ledger_ref!r} "
                 "requires explicit recovery.",
                 code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
                 details={
-                    "ledger_ref": paths.ledger_ref,
+                    "ledger_ref": paths.source_ledger_ref,
                     "internal_layout": before.to_dict(),
                 },
             )
@@ -483,7 +521,7 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
                 "recovery.",
                 code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
                 details={
-                    "ledger_ref": paths.ledger_ref,
+                    "ledger_ref": paths.source_ledger_ref,
                     "plan_id": recovery_plan.get("plan_id"),
                     "internal_layout": before.to_dict(),
                 },
@@ -495,10 +533,11 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
         plan_id = recovery_plan.get("plan_id")
         if not isinstance(plan_id, str):
             raise LaunchError(
-                f"Taskledger storage layout for selected ledger {paths.ledger_ref!r} "
+                f"Taskledger storage layout for selected ledger "
+                f"{paths.source_ledger_ref!r} "
                 "has no valid recovery plan.",
                 code="TASKLEDGER_STORAGE_MIGRATION_RECOVERY_REQUIRED",
-                details={"ledger_ref": paths.ledger_ref},
+                details={"ledger_ref": paths.source_ledger_ref},
             )
         from taskledger.storage.mixed_layout_journal import (
             apply_mixed_layout_recovery,
@@ -527,10 +566,10 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
         )
         raise LaunchError(
             f"Storage layout reconciliation did not converge for selected ledger "
-            f"{paths.ledger_ref!r}.",
+            f"{paths.source_ledger_ref!r}.",
             code=code,
             details={
-                "ledger_ref": paths.ledger_ref,
+                "ledger_ref": paths.source_ledger_ref,
                 "internal_layout": after.to_dict(),
             },
         )
@@ -590,7 +629,9 @@ def reconcile_storage_layout(
 
     applied_names: list[str] = []
     repaired_drift = False
-    if declared_version < TASKLEDGER_STORAGE_LAYOUT_VERSION:
+    if declared_version == 6:
+        _require_reviewed_layout7_migration(workspace_root)
+    elif declared_version < LAST_AUTOMATIC_LAYOUT_VERSION:
         applied_names.extend(apply_layout_migrations(workspace_root, declared_version))
     elif not before.current:
         from taskledger.storage.task_directory_migration import (
@@ -692,17 +733,13 @@ def apply_layout_migrations(
     workspace_root: Path,
     current_version: int,
     dry_run: bool = False,
+    *,
+    target_version: int = LAST_AUTOMATIC_LAYOUT_VERSION,
 ) -> list[str]:
-    """Apply layout migrations from current_version
-    to TASKLEDGER_STORAGE_LAYOUT_VERSION.
-
-    Returns list of migration names that were applied (or would be applied in dry_run).
-    """
+    """Apply layout migrations up to the last automatic storage layout."""
     from taskledger.storage.meta import read_storage_meta
 
-    migrations = required_layout_migrations(
-        current_version, TASKLEDGER_STORAGE_LAYOUT_VERSION
-    )
+    migrations = required_layout_migrations(current_version, target_version)
     applied: list[str] = []
     for migration in migrations:
         if not dry_run:
@@ -729,9 +766,7 @@ def apply_layout_migrations(
                             code="TASKLEDGER_STORAGE_MIGRATION_INCOMPLETE",
                             details={"internal_layout": physical.to_dict()},
                         )
-            _write_migration_metadata(
-                workspace_root, meta, TASKLEDGER_STORAGE_LAYOUT_VERSION
-            )
+            _write_migration_metadata(workspace_root, meta, target_version)
     return applied
 
 

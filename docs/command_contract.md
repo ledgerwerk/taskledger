@@ -272,34 +272,26 @@ taskledger release list
 taskledger release show 0.4.1
 ```
 
-`release tag` writes a durable release record under the current ledger's
+`release tag` writes a durable release record under the project's
 `releases/` directory. Release boundaries must point to done tasks.
 Taskledger does not provide changelog entry, changelog context, or
 [docs/changelog.md](changelog.md) build commands; those belong to the separate `releaseledger`
 tool. Load both skills when cross-ledger release notes need task context.
 
-## Branch-scoped ledger commands
+## Project-scoped storage
 
-Canonical projects may optionally isolate task history by ledger ref. The
-commands operate across Ledgercore-resolved mounts and update the active ref in
-`.ledger/taskledger/config.toml`:
+Taskledger maintains one active task namespace per project. Git branches, worktrees,
+and checkout-local paths do not select separate task histories. Use the reviewed
+layout migration for existing layout-6 data:
 
 ```bash
-taskledger ledger status
-taskledger ledger list
-taskledger ledger fork feature-a
-taskledger ledger switch main
-taskledger ledger adopt --from feature-a task-0030
-taskledger ledger doctor
+taskledger migrate plan
+taskledger migrate apply --plan-id PLAN_ID
 ```
 
-`ledger fork` creates a namespace and selects it. `ledger switch` selects an
-existing namespace. `ledger adopt` copies a task from another namespace into the
-current ledger and renumbers on collision. These commands are optional and do
-not replace the normal task-first workflow. Legacy root `taskledger.toml`
-pointers and `.taskledger/` directories are migration inputs only.
-
-## Storage and sync helper commands
+The migration preserves source namespace references as provenance. They are not
+runtime selectors. Legacy namespace reconciliation remains available only through
+explicit migration recovery commands.
 
 Taskledger also exposes local storage discovery and sync helpers:
 
@@ -327,7 +319,7 @@ taskledger sync git hooks uninstall
 Rules:
 
 - `storage where` is read-only and reports the resolved workspace root,
-  config path, `taskledger_dir`, project identity, ledger ref, Git detection,
+  config path, `taskledger_dir`, project identity, storage layout, Git detection,
   and active lock count.
 - Legacy storage transitions use `migrate plan`, `migrate apply`, and `migrate recover`.
 - Migration-journal inspection and recovery use `migrate journal status` and `migrate journal recover`.
@@ -857,11 +849,10 @@ is recorded separately. If sources change after review, the plan is refused and 
 be regenerated. Active mixed-recovery journals expose explicit `resume` and
 `rollback` actions. `migrate apply` does not bypass this reviewed recovery flow.
 
-After migration to layout 6, verify health with:
+After migration to layout 7, verify health with:
 
 ```bash
 taskledger doctor
-taskledger ledger doctor
 ```
 
 Checkout-scoped indexes under the resolved cache mount are optional derived

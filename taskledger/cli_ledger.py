@@ -27,10 +27,8 @@ def ledger_status_command(ctx: typer.Context) -> None:
     assert isinstance(state, CLIState)
     try:
         from taskledger.refs import global_ref_for_local_id
-        from taskledger.storage.ledger_config import (
-            load_ledger_config,
-            load_ledger_identity,
-        )
+        from taskledger.storage.ledger_config import load_ledger_config
+        from taskledger.storage.ledger_identity import load_ledger_identity
         from taskledger.storage.project_context import load_project_context
         from taskledger.storage.task_store import list_tasks, resolve_taskledger_paths
 
