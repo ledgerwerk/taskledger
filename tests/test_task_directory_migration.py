@@ -1123,7 +1123,7 @@ def test_active_task_ambiguity_lists_candidate_evidence_without_rebinding(
 ) -> None:
     from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
 
-    root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
     plan = plan_mixed_layout_recovery(paths)
     blocker = next(
         item
@@ -2116,7 +2116,7 @@ def test_completed_receipt_reallocation_apply_moves_and_reindexes_complete_bundl
         paths,
         receipt_bytes,
         historical_uuid,
-        historical_task_id,
+        _historical_task_id,
         inventory_before,
         candidate_task_path,
     ) = _completed_receipt_reuse_fixture(tmp_path)
@@ -3081,9 +3081,9 @@ def test_mixed_layout_plan_blocks_deterministic_uuid_collision_without_mutation(
     plan = plan_mixed_layout_recovery(paths)
 
     assert plan.apply_safe is False
-    assert (
-        plan.blockers[0]["code"] == "TASKLEDGER_TASK_IDENTITY_CONFLICT"
-    ), plan.blockers
+    assert plan.blockers[0]["code"] == "TASKLEDGER_TASK_IDENTITY_CONFLICT", (
+        plan.blockers
+    )
     assert _file_snapshot(paths) == before_files
 
 

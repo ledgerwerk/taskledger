@@ -29,3 +29,10 @@ storage = "cache"
 [ledgers.planledger.mounts.data]
 storage = "external"
 root = "../ledger"
+
+[ledgers.reviewledger.mounts.data]
+storage = "external"
+root = "../ledger"
+
+[ledgers.reviewledger.mounts.cache]
+storage = "cache"

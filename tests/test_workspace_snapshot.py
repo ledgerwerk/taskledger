@@ -154,8 +154,7 @@ def test_snapshot_manifests_are_project_scoped_outside_the_source_repository(
     context, _ = init_canonical_project_state(tmp_path, data_storage="project")
     task = create_task(tmp_path, title="Snapshot task", description="", slug="snapshot")
     manifest_ref = (
-        f"runtime/workspace-snapshots/{task.task_uuid}/"
-        "run-0002.workspace-snapshot.json"
+        f"runtime/workspace-snapshots/{task.task_uuid}/run-0002.workspace-snapshot.json"
     )
     snapshot = WorkspaceContentSnapshot(
         git_commit="HEAD",

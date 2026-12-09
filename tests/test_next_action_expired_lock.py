@@ -62,9 +62,9 @@ def test_expired_impl_lock_next_action_recommends_resume(
     )
     assert r.exit_code == 0, r.output
     data = _json(r.stdout)["result"]
-    assert (
-        data["action"] == "expired-lock-resume"
-    ), f"Expected expired-lock-resume, got {data['next_item']}"
+    assert data["action"] == "expired-lock-resume", (
+        f"Expected expired-lock-resume, got {data['next_item']}"
+    )
 
 
 # specmason: req=REQ-0034 ac=AC-0375
@@ -112,6 +112,6 @@ def test_expired_planning_lock_still_routes_to_repair(tmp_path: Path) -> None:
     )
     assert r.exit_code == 0, r.output
     data = _json(r.stdout)["result"]
-    assert (
-        data["action"] == "repair-lock"
-    ), f"Expected repair-lock for expired planning lock, got {data['next_item']}"
+    assert data["action"] == "repair-lock", (
+        f"Expected repair-lock for expired planning lock, got {data['next_item']}"
+    )

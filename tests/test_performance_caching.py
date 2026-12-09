@@ -40,9 +40,9 @@ def test_resolve_task_by_id_reads_one_file(tmp_path: Path) -> None:
 
     assert task.id == ids[2]
     task_md_reads = sum(v for k, v in counter.items() if k == "task.md")
-    assert (
-        task_md_reads == 1
-    ), f"Expected 1 task.md read, got {task_md_reads}: {counter}"
+    assert task_md_reads == 1, (
+        f"Expected 1 task.md read, got {task_md_reads}: {counter}"
+    )
 
 
 def test_resolve_task_by_slug_reads_all(tmp_path: Path) -> None:

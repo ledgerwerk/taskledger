@@ -308,6 +308,8 @@ def _validate_mixed_task_sources(
             not isinstance(legacy_id, str)
             or not isinstance(task_uuid, str)
             or not _is_uuid_directory_name(task_uuid)
+            or not isinstance(old, str)
+            or not isinstance(new, str)
             or old != f"tasks/{legacy_id}"
             or new != f"tasks/{task_uuid}"
             or item.get("status") not in {"pending", "complete"}

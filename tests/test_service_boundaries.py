@@ -811,9 +811,9 @@ def test_task_service_facade_has_been_removed() -> None:
                 )
             ):
                 imports.append((str(source_path.relative_to(ROOT)), node.lineno))
-    assert (
-        not imports
-    ), f"Production imports of the task service facade remain: {imports}"
+    assert not imports, (
+        f"Production imports of the task service facade remain: {imports}"
+    )
 
 
 # specmason: req=REQ-0048 ac=AC-0531

@@ -34,7 +34,7 @@ def snapshot_reference_owners(
                 continue
             try:
                 metadata, _body = read_markdown_front_matter(run_path)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S112
                 continue
             reference = metadata.get("workspace_snapshot_ref")
             if not isinstance(reference, str):
@@ -263,7 +263,7 @@ def _inspect_secondary_state(
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(payload, dict):
-                    raise ValueError("snapshot must contain a JSON object")
+                    raise TypeError("snapshot must contain a JSON object")
                 relative = path.relative_to(root).as_posix()
                 referenced_owners = snapshot_owners.get(
                     (namespace.ref, relative), set()

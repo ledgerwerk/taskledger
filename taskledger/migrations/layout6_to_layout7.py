@@ -173,7 +173,7 @@ def _read_sources(
                 task_path = identity.path / "task.md"
                 try:
                     metadata, _body = read_markdown_front_matter(task_path)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     raise LaunchError(
                         f"Cannot inspect layout-6 task record {task_path}.",
                         code="TASKLEDGER_LAYOUT7_SOURCE_INVALID",
@@ -806,7 +806,7 @@ def plan_layout6_to_layout7(
     (
         source,
         namespaces,
-        paths_by_ref,
+        _paths_by_ref,
         identities,
         task_sources,
         alias_to_uuid,
@@ -828,7 +828,7 @@ def plan_layout6_to_layout7(
                 }
             )
     (
-        introductions,
+        _introductions,
         intro_map,
         intro_slug_map,
         intro_blockers,
@@ -1009,8 +1009,10 @@ def plan_layout6_to_layout7(
         "physical_backups": physical_backups,
         "blockers": blockers,
         "warnings": [
-            "Layout-6 namespace trees are retained as migration provenance; "
-            "they are not active after layout 7 is committed.",
+            (
+                "Layout-6 namespace trees are retained as migration provenance; "
+                "they are not active after layout 7 is committed."
+            ),
             *control_warnings,
             *sorted(
                 alias_to_uuid.reference_warnings,
