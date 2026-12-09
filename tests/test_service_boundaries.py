@@ -530,22 +530,28 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/migrations/layout6_to_layout7.py::_inspect_locks:except-1": (
         "Migration blocks on malformed lock state rather than guessing ownership."
     ),
-    "taskledger/migrations/layout6_to_layout7.py::_inspect_secondary_state:except-1": (
-        "Migration reports invalid task-sidecar metadata during preflight."
-    ),
-    "taskledger/migrations/layout6_to_layout7.py::_inspect_secondary_state:except-2": (
-        "Migration blocks when secondary-state references cannot be verified."
-    ),
+    (
+        "taskledger/migrations/layout6_secondary_merge.py::"
+        "snapshot_reference_owners:except-1"
+    ): ("Malformed run records do not establish snapshot ownership."),
+    (
+        "taskledger/migrations/layout6_secondary_merge.py::"
+        "_inspect_secondary_state:except-1"
+    ): ("Migration reports invalid task-sidecar metadata during preflight."),
+    (
+        "taskledger/migrations/layout6_secondary_merge.py::"
+        "_inspect_secondary_state:except-2"
+    ): ("Migration blocks when secondary-state references cannot be verified."),
     "taskledger/migrations/layout6_to_layout7.py::_preflight_task_sources:except-1": (
         "Migration records source verification failures before any mutation."
     ),
     "taskledger/migrations/layout6_to_layout7.py::_read_sources:except-1": (
         "Migration reports unreadable source records in the reviewed plan."
     ),
-    "taskledger/migrations/layout6_to_layout7.py::_write_events:except-1": (
+    "taskledger/migrations/layout6_secondary_merge.py::_write_events:except-1": (
         "Migration restores staged event output when verification fails."
     ),
-    "taskledger/migrations/layout6_to_layout7.py::_write_snapshots:except-1": (
+    "taskledger/migrations/layout6_secondary_merge.py::_write_snapshots:except-1": (
         "Migration rolls back staged snapshots when staged verification fails."
     ),
 }

@@ -21,7 +21,6 @@ from taskledger.domain.models import (
     ActiveTaskState,
     IntroductionRecord,
     ReleaseRecord,
-    TaskEvent,
     TaskRecord,
 )
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
@@ -31,6 +30,49 @@ from taskledger.migrations.layout6_branch_layout import (
     Layout6Namespace,
     discover_layout6_source_for_context,
     taskledger_paths_for_layout6_namespace,
+)
+from taskledger.migrations.layout6_identity_resolution import (
+    AliasClaim,
+    Layout6IdentityResolver,
+)
+from taskledger.migrations.layout6_identity_resolution import (
+    relation_alias as _relation_alias,
+)
+from taskledger.migrations.layout6_identity_resolution import (
+    resolve_task_uuid as _resolve_task_uuid,
+)
+from taskledger.migrations.layout6_identity_resolution import (
+    rewrite_snapshot_ref as _rewrite_snapshot_ref,
+)
+from taskledger.migrations.layout6_mount_topology import (
+    PhysicalMountGroup,
+    backup_physical_mount_groups,
+    compose_physical_mount_stages,
+    discover_physical_mount_groups,
+    fingerprint_physical_mount_groups,
+    managed_replacement_candidates,
+    path_digest,
+    physical_mount_stage_paths,
+)
+from taskledger.migrations.layout6_mount_topology import (
+    copy_tree_checked as _copy_tree_checked,
+)
+from taskledger.migrations.layout6_mount_topology import (
+    merge_tree as _merge_tree,
+)
+from taskledger.migrations.layout6_root_overlay import (
+    ROOT_OVERLAY_REF,
+    root_overlay_namespace,
+    root_overlay_paths,
+    runtime_control_choices,
+    summarize_root_overlay,
+)
+from taskledger.migrations.layout6_secondary_merge import (
+    _inspect_secondary_state,
+    _merge_agent_logs,
+    _write_events,
+    _write_snapshots,
+    collect_repo_registry,
 )
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.frontmatter import (
@@ -66,7 +108,7 @@ class _MigrationSources:
     namespaces: tuple[Layout6Namespace, ...]
     identities: tuple[TaskIdentity, ...]
     task_sources: tuple[_TaskSource, ...]
-    alias_to_uuid: dict[tuple[str, str], UUID]
+    alias_to_uuid: Layout6IdentityResolver
     aliases: dict[UUID, str]
     introduction_records: list[_IntroductionSource]
     intro_map: dict[tuple[str, str], str]
@@ -79,31 +121,6 @@ def _json_hash(value: object) -> str:
     ).hexdigest()
 
 
-def _source_fingerprint(
-    roots: tuple[tuple[str, Path], ...], blockers: list[dict[str, object]]
-) -> str:
-    files: list[dict[str, str]] = []
-    for mount, root in roots:
-        if not root.exists():
-            continue
-        candidates = [root, *sorted(root.rglob("*"))]
-        for path in candidates:
-            if path.is_symlink():
-                blockers.append({"code": "symlink_source", "path": str(path)})
-                continue
-            if path.is_file():
-                files.append(
-                    {
-                        "mount": mount,
-                        "path": path.relative_to(root).as_posix()
-                        if path != root
-                        else ".",
-                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                    }
-                )
-    return _json_hash(files)
-
-
 def _read_sources(
     context: Any,
 ) -> tuple[
@@ -112,18 +129,20 @@ def _read_sources(
     dict[str, TaskledgerStoragePaths],
     tuple[TaskIdentity, ...],
     tuple[_TaskSource, ...],
-    dict[tuple[str, str], UUID],
+    Layout6IdentityResolver,
     dict[UUID, str],
 ]:
     source = discover_layout6_source_for_context(context)
-    namespaces = source.namespaces
+    root_overlay = root_overlay_namespace(context.paths)
+    namespaces = (*source.namespaces, root_overlay)
     paths_by_ref = {
         namespace.ref: taskledger_paths_for_layout6_namespace(context, namespace)
-        for namespace in namespaces
+        for namespace in source.namespaces
     }
+    paths_by_ref[ROOT_OVERLAY_REF] = root_overlay_paths(context)
     identities: list[TaskIdentity] = []
     task_sources: list[_TaskSource] = []
-    alias_to_uuid: dict[tuple[str, str], UUID] = {}
+    claims: list[AliasClaim] = []
     uuid_sources: dict[UUID, list[TaskIdentity]] = {}
     for namespace in namespaces:
         paths = paths_by_ref[namespace.ref]
@@ -131,27 +150,48 @@ def _read_sources(
         for identity in inventory.entries:
             identities.append(identity)
             uuid_sources.setdefault(identity.task_uuid, []).append(identity)
-            aliases = {identity.task_id}
+            claims.append(
+                AliasClaim(
+                    namespace.ref,
+                    identity.task_id,
+                    identity.task_uuid,
+                    "inventory_alias",
+                    identity.path,
+                )
+            )
             if identity.legacy_task_id:
-                aliases.add(identity.legacy_task_id)
-            if identity.path.is_dir() and (identity.path / "task.md").is_file():
-                try:
-                    metadata, _body = read_markdown_front_matter(
-                        identity.path / "task.md"
+                claims.append(
+                    AliasClaim(
+                        namespace.ref,
+                        identity.legacy_task_id,
+                        identity.task_uuid,
+                        "authoritative_legacy",
+                        identity.path,
                     )
+                )
+            if identity.path.is_dir() and (identity.path / "task.md").is_file():
+                task_path = identity.path / "task.md"
+                try:
+                    metadata, _body = read_markdown_front_matter(task_path)
                 except Exception as exc:  # noqa: BLE001
                     raise LaunchError(
-                        f"Cannot inspect layout-6 task record "
-                        f"{identity.path / 'task.md'}.",
+                        f"Cannot inspect layout-6 task record {task_path}.",
                         code="TASKLEDGER_LAYOUT7_SOURCE_INVALID",
-                        details={
-                            "path": str(identity.path / "task.md"),
-                            "message": str(exc),
-                        },
+                        details={"path": str(task_path), "message": str(exc)},
                     ) from exc
                 stored_id = metadata.get("id")
                 if isinstance(stored_id, str):
-                    aliases.add(stored_id)
+                    claims.append(
+                        AliasClaim(
+                            namespace.ref,
+                            stored_id,
+                            identity.task_uuid,
+                            "authoritative_legacy"
+                            if identity.legacy_task_id == stored_id
+                            else "display_alias",
+                            task_path,
+                        )
+                    )
                 task_sources.append(
                     _TaskSource(
                         namespace=namespace,
@@ -171,16 +211,25 @@ def _read_sources(
                         state=identity.state,
                     )
                 )
-            for alias in aliases:
-                previous = alias_to_uuid.get((namespace.ref, alias))
-                if previous is not None and previous != identity.task_uuid:
-                    raise LaunchError(
-                        f"Layout-6 namespace {namespace.ref!r} has ambiguous "
-                        f"task alias {alias!r}.",
-                        code="TASKLEDGER_LAYOUT7_IDENTITY_CONFLICT",
-                        details={"source_ledger_ref": namespace.ref, "task_id": alias},
-                    )
-                alias_to_uuid[(namespace.ref, alias)] = identity.task_uuid
+    resolver = Layout6IdentityResolver(tuple(claims))
+    authoritative_collisions = [
+        item
+        for item in resolver.collisions()
+        if item["kind"] == "authoritative_legacy_collision"
+    ]
+    if authoritative_collisions:
+        collision = authoritative_collisions[0]
+        raise LaunchError(
+            "Layout-6 namespace contains duplicate authoritative legacy "
+            "task identities.",
+            code="TASKLEDGER_LAYOUT7_IDENTITY_CONFLICT",
+            details={
+                "source_ledger_ref": collision["source_scope"],
+                "task_id": collision["alias"],
+                "candidate_task_uuids": collision["candidate_task_uuids"],
+                "source_paths": collision["source_paths"],
+            },
+        )
     project_aliases = {
         task_uuid: TASK_ID_FORMAT.format(number)
         for number, task_uuid in enumerate(
@@ -193,27 +242,9 @@ def _read_sources(
         paths_by_ref,
         tuple(identities),
         tuple(task_sources),
-        alias_to_uuid,
+        resolver,
         project_aliases,
     )
-
-
-def _resolve_task_uuid(
-    namespace_ref: str,
-    task_id: str | None,
-    task_uuid: str | None,
-    alias_to_uuid: dict[tuple[str, str], UUID],
-) -> UUID | None:
-    known_uuids = set(alias_to_uuid.values())
-    if task_uuid:
-        try:
-            parsed = parse_uuid7(task_uuid)
-        except ValueError:
-            return None
-        return parsed if parsed in known_uuids else None
-    if not task_id:
-        return None
-    return alias_to_uuid.get((namespace_ref, task_id))
 
 
 def _collect_introductions(
@@ -223,9 +254,12 @@ def _collect_introductions(
     dict[tuple[str, str], str],
     dict[tuple[str, str], str],
     list[dict[str, object]],
+    list[dict[str, object]],
 ]:
     records: list[_IntroductionSource] = []
     blockers: list[dict[str, object]] = []
+    deduplications: list[dict[str, object]] = []
+    canonical_source_paths: dict[str, str] = {}
     for namespace in namespaces:
         directory = namespace.introductions_dir
         if not directory.exists():
@@ -249,7 +283,7 @@ def _collect_introductions(
                 )
                 continue
             records.append(_IntroductionSource(namespace, path, record))
-    seen_source_refs: dict[tuple[str, str, str], str] = {}
+    seen_source_refs: dict[tuple[str, str, str], tuple[str, str]] = {}
     for source in records:
         semantic = _json_hash(
             {
@@ -263,17 +297,17 @@ def _collect_introductions(
         for kind, value in (("id", source.record.id), ("slug", source.record.slug)):
             key = (source.namespace.ref, kind, value)
             previous = seen_source_refs.get(key)
-            if previous is not None and previous != semantic:
+            if previous is not None and previous[0] != semantic:
                 blockers.append(
                     {
                         "code": "ambiguous_introduction_identity",
                         "source_ledger_ref": source.namespace.ref,
                         "kind": kind,
                         "value": value,
-                        "path": str(source.path),
+                        "source_paths": sorted((previous[1], str(source.path))),
                     }
                 )
-            seen_source_refs[key] = semantic
+            seen_source_refs[key] = (semantic, str(source.path))
     records.sort(key=lambda item: (item.namespace.ref, item.record.id, item.path.name))
     used_ids: set[str] = set()
     used_slugs: set[str] = set()
@@ -298,6 +332,16 @@ def _collect_introductions(
             id_map[(source.namespace.ref, record.id)] = target_id
             id_map[(source.namespace.ref, record.slug)] = target_id
             slug_map[(source.namespace.ref, record.id)] = target_slug
+            deduplications.append(
+                {
+                    "kind": "introduction",
+                    "source_scope": source.namespace.ref,
+                    "source_path": str(source.path),
+                    "canonical_source_path": canonical_source_paths[semantic],
+                    "target_id": target_id,
+                    "target_slug": target_slug,
+                }
+            )
             continue
         target_id = record.id
         if target_id in used_ids:
@@ -320,7 +364,8 @@ def _collect_introductions(
         id_map[(source.namespace.ref, record.slug)] = target_id
         slug_map[(source.namespace.ref, record.id)] = target_slug
         canonical_by_semantics[semantic] = (target_id, target_slug)
-    return records, id_map, slug_map, blockers
+        canonical_source_paths[semantic] = str(source.path)
+    return records, id_map, slug_map, blockers, deduplications
 
 
 def _slugify(value: str) -> str:
@@ -330,11 +375,16 @@ def _slugify(value: str) -> str:
 
 def _collect_release_conflicts(
     namespaces: tuple[Layout6Namespace, ...],
-    alias_to_uuid: dict[tuple[str, str], UUID],
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-    versions: dict[str, tuple[str, str, str]] = {}
+    alias_to_uuid: Layout6IdentityResolver,
+) -> tuple[
+    list[dict[str, object]],
+    list[dict[str, object]],
+    list[dict[str, object]],
+]:
+    versions: dict[str, tuple[str, str, str, str]] = {}
     summaries: list[dict[str, object]] = []
     blockers: list[dict[str, object]] = []
+    deduplications: list[dict[str, object]] = []
     for namespace in namespaces:
         directory = namespace.releases_dir
         if not directory.exists():
@@ -355,18 +405,15 @@ def _collect_release_conflicts(
                 continue
             task_uuid = record.boundary_task_uuid
             resolved = _resolve_task_uuid(
-                namespace.ref, record.boundary_task_id, task_uuid, alias_to_uuid
+                namespace.ref,
+                record.boundary_task_id,
+                task_uuid,
+                alias_to_uuid,
+                path=path,
+                field="boundary_task_id",
+                blockers=blockers,
             )
             if resolved is None:
-                blockers.append(
-                    {
-                        "code": "unresolved_release_boundary",
-                        "source_ledger_ref": namespace.ref,
-                        "path": str(path),
-                        "version": record.version,
-                        "task_id": record.boundary_task_id,
-                    }
-                )
                 continue
             normalized = record.to_dict()
             normalized["body"] = body
@@ -379,14 +426,25 @@ def _collect_release_conflicts(
                     {
                         "code": "divergent_release_version",
                         "version": record.version,
-                        "sources": [previous[1], str(path)],
+                        "sources": sorted((previous[1], str(path))),
+                        "source_scopes": sorted((previous[3], namespace.ref)),
                     }
                 )
             else:
+                if previous is not None:
+                    deduplications.append(
+                        {
+                            "kind": "release",
+                            "version": record.version,
+                            "canonical_source_path": previous[1],
+                            "source_path": str(path),
+                        }
+                    )
                 versions[record.version] = (
                     semantic,
                     previous[1] if previous else str(path),
                     str(resolved),
+                    previous[3] if previous else namespace.ref,
                 )
             summaries.append(
                 {
@@ -396,51 +454,76 @@ def _collect_release_conflicts(
                     "boundary_task_uuid": str(resolved),
                 }
             )
-    return summaries, blockers
+    return summaries, blockers, deduplications
 
 
 def _inspect_locks(
     namespaces: tuple[Layout6Namespace, ...], shared_locks_dir: Path
 ) -> dict[str, object]:
+    source_by_path: dict[Path, str] = {}
+    for namespace in namespaces:
+        for path in namespace.locks_dir.glob("*.yaml"):
+            source_by_path[path] = namespace.ref
+        if namespace.tasks_dir.exists():
+            for path in namespace.tasks_dir.glob("*/lock.yaml"):
+                source_by_path.setdefault(path, namespace.ref)
+    for path in shared_locks_dir.glob("*.yaml"):
+        source_by_path[path] = ROOT_OVERLAY_REF
+
     active: list[str] = []
     malformed: list[str] = []
+    candidates: list[dict[str, str]] = []
     expired = 0
-    count = 0
-    for namespace in namespaces:
-        candidates = set(namespace.locks_dir.glob("*.yaml"))
-        if namespace is namespaces[0] and shared_locks_dir.exists():
-            candidates.update(shared_locks_dir.glob("*.yaml"))
-        if namespace.tasks_dir.exists():
-            candidates.update(namespace.tasks_dir.glob("*/lock.yaml"))
-        for path in sorted(candidates):
-            count += 1
-            if path.is_symlink():
-                malformed.append(f"{path}: symlink lock is unsafe")
-                continue
-            try:
-                lock = read_lock(path)
-                if lock is None:
-                    continue
-                if lock_is_expired(lock):
-                    expired += 1
-                else:
-                    active.append(str(path))
-            except Exception as exc:  # noqa: BLE001
-                malformed.append(f"{path}: {exc}")
+    for path, source_ref in sorted(
+        source_by_path.items(), key=lambda item: (str(item[0]), item[1])
+    ):
+        candidate: dict[str, str] = {
+            "source_ledger_ref": source_ref,
+            "path": str(path),
+        }
+        if path.is_symlink():
+            message = f"{path}: symlink lock is unsafe"
+            malformed.append(message)
+            candidate["status"] = "malformed"
+            candidates.append(candidate)
+            continue
+        try:
+            lock = read_lock(path)
+            if lock is None:
+                candidate["status"] = "empty"
+            elif lock_is_expired(lock):
+                expired += 1
+                candidate["status"] = "expired"
+            else:
+                active.append(str(path))
+                candidate["status"] = "active"
+        except Exception as exc:  # noqa: BLE001
+            message = f"{path}: {exc}"
+            malformed.append(message)
+            candidate["status"] = "malformed"
+            candidate["message"] = str(exc)
+        candidates.append(candidate)
     return {
-        "lock_file_count": count,
+        "selection_rule": [
+            "scan_all_namespace_and_task_locks",
+            "scan_root_overlay_locks",
+            "no_single_source_selected",
+            "active_or_malformed_blocks_migration",
+        ],
+        "lock_file_count": len(source_by_path),
         "active_count": len(active),
         "expired_count": expired,
         "malformed_count": len(malformed),
         "active": active,
         "malformed": malformed,
+        "candidates": candidates,
     }
 
 
 def _active_task_candidates(
     source: Any,
     namespaces: tuple[Layout6Namespace, ...],
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    alias_to_uuid: Layout6IdentityResolver,
     project_aliases: dict[UUID, str],
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     candidates: list[dict[str, object]] = []
@@ -464,17 +547,15 @@ def _active_task_candidates(
             )
             continue
         task_uuid = _resolve_task_uuid(
-            namespace.ref, state.task_id, state.task_uuid, alias_to_uuid
+            namespace.ref,
+            state.task_id,
+            state.task_uuid,
+            alias_to_uuid,
+            path=path,
+            field="task_id",
+            blockers=blockers,
         )
         if task_uuid is None or task_uuid not in project_aliases:
-            blockers.append(
-                {
-                    "code": "unresolved_active_task",
-                    "source_ledger_ref": namespace.ref,
-                    "path": str(path),
-                    "task_id": state.task_id,
-                }
-            )
             continue
         candidates.append(
             {
@@ -509,62 +590,58 @@ def _target_plan_paths(context: Any) -> dict[str, str]:
 
 def _task_copy_fingerprint(
     task: _TaskSource,
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    new_aliases: dict[UUID, str],
+    alias_to_uuid: Layout6IdentityResolver,
     intro_map: dict[tuple[str, str], str],
-) -> str:
-    metadata, body = read_markdown_front_matter(task.path / "task.md")
-    normalized = dict(metadata)
-    normalized["id"] = "<project-alias>"
-    for key in (
-        "legacy_task_id",
-        "ledger_ref",
-        "source_ledger_ref",
-        "source_legacy_task_id",
-    ):
-        normalized.pop(key, None)
-    for relation_key in (
-        "parent_task_id",
-        "boundary_task_id",
-        "required_task_id",
-        "previous_task_id",
-        "related_task_id",
-    ):
-        uuid_key = relation_key.removesuffix("_id") + "_uuid"
-        task_ref = normalized.get(relation_key)
-        uuid_ref = normalized.get(uuid_key)
-        resolved = _resolve_task_uuid(
-            task.namespace.ref,
-            task_ref if isinstance(task_ref, str) else None,
-            uuid_ref if isinstance(uuid_ref, str) else None,
-            alias_to_uuid,
-        )
-        if resolved is not None:
-            normalized.pop(relation_key, None)
-            normalized[uuid_key] = str(resolved)
-    for key in ("introduction_ref", "intro_ref"):
-        old_ref = normalized.get(key)
-        if isinstance(old_ref, str):
-            mapped = intro_map.get((task.namespace.ref, old_ref))
-            if mapped is not None:
-                normalized[key] = mapped
-    for key in ("intro_refs", "introduction_refs"):
-        old_refs = normalized.get(key)
-        if isinstance(old_refs, list):
-            normalized[key] = [
-                intro_map.get((task.namespace.ref, item), item)
-                if isinstance(item, str)
-                else item
-                for item in old_refs
-            ]
-    return _json_hash({"metadata": normalized, "body": body})
+) -> dict[str, str]:
+    files: dict[str, str] = {}
+    for path in sorted(task.path.rglob("*")):
+        relative = path.relative_to(task.path).as_posix()
+        if path.is_symlink():
+            files[relative] = "symlink"
+            continue
+        if path.is_dir():
+            continue
+        if path.suffix.lower() == ".md":
+            metadata, body = read_markdown_front_matter(path)
+            normalization_blockers: list[dict[str, object]] = []
+            normalized = _rewrite_mapping(
+                metadata,
+                task.namespace.ref,
+                task,
+                alias_to_uuid,
+                new_aliases,
+                intro_map,
+                normalization_blockers,
+                path,
+                is_task_record=relative == "task.md",
+            )
+            if relative == "task.md":
+                TaskRecord.from_dict({**normalized, "body": body.rstrip("\n")})
+            files[relative] = _json_hash({"metadata": normalized, "body": body})
+        else:
+            files[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return files
+
+
+def _identity_copy_fingerprint(identity: TaskIdentity) -> str:
+    payload = tomllib.loads(identity.path.read_text(encoding="utf-8"))
+    payload.pop("source_legacy_task_id", None)
+    payload.pop("source_ledger_ref", None)
+    return _json_hash({"state": identity.state, "payload": payload})
 
 
 def _duplicate_uuid_blockers(
     identities: tuple[TaskIdentity, ...],
     task_sources: tuple[_TaskSource, ...],
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    new_aliases: dict[UUID, str],
+    alias_to_uuid: Layout6IdentityResolver,
     intro_map: dict[tuple[str, str], str],
-) -> list[dict[str, object]]:
+) -> tuple[
+    list[dict[str, object]],
+    list[dict[str, object]],
+    list[dict[str, object]],
+]:
     by_uuid: dict[UUID, list[TaskIdentity]] = {}
     for identity in identities:
         by_uuid.setdefault(identity.task_uuid, []).append(identity)
@@ -573,12 +650,40 @@ def _duplicate_uuid_blockers(
         if task.state == "live":
             tasks_by_uuid.setdefault(task.task_uuid, []).append(task)
     blockers: list[dict[str, object]] = []
-    for task_uuid, duplicate_identities in by_uuid.items():
+    deduplications: list[dict[str, object]] = []
+    tombstone_deduplications: list[dict[str, object]] = []
+    for task_uuid, duplicate_identities in sorted(
+        by_uuid.items(), key=lambda item: item[0].int
+    ):
         if len(duplicate_identities) < 2:
             continue
         live = tasks_by_uuid.get(task_uuid, [])
-        sources = [str(identity.path) for identity in duplicate_identities]
+        sources = sorted(str(identity.path) for identity in duplicate_identities)
         if len(live) != len(duplicate_identities):
+            identical_tombstones = (
+                not live
+                and all(
+                    identity.state in {"tombstone", "reserved"}
+                    for identity in duplicate_identities
+                )
+                and len(
+                    {
+                        _identity_copy_fingerprint(identity)
+                        for identity in duplicate_identities
+                    }
+                )
+                == 1
+            )
+            if identical_tombstones:
+                tombstone_deduplications.append(
+                    {
+                        "kind": "tombstone",
+                        "task_uuid": str(task_uuid),
+                        "source_paths": sources,
+                        "deduplicated_count": len(duplicate_identities) - 1,
+                    }
+                )
+                continue
             blockers.append(
                 {
                     "code": "task_uuid_live_tombstone_collision"
@@ -588,29 +693,44 @@ def _duplicate_uuid_blockers(
                     "sources": sources,
                 }
             )
-        elif (
-            len(
-                {
-                    _task_copy_fingerprint(task, alias_to_uuid, intro_map)
-                    for task in live
-                }
-            )
-            > 1
-        ):
+            continue
+        if len(live) < 2:
+            continue
+        fingerprints = [
+            _task_copy_fingerprint(task, new_aliases, alias_to_uuid, intro_map)
+            for task in live
+        ]
+        differing_files = sorted(
+            relative
+            for relative in {path for files in fingerprints for path in files}
+            if len({files.get(relative) for files in fingerprints}) > 1
+        )
+        if differing_files:
             blockers.append(
                 {
                     "code": "divergent_task_uuid",
                     "task_uuid": str(task_uuid),
                     "sources": sources,
+                    "differing_files": differing_files,
                 }
             )
-    return blockers
+            continue
+        deduplications.append(
+            {
+                "kind": "task_bundle",
+                "task_uuid": str(task_uuid),
+                "source_paths": sources,
+                "source_scopes": sorted({task.namespace.ref for task in live}),
+                "deduplicated_count": len(live) - 1,
+            }
+        )
+    return blockers, deduplications, tombstone_deduplications
 
 
 def _select_active_task_target(
     source: Any,
     namespaces: tuple[Layout6Namespace, ...],
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    alias_to_uuid: Layout6IdentityResolver,
     aliases: dict[UUID, str],
     override: str | None,
 ) -> tuple[list[dict[str, object]], dict[str, object] | None, list[dict[str, object]]]:
@@ -644,10 +764,12 @@ def _select_active_task_target(
             for key, value in selected_candidates[0].items()
             if key != "state"
         }
+        selected["selected_by"] = "selected_ledger_ref"
     elif len(candidates) == 1:
         selected = {
             key: value for key, value in candidates[0].items() if key != "state"
         }
+        selected["selected_by"] = "sole_candidate"
     elif len(candidates) > 1:
         blockers.append(
             {
@@ -659,145 +781,6 @@ def _select_active_task_target(
             }
         )
     return candidates, selected, blockers
-
-
-def _inspect_secondary_state(
-    namespaces: tuple[Layout6Namespace, ...],
-    alias_to_uuid: dict[tuple[str, str], UUID],
-    aliases: dict[UUID, str],
-) -> tuple[int, int, int, list[dict[str, object]]]:
-    from taskledger.storage.events import load_events
-
-    event_count = 0
-    agent_log_count = 0
-    snapshot_count = 0
-    blockers: list[dict[str, object]] = []
-    events_by_id: dict[str, TaskEvent] = {}
-    agent_logs: dict[str, bytes] = {}
-    snapshots: dict[tuple[UUID, str], bytes] = {}
-    for namespace in namespaces:
-        try:
-            events = load_events(namespace.events_dir)
-        except Exception as exc:  # noqa: BLE001
-            blockers.append(
-                {
-                    "code": "invalid_events",
-                    "source_ledger_ref": namespace.ref,
-                    "path": str(namespace.events_dir),
-                    "message": str(exc),
-                }
-            )
-            events = []
-        event_count += len(events)
-        for event in events:
-            task_uuid = _resolve_task_uuid(
-                namespace.ref, event.task_id, event.task_uuid, alias_to_uuid
-            )
-            if task_uuid is None or task_uuid not in aliases:
-                blockers.append(
-                    {
-                        "code": "unresolved_event_task",
-                        "source_ledger_ref": namespace.ref,
-                        "event_id": event.event_id,
-                        "task_id": event.task_id,
-                    }
-                )
-                continue
-            normalized = replace(
-                event, task_id=aliases[task_uuid], task_uuid=str(task_uuid)
-            )
-            previous = events_by_id.get(normalized.event_id)
-            if previous is not None and previous.to_dict() != normalized.to_dict():
-                blockers.append(
-                    {
-                        "code": "duplicate_event_id",
-                        "event_id": normalized.event_id,
-                        "source_ledger_ref": namespace.ref,
-                    }
-                )
-            else:
-                events_by_id[normalized.event_id] = normalized
-        if namespace.agent_logs_dir.exists():
-            for path in sorted(namespace.agent_logs_dir.rglob("*")):
-                if path.is_symlink():
-                    blockers.append({"code": "symlink_source", "path": str(path)})
-                    continue
-                if not path.is_file():
-                    continue
-                agent_log_count += 1
-                relative = path.relative_to(namespace.agent_logs_dir).as_posix()
-                content = path.read_bytes()
-                previous_log = agent_logs.get(relative)
-                if previous_log is not None and previous_log != content:
-                    blockers.append(
-                        {
-                            "code": "conflicting_agent_log",
-                            "source_ledger_ref": namespace.ref,
-                            "path": str(path),
-                        }
-                    )
-                else:
-                    agent_logs[relative] = content
-        root = namespace.workspace_snapshots_dir
-        if not root.exists():
-            continue
-        for path in sorted(root.rglob("*.json")):
-            snapshot_count += 1
-            if path.is_symlink():
-                blockers.append({"code": "symlink_source", "path": str(path)})
-                continue
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(payload, dict):
-                    raise ValueError("snapshot must contain a JSON object")
-                path_uuid = _resolve_task_uuid(
-                    namespace.ref, path.parent.name, None, alias_to_uuid
-                )
-                payload_ref = payload.get("task_uuid")
-                payload_uuid = (
-                    parse_uuid7(payload_ref) if isinstance(payload_ref, str) else None
-                )
-                if payload_uuid is not None and payload_uuid not in aliases:
-                    payload_uuid = None
-                if (
-                    path_uuid is not None
-                    and payload_uuid is not None
-                    and path_uuid != payload_uuid
-                ):
-                    raise ValueError("snapshot path and payload task UUID disagree")
-                task_uuid = path_uuid or payload_uuid
-                if task_uuid is None:
-                    blockers.append(
-                        {
-                            "code": "unresolved_workspace_snapshot",
-                            "source_ledger_ref": namespace.ref,
-                            "path": str(path),
-                        }
-                    )
-                    continue
-                key = (task_uuid, path.name)
-                content = path.read_bytes()
-                previous_snapshot = snapshots.get(key)
-                if previous_snapshot is not None and previous_snapshot != content:
-                    blockers.append(
-                        {
-                            "code": "conflicting_workspace_snapshot",
-                            "path": str(path),
-                            "task_uuid": str(task_uuid),
-                        }
-                    )
-                else:
-                    snapshots[key] = content
-            except Exception as exc:  # noqa: BLE001
-                blockers.append(
-                    {
-                        "code": "invalid_workspace_snapshot",
-                        "source_ledger_ref": namespace.ref,
-                        "path": str(path),
-                        "message": str(exc),
-                    }
-                )
-    return event_count, agent_log_count, snapshot_count, blockers
 
 
 def plan_layout6_to_layout7(
@@ -830,6 +813,10 @@ def plan_layout6_to_layout7(
         aliases,
     ) = _read_sources(context)
     blockers: list[dict[str, object]] = []
+    repo_registry_content, repo_blockers, repo_registry_deduplications = (
+        collect_repo_registry(namespaces)
+    )
+    blockers.extend(repo_blockers)
     for task in task_sources:
         if task.state == "incomplete":
             blockers.append(
@@ -840,14 +827,25 @@ def plan_layout6_to_layout7(
                     "task_uuid": str(task.task_uuid),
                 }
             )
-    introductions, intro_map, intro_slug_map, intro_blockers = _collect_introductions(
-        namespaces
+    (
+        introductions,
+        intro_map,
+        intro_slug_map,
+        intro_blockers,
+        introduction_deduplications,
+    ) = _collect_introductions(namespaces)
+    (
+        task_uuid_blockers,
+        task_bundle_deduplications,
+        tombstone_deduplications,
+    ) = _duplicate_uuid_blockers(
+        identities, task_sources, aliases, alias_to_uuid, intro_map
     )
-    blockers.extend(
-        _duplicate_uuid_blockers(identities, task_sources, alias_to_uuid, intro_map)
-    )
+    blockers.extend(task_uuid_blockers)
     blockers.extend(intro_blockers)
-    releases, release_blockers = _collect_release_conflicts(namespaces, alias_to_uuid)
+    releases, release_blockers, release_deduplications = _collect_release_conflicts(
+        namespaces, alias_to_uuid
+    )
     blockers.extend(release_blockers)
     lock_summary = _inspect_locks(namespaces, context.paths.runtime_root / "locks")
     if lock_summary["active_count"] or lock_summary["malformed_count"]:
@@ -868,27 +866,31 @@ def plan_layout6_to_layout7(
         agent_log_count,
         snapshot_count,
         secondary_blockers,
-    ) = _inspect_secondary_state(namespaces, alias_to_uuid, aliases)
+        event_deduplications,
+        agent_log_deduplications,
+        snapshot_deduplications,
+    ) = _inspect_secondary_state(namespaces, task_sources, alias_to_uuid, aliases)
     blockers.extend(secondary_blockers)
-    source_fingerprint = _source_fingerprint(
-        (
-            ("data", context.paths.data_root),
-            ("logs", context.paths.logs_root),
-            ("runtime", context.paths.runtime_root),
-            ("indexes", context.paths.indexes_root),
-        ),
-        blockers,
+    mount_roots = (
+        ("data", context.paths.data_root),
+        ("logs", context.paths.logs_root),
+        ("runtime", context.paths.runtime_root),
+        ("indexes", context.paths.indexes_root),
     )
+    physical_groups, topology_blockers = discover_physical_mount_groups(mount_roots)
+    blockers.extend(topology_blockers)
+    source_fingerprint = fingerprint_physical_mount_groups(physical_groups, blockers)
+    managed_replacements = managed_replacement_candidates(physical_groups)
     alias_mapping = [
         {
-            "source_ledger_ref": namespace.ref,
-            "old_task_id": alias,
-            "task_uuid": str(task_uuid),
-            "new_task_id": aliases[task_uuid],
+            "source_ledger_ref": claim.source_scope,
+            "old_task_id": claim.alias,
+            "task_uuid": str(claim.task_uuid),
+            "new_task_id": aliases[claim.task_uuid],
+            "claim_strength": claim.strength,
+            "source_path": str(claim.source_path),
         }
-        for (ref, alias), task_uuid in sorted(alias_to_uuid.items())
-        for namespace in namespaces
-        if namespace.ref == ref
+        for claim in alias_to_uuid.claims
     ]
     intro_remaps = [
         {
@@ -899,9 +901,31 @@ def plan_layout6_to_layout7(
         }
         for (ref, old), slug in sorted(intro_slug_map.items())
     ]
+    root_overlay = next(
+        namespace for namespace in namespaces if namespace.ref == ROOT_OVERLAY_REF
+    )
+    root_overlay_summary = summarize_root_overlay(
+        root_overlay, task_sources, candidates
+    )
+    control_choices, control_warnings, control_blockers = runtime_control_choices(
+        namespaces, source.selected_ref
+    )
+    blockers.extend(control_blockers)
     source_summary = {
         "layout_version": 6,
         "source_fingerprint": source_fingerprint,
+        "physical_mount_groups": [
+            {"root": str(group.root), "logical_roles": list(group.logical_roles)}
+            for group in physical_groups
+        ],
+        "active_task_selection_rule": [
+            "explicit_override",
+            "selected_ledger_ref",
+            "sole_candidate",
+            "ambiguous_candidates_block",
+        ],
+        "root_overlay": root_overlay_summary,
+        "runtime_control_choices": control_choices,
         "selected_ledger_ref": source.selected_ref,
         "ledger_refs": list(source.refs),
         "task_count_by_ref": {
@@ -921,142 +945,89 @@ def plan_layout6_to_layout7(
             }
         ),
         "alias_mapping": alias_mapping,
+        "alias_collisions": alias_to_uuid.collisions(),
+        "task_bundle_deduplications": task_bundle_deduplications,
+        "tombstone_deduplications": tombstone_deduplications,
         "introduction_remaps": intro_remaps,
+        "introduction_deduplications": introduction_deduplications,
         "release_versions": releases,
+        "release_deduplications": release_deduplications,
+        "repo_registry_present": repo_registry_content is not None,
+        "repo_registry_deduplications": repo_registry_deduplications,
         "active_task_candidates": [
             {key: value for key, value in item.items() if key != "state"}
             for item in candidates
         ],
         "active_task_target": selected_active,
+        "displaced_active_task_candidates": [
+            {key: value for key, value in item.items() if key != "state"}
+            for item in candidates
+            if selected_active is not None
+            and item.get("task_uuid") != selected_active.get("task_uuid")
+        ],
         "locks": lock_summary,
         "event_count": event_count,
+        "event_deduplications": event_deduplications,
         "agent_log_count": agent_log_count,
+        "agent_log_deduplications": agent_log_deduplications,
+        "workspace_snapshot_deduplications": snapshot_deduplications,
         "workspace_snapshot_count": snapshot_count,
         "relationship_rewrite_count": relationship_count,
     }
     target_paths = _target_plan_paths(context)
+    backup_paths: dict[str, str] = {}
+    physical_backups: list[dict[str, object]] = []
+    for group in physical_groups:
+        backup = group.root.with_name(
+            f"{group.root.name}.layout6-backup-{source_fingerprint[:12]}"
+        )
+        physical_backups.append(
+            {
+                "root": str(group.root),
+                "logical_roles": list(group.logical_roles),
+                "backup": str(backup),
+            }
+        )
+        for role in group.logical_roles:
+            backup_paths[role] = str(backup)
+    active_state_path = context.paths.active_task_path
+    managed_deletions = (
+        [str(active_state_path)]
+        if selected_active is None and active_state_path.exists()
+        else []
+    )
     plan_data: dict[str, object] = {
         "kind": "taskledger_layout_migration_plan",
         "source": source_summary,
         "target": {
             "layout_version": TASKLEDGER_STORAGE_LAYOUT_VERSION,
             "paths": target_paths,
+            "managed_replacements": managed_replacements,
+            "managed_deletions": managed_deletions,
         },
-        "backup_paths": {
-            name: str(
-                Path(path).with_name(
-                    f"{Path(path).name}.layout6-backup-{source_fingerprint[:12]}"
-                )
-            )
-            for name, path in {
-                "data": str(context.paths.data_root),
-                "logs": str(context.paths.logs_root),
-                "runtime": str(context.paths.runtime_root),
-                "indexes": str(context.paths.indexes_root),
-            }.items()
-        },
+        "backup_paths": backup_paths,
+        "physical_backups": physical_backups,
         "blockers": blockers,
         "warnings": [
             "Layout-6 namespace trees are retained as migration provenance; "
-            "they are not active after layout 7 is committed."
+            "they are not active after layout 7 is committed.",
+            *control_warnings,
+            *sorted(
+                alias_to_uuid.reference_warnings,
+                key=lambda warning: (
+                    str(warning.get("source_ledger_ref", "")),
+                    str(warning.get("path", "")),
+                    str(warning.get("field", "")),
+                    str(warning.get("task_id", "")),
+                    str(warning.get("task_uuid", "")),
+                ),
+            ),
         ],
     }
     plan_data["status"] = "blocked" if blockers else "ready"
     plan_data["ready"] = not blockers
     plan_data["plan_id"] = _json_hash(plan_data)
     return plan_data
-
-
-def _copy_tree_checked(source: Path, destination: Path) -> None:
-    if source.is_symlink():
-        raise LaunchError(
-            f"Layout-6 source path is a symlink: {source}",
-            code="TASKLEDGER_LAYOUT7_SOURCE_UNSAFE",
-        )
-    if not source.exists():
-        return
-    if source.is_dir():
-        for path in source.rglob("*"):
-            if path.is_symlink():
-                raise LaunchError(
-                    f"Layout-6 source path is a symlink: {path}",
-                    code="TASKLEDGER_LAYOUT7_SOURCE_UNSAFE",
-                )
-        shutil.copytree(source, destination, dirs_exist_ok=True, symlinks=False)
-    else:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
-
-
-def _merge_file(source: Path, destination: Path) -> None:
-    if source.is_symlink():
-        raise LaunchError(
-            f"Layout-6 source path is a symlink: {source}",
-            code="TASKLEDGER_LAYOUT7_SOURCE_UNSAFE",
-        )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists():
-        if destination.is_file() and destination.read_bytes() == source.read_bytes():
-            return
-        raise LaunchError(
-            f"Layout-7 migration has a conflicting target file: {destination}",
-            code="TASKLEDGER_LAYOUT7_TARGET_CONFLICT",
-            details={"source": str(source), "target": str(destination)},
-        )
-    shutil.copy2(source, destination)
-
-
-def _merge_tree(source: Path, destination: Path) -> None:
-    if not source.exists():
-        return
-    if source.is_symlink():
-        raise LaunchError(
-            f"Layout-6 source path is a symlink: {source}",
-            code="TASKLEDGER_LAYOUT7_SOURCE_UNSAFE",
-        )
-    if source.is_file():
-        _merge_file(source, destination)
-        return
-    destination.mkdir(parents=True, exist_ok=True)
-    for path in sorted(source.iterdir(), key=lambda item: item.name):
-        if path.is_dir() and not path.is_symlink():
-            _merge_tree(path, destination / path.name)
-        else:
-            _merge_file(path, destination / path.name)
-
-
-def _relation_alias(
-    namespace_ref: str,
-    task_id: object,
-    task_uuid: object,
-    alias_to_uuid: dict[tuple[str, str], UUID],
-    new_aliases: dict[UUID, str],
-    blockers: list[dict[str, object]],
-    owner_uuid: UUID,
-    path: Path,
-) -> tuple[str | None, str | None]:
-    if task_id is None and task_uuid is None:
-        return None, None
-    resolved = _resolve_task_uuid(
-        namespace_ref,
-        task_id if isinstance(task_id, str) else None,
-        task_uuid if isinstance(task_uuid, str) else None,
-        alias_to_uuid,
-    )
-    if resolved is None or resolved not in new_aliases:
-        blockers.append(
-            {
-                "code": "unresolved_task_relationship",
-                "source_ledger_ref": namespace_ref,
-                "path": str(path),
-                "task_id": task_id,
-                "task_uuid": task_uuid,
-            }
-        )
-        return task_id if isinstance(task_id, str) else None, task_uuid if isinstance(
-            task_uuid, str
-        ) else None
-    return new_aliases[resolved], str(resolved)
 
 
 def _rewrite_intro_refs(
@@ -1092,7 +1063,7 @@ def _rewrite_value(
     key: str,
     namespace_ref: str,
     owner: _TaskSource,
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    alias_to_uuid: Layout6IdentityResolver,
     new_aliases: dict[UUID, str],
     intro_map: dict[tuple[str, str], str],
     blockers: list[dict[str, object]],
@@ -1125,6 +1096,7 @@ def _rewrite_value(
                     blockers,
                     owner.task_uuid,
                     path,
+                    field=key,
                 )
                 result.append(alias if alias is not None else item)
             return result
@@ -1172,6 +1144,7 @@ def _rewrite_value(
             blockers,
             owner.task_uuid,
             path,
+            field=key,
         )
         return alias if alias is not None else value
     return value
@@ -1181,7 +1154,7 @@ def _rewrite_mapping(
     metadata: dict[str, object],
     namespace_ref: str,
     owner: _TaskSource,
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    alias_to_uuid: Layout6IdentityResolver,
     new_aliases: dict[UUID, str],
     intro_map: dict[tuple[str, str], str],
     blockers: list[dict[str, object]],
@@ -1218,6 +1191,7 @@ def _rewrite_mapping(
                 blockers,
                 owner.task_uuid,
                 path,
+                field=key,
             )
             if alias is not None:
                 result[key] = alias
@@ -1226,21 +1200,27 @@ def _rewrite_mapping(
             continue
         if key == "task_id":
             uuid_value = metadata.get("task_uuid")
-            own_uuid = _resolve_task_uuid(
-                namespace_ref,
-                value if isinstance(value, str) else None,
-                uuid_value if isinstance(uuid_value, str) else None,
-                alias_to_uuid,
-            )
-            if own_uuid is None:
-                blockers.append(
-                    {
-                        "code": "unresolved_task_reference",
-                        "source_ledger_ref": namespace_ref,
-                        "path": str(path),
-                        "task_id": value,
-                    }
+            task_id_value = value if isinstance(value, str) else None
+            task_uuid_value = uuid_value if isinstance(uuid_value, str) else None
+            own_uuid: UUID | None
+            if (
+                task_uuid_value is None
+                and task_id_value is not None
+                and owner.task_uuid
+                in alias_to_uuid.candidates(namespace_ref, task_id_value)
+            ):
+                own_uuid = owner.task_uuid
+            else:
+                own_uuid = _resolve_task_uuid(
+                    namespace_ref,
+                    task_id_value,
+                    task_uuid_value,
+                    alias_to_uuid,
+                    path=path,
+                    field="task_id",
+                    blockers=blockers,
                 )
+            if own_uuid is None:
                 result[key] = value
             else:
                 result[key] = new_aliases[own_uuid]
@@ -1274,6 +1254,7 @@ def _rewrite_mapping(
                 new_aliases,
                 blockers,
                 path,
+                owner.task_uuid,
             )
             continue
         result[key] = _rewrite_value(
@@ -1294,52 +1275,11 @@ def _rewrite_mapping(
     return result
 
 
-def _rewrite_snapshot_ref(
-    value: str,
-    namespace_ref: str,
-    alias_to_uuid: dict[tuple[str, str], UUID],
-    new_aliases: dict[UUID, str],
-    blockers: list[dict[str, object]],
-    path: Path,
-) -> str:
-    parts = Path(value).parts
-    if "workspace-snapshots" not in parts:
-        return value
-    index = parts.index("workspace-snapshots")
-    if index + 1 >= len(parts):
-        blockers.append(
-            {"code": "unresolved_workspace_snapshot", "path": str(path), "ref": value}
-        )
-        return value
-    task_ref = parts[index + 1]
-    try:
-        parsed_uuid = parse_uuid7(task_ref)
-    except ValueError:
-        parsed_uuid = None
-    known_uuids = set(alias_to_uuid.values())
-    task_uuid = (
-        parsed_uuid
-        if parsed_uuid in known_uuids
-        else _resolve_task_uuid(namespace_ref, task_ref, None, alias_to_uuid)
-    )
-    if task_uuid is None or task_uuid not in new_aliases:
-        blockers.append(
-            {"code": "unresolved_workspace_snapshot", "path": str(path), "ref": value}
-        )
-        return value
-    return (
-        Path("runtime")
-        / "workspace-snapshots"
-        / str(task_uuid)
-        / Path(*parts[index + 2 :])
-    ).as_posix()
-
-
 def _rewrite_bundle(
     source: _TaskSource,
     destination: Path,
     new_aliases: dict[UUID, str],
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    alias_to_uuid: Layout6IdentityResolver,
     intro_map: dict[tuple[str, str], str],
     blockers: list[dict[str, object]],
 ) -> None:
@@ -1370,13 +1310,13 @@ def _rewrite_bundle(
             target.parent.mkdir(parents=True, exist_ok=True)
             write_markdown_front_matter(target, rewritten, body)
         else:
-            _merge_file(path, target)
+            _merge_tree(path, target)
 
 
 def _preflight_task_sources(
     task_sources: tuple[_TaskSource, ...],
     new_aliases: dict[UUID, str],
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    alias_to_uuid: Layout6IdentityResolver,
     intro_map: dict[tuple[str, str], str],
 ) -> tuple[int, list[dict[str, object]]]:
     relationship_count = 0
@@ -1430,11 +1370,6 @@ def _preflight_task_sources(
     return relationship_count, blockers
 
 
-def _merge_agent_logs(namespaces: tuple[Layout6Namespace, ...], stage: Path) -> None:
-    for namespace in namespaces:
-        _merge_tree(namespace.agent_logs_dir, stage / "agent-logs")
-
-
 def _write_introductions(
     records: list[_IntroductionSource],
     intro_map: dict[tuple[str, str], str],
@@ -1462,7 +1397,7 @@ def _write_introductions(
 def _write_releases(
     namespaces: tuple[Layout6Namespace, ...],
     stage: Path,
-    alias_to_uuid: dict[tuple[str, str], UUID],
+    alias_to_uuid: Layout6IdentityResolver,
     new_aliases: dict[UUID, str],
     blockers: list[dict[str, object]],
 ) -> None:
@@ -1484,6 +1419,7 @@ def _write_releases(
                 blockers,
                 UUID(int=0),
                 path,
+                field="boundary_task_id",
             )
             if new_id is None or new_uuid is None:
                 continue
@@ -1578,136 +1514,6 @@ def _write_tombstones(
         atomic_write_text(target, "\n".join((*lines, "")))
 
 
-def _write_events(
-    namespaces: tuple[Layout6Namespace, ...],
-    stage: Path,
-    alias_to_uuid: dict[tuple[str, str], UUID],
-    aliases: dict[UUID, str],
-    blockers: list[dict[str, object]],
-) -> None:
-    from taskledger.storage.events import load_events
-
-    events_by_id: dict[str, TaskEvent] = {}
-    for namespace in namespaces:
-        try:
-            source_events = load_events(namespace.events_dir)
-        except Exception as exc:  # noqa: BLE001
-            blockers.append(
-                {
-                    "code": "invalid_events",
-                    "source_ledger_ref": namespace.ref,
-                    "message": str(exc),
-                }
-            )
-            continue
-        for event in source_events:
-            resolved = _resolve_task_uuid(
-                namespace.ref, event.task_id, event.task_uuid, alias_to_uuid
-            )
-            if resolved is None or resolved not in aliases:
-                blockers.append(
-                    {
-                        "code": "unresolved_event_task",
-                        "source_ledger_ref": namespace.ref,
-                        "event_id": event.event_id,
-                        "task_id": event.task_id,
-                    }
-                )
-                continue
-            normalized = replace(
-                event, task_id=aliases[resolved], task_uuid=str(resolved)
-            )
-            previous = events_by_id.get(normalized.event_id)
-            if previous is not None and previous.to_dict() != normalized.to_dict():
-                blockers.append(
-                    {
-                        "code": "duplicate_event_id",
-                        "event_id": normalized.event_id,
-                        "source_ledger_ref": namespace.ref,
-                    }
-                )
-            else:
-                events_by_id[normalized.event_id] = normalized
-    by_date: dict[str, list[TaskEvent]] = {}
-    for event in events_by_id.values():
-        by_date.setdefault(event.ts[:10], []).append(event)
-    for date in sorted(by_date):
-        events = by_date[date]
-        target = stage / "events" / f"{date}.ndjson"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        lines = [
-            json.dumps(event.to_dict(), sort_keys=True)
-            for event in sorted(events, key=lambda item: (item.ts, item.event_id))
-        ]
-        atomic_write_text(target, "\n".join((*lines, "")))
-
-
-def _write_snapshots(
-    namespaces: tuple[Layout6Namespace, ...],
-    stage: Path,
-    alias_to_uuid: dict[tuple[str, str], UUID],
-    aliases: dict[UUID, str],
-    blockers: list[dict[str, object]],
-) -> None:
-    for namespace in namespaces:
-        root = namespace.workspace_snapshots_dir
-        if not root.exists():
-            continue
-        for path in sorted(root.rglob("*.json")):
-            if path.is_symlink():
-                blockers.append(
-                    {
-                        "code": "symlink_source",
-                        "source_ledger_ref": namespace.ref,
-                        "path": str(path),
-                    }
-                )
-                continue
-            try:
-                task_uuid = _resolve_task_uuid(
-                    namespace.ref, path.parent.name, None, alias_to_uuid
-                )
-                if task_uuid is None:
-                    payload = json.loads(path.read_text(encoding="utf-8"))
-                    raw_uuid = (
-                        payload.get("task_uuid") if isinstance(payload, dict) else None
-                    )
-                    task_uuid = (
-                        parse_uuid7(raw_uuid) if isinstance(raw_uuid, str) else None
-                    )
-                if task_uuid is None or task_uuid not in aliases:
-                    blockers.append(
-                        {
-                            "code": "unresolved_workspace_snapshot",
-                            "source_ledger_ref": namespace.ref,
-                            "path": str(path),
-                        }
-                    )
-                    continue
-                content = path.read_bytes()
-                target = stage / "workspace-snapshots" / str(task_uuid) / path.name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if target.exists() and target.read_bytes() != content:
-                    blockers.append(
-                        {
-                            "code": "conflicting_workspace_snapshot",
-                            "path": str(path),
-                            "target": str(target),
-                        }
-                    )
-                elif not target.exists():
-                    target.write_bytes(content)
-            except Exception as exc:  # noqa: BLE001
-                blockers.append(
-                    {
-                        "code": "invalid_workspace_snapshot",
-                        "source_ledger_ref": namespace.ref,
-                        "path": str(path),
-                        "message": str(exc),
-                    }
-                )
-
-
 def _stage_paths(
     paths: TaskledgerStoragePaths,
     data: Path,
@@ -1771,12 +1577,24 @@ def _choose_active_state(
 
 
 def _publish_stage(
-    stage: Path, mount_root: Path, *, replace_existing: bool = False
+    stage: Path,
+    mount_root: Path,
+    *,
+    managed_replacements: dict[Path, str],
 ) -> None:
     mount_root.mkdir(parents=True, exist_ok=True)
     for source in sorted(stage.iterdir(), key=lambda item: item.name):
         destination = mount_root / source.name
         if destination.exists():
+            expected_digest = managed_replacements.get(destination)
+            if (
+                expected_digest is not None
+                and path_digest(destination) != expected_digest
+            ):
+                raise LaunchError(
+                    f"Managed migration target changed after planning: {destination}",
+                    code="TASKLEDGER_MIGRATION_PLAN_STALE",
+                )
             if (
                 source.is_file()
                 and destination.is_file()
@@ -1791,7 +1609,7 @@ def _publish_stage(
                 continue
             if destination.is_dir() and not any(destination.iterdir()):
                 destination.rmdir()
-            elif replace_existing:
+            elif expected_digest is not None:
                 if destination.is_dir():
                     shutil.rmtree(destination)
                 else:
@@ -1938,11 +1756,19 @@ def _copy_mount_extras(
         "storage.yaml",
         "state.toml",
         "ledgers",
+        "checkouts",
         "tasks",
         "intros",
         "releases",
         "tombstones",
         "repos.json",
+        "events",
+        "agent-logs",
+        "locks",
+        "workspace-snapshots",
+        "active-task.yaml",
+        "actor.yaml",
+        "harness.yaml",
     }
     runtime_excluded = {
         "checkouts",
@@ -1952,25 +1778,45 @@ def _copy_mount_extras(
         "actor.yaml",
         "harness.yaml",
     }
-    for entry in paths.data_root.iterdir():
-        if entry.name not in data_excluded:
-            _merge_tree(entry, data_stage / entry.name)
-    for entry in paths.logs_root.iterdir():
-        if entry.name not in {"ledgers", "events", "agent-logs"}:
-            _merge_tree(entry, logs_stage / entry.name)
-    for entry in paths.runtime_root.iterdir():
-        if entry.name not in runtime_excluded:
-            _merge_tree(entry, runtime_stage / entry.name)
+    mount_roots = (
+        (paths.data_root, data_stage, data_excluded),
+        (paths.logs_root, logs_stage, {"ledgers", "events", "agent-logs"}),
+        (paths.runtime_root, runtime_stage, runtime_excluded),
+    )
+    mount_groups: dict[Path, tuple[Path, Path, set[str]]] = {}
+    for root, destination, excluded in mount_roots:
+        group = mount_groups.setdefault(root.resolve(), (root, destination, set()))
+        group[2].update(excluded)
+    for root, destination, excluded in mount_groups.values():
+        for entry in root.iterdir():
+            if entry.name not in excluded:
+                _merge_tree(entry, destination / entry.name)
     for namespace in namespaces:
-        for source_root, destination, excluded in (
+        if namespace.ref == ROOT_OVERLAY_REF:
+            continue
+        namespace_roots = (
             (
                 namespace.data_dir,
                 data_stage,
-                {"tasks", "intros", "releases", "tombstones", "repos.json"},
+                {
+                    "tasks",
+                    "intros",
+                    "releases",
+                    "tombstones",
+                    "repos.json",
+                    "active-task.yaml",
+                },
             ),
             (namespace.logs_dir, logs_stage, {"events", "agent-logs"}),
             (namespace.runtime_dir, runtime_stage, runtime_excluded),
-        ):
+        )
+        namespace_groups: dict[Path, tuple[Path, Path, set[str]]] = {}
+        for source_root, destination, excluded in namespace_roots:
+            group = namespace_groups.setdefault(
+                source_root.resolve(), (source_root, destination, set())
+            )
+            group[2].update(excluded)
+        for source_root, destination, excluded in namespace_groups.values():
             if not source_root.exists():
                 continue
             for entry in source_root.iterdir():
@@ -2052,6 +1898,7 @@ def _write_stage_records(
     )
     _write_snapshots(
         sources.namespaces,
+        sources.task_sources,
         runtime_stage,
         sources.alias_to_uuid,
         sources.aliases,
@@ -2066,11 +1913,13 @@ def _write_stage_records(
     if not isinstance(selected_active, dict):
         selected_active = None
     _choose_active_state(plan, sources.namespaces, selected_active, runtime_stage)
-    selected_namespace = sources.source.namespace(sources.source.selected_ref)
-    for name in ("actor.yaml", "harness.yaml"):
-        candidate = selected_namespace.runtime_dir / name
-        if candidate.exists():
-            _merge_file(candidate, runtime_stage / name)
+    control_choices, _control_warnings, control_blockers = runtime_control_choices(
+        sources.namespaces, sources.source.selected_ref
+    )
+    stage_blockers.extend(control_blockers)
+    for choice in control_choices:
+        candidate = Path(str(choice["selected_path"]))
+        _merge_tree(candidate, runtime_stage / str(choice["name"]))
     if stage_blockers:
         raise LaunchError(
             "Layout-6 sources changed or contain unresolved data during staging.",
@@ -2118,9 +1967,21 @@ def _prepare_layout7_stage(
     _copy_mount_extras(
         context.paths, sources.namespaces, data_stage, logs_stage, runtime_stage
     )
+    repo_registry_content, repo_blockers, _repo_registry_deduplications = (
+        collect_repo_registry(sources.namespaces)
+    )
+    if repo_blockers:
+        raise LaunchError(
+            "Repository registry sources changed after planning.",
+            code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            details={"blockers": repo_blockers},
+        )
+    if repo_registry_content is not None:
+        (data_stage / "repos.json").write_bytes(repo_registry_content)
     _write_stage_records(
         plan, sources, stage_base, data_stage, logs_stage, runtime_stage
     )
+    (runtime_stage / "locks").mkdir(exist_ok=True)
     staged_paths = _stage_paths(
         taskledger_paths_from_context(context),
         data_stage,
@@ -2136,6 +1997,20 @@ def _prepare_layout7_stage(
             "Staged task UUID inventory does not match the migration plan.",
             code="TASKLEDGER_LAYOUT7_VERIFY_FAILED",
         )
+    mount_roots = (
+        ("data", context.paths.data_root),
+        ("logs", context.paths.logs_root),
+        ("runtime", context.paths.runtime_root),
+        ("indexes", context.paths.indexes_root),
+    )
+    physical_groups, topology_blockers = discover_physical_mount_groups(mount_roots)
+    if topology_blockers:
+        raise LaunchError(
+            "Layout-6 physical mounts changed after planning.",
+            code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            details={"blockers": topology_blockers},
+        )
+    compose_physical_mount_stages(physical_groups, stage_base)
     atomic_write_text(
         complete_marker,
         json.dumps(
@@ -2148,6 +2023,76 @@ def _prepare_layout7_stage(
         + "\n",
     )
     return expected_live
+
+
+def _publish_planned_mounts(
+    plan: dict[str, object],
+    groups: tuple[PhysicalMountGroup, ...],
+    stage_base: Path,
+    source_fingerprint: str,
+) -> tuple[dict[str, str], list[dict[str, object]], list[dict[str, object]], list[str]]:
+    stage_marker = stage_base / "stage-complete.json"
+    stage_record = json.loads(stage_marker.read_text(encoding="utf-8"))
+    if not isinstance(stage_record, dict) or stage_record.get(
+        "stage_digest"
+    ) != _stage_digest(stage_base, stage_marker):
+        raise LaunchError(
+            "Layout-7 migration stage changed after verification.",
+            code="TASKLEDGER_LAYOUT7_STAGE_INVALID",
+        )
+    target = plan.get("target")
+    if not isinstance(target, dict):
+        raise LaunchError(
+            "Layout migration plan has no target summary.",
+            code="TASKLEDGER_MIGRATION_PLAN_STALE",
+        )
+    replacements = target.get("managed_replacements")
+    deletions = target.get("managed_deletions")
+    if not isinstance(replacements, list) or not isinstance(deletions, list):
+        raise LaunchError(
+            "Layout migration plan lacks managed path evidence.",
+            code="TASKLEDGER_MIGRATION_PLAN_STALE",
+        )
+    managed_replacements = {
+        Path(item["managed_path"]): item["source_sha256"]
+        for item in replacements
+        if isinstance(item, dict)
+        and isinstance(item.get("managed_path"), str)
+        and isinstance(item.get("source_sha256"), str)
+    }
+    backup_paths, physical_backups = backup_physical_mount_groups(
+        groups, source_fingerprint
+    )
+    for group, staged_root in physical_mount_stage_paths(groups, stage_base):
+        if staged_root.is_symlink() or not staged_root.is_dir():
+            raise LaunchError(
+                f"Composed physical mount stage is missing or unsafe: {staged_root}",
+                code="TASKLEDGER_LAYOUT7_STAGE_INVALID",
+            )
+        _publish_stage(
+            staged_root,
+            group.root,
+            managed_replacements=managed_replacements,
+        )
+    for raw_path in deletions:
+        if not isinstance(raw_path, str):
+            raise LaunchError(
+                "Layout migration plan has an invalid managed deletion path.",
+                code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            )
+        path = Path(raw_path)
+        expected_digest = managed_replacements.get(path)
+        if (
+            not path.is_file()
+            or expected_digest is None
+            or path_digest(path) != expected_digest
+        ):
+            raise LaunchError(
+                f"Managed migration target changed after planning: {path}",
+                code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            )
+        path.unlink()
+    return backup_paths, physical_backups, replacements, deletions
 
 
 def apply_layout6_to_layout7(
@@ -2190,6 +2135,19 @@ def apply_layout6_to_layout7(
             details={"plan": plan},
         )
     paths = context.paths
+    mount_roots = (
+        ("data", paths.data_root),
+        ("logs", paths.logs_root),
+        ("runtime", paths.runtime_root),
+        ("indexes", paths.indexes_root),
+    )
+    physical_groups, topology_blockers = discover_physical_mount_groups(mount_roots)
+    if topology_blockers:
+        raise LaunchError(
+            "Layout-6 physical mounts changed after planning.",
+            code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            details={"blockers": topology_blockers},
+        )
     (
         source,
         namespaces,
@@ -2199,9 +2157,13 @@ def apply_layout6_to_layout7(
         alias_to_uuid,
         aliases,
     ) = _read_sources(context)
-    intro_records, intro_map, intro_slug_map, intro_blockers = _collect_introductions(
-        namespaces
-    )
+    (
+        intro_records,
+        intro_map,
+        intro_slug_map,
+        intro_blockers,
+        _introduction_deduplications,
+    ) = _collect_introductions(namespaces)
     if intro_blockers:
         raise LaunchError(
             "Introduction sources changed after planning.",
@@ -2220,6 +2182,11 @@ def apply_layout6_to_layout7(
         intro_slug_map,
     )
     source_summary = plan.get("source")
+    if not isinstance(source_summary, dict):
+        raise LaunchError(
+            "Layout migration plan has no source summary.",
+            code="TASKLEDGER_MIGRATION_PLAN_STALE",
+        )
     selected_active = (
         source_summary.get("active_task_target")
         if isinstance(source_summary, dict)
@@ -2240,10 +2207,6 @@ def apply_layout6_to_layout7(
     plan_hash = str(plan["plan_id"])
     stage_base = paths.data_root.parent / f".taskledger-layout7-stage-{plan_hash[:12]}"
     expected_live = _prepare_layout7_stage(context, plan, sources, stage_base)
-    data_stage = stage_base / "data"
-    logs_stage = stage_base / "logs"
-    runtime_stage = stage_base / "runtime"
-    indexes_stage = stage_base / "indexes"
     if not backup:
         raise LaunchError(
             "Layout-6 to layout-7 migration requires a complete source backup.",
@@ -2256,27 +2219,9 @@ def apply_layout6_to_layout7(
             code="TASKLEDGER_MIGRATION_PLAN_STALE",
             details={"plan": final_plan},
         )
-    backup_paths: dict[str, str] = {}
-    if backup:
-        for name, root in (
-            ("data", paths.data_root),
-            ("logs", paths.logs_root),
-            ("runtime", paths.runtime_root),
-            ("indexes", paths.indexes_root),
-        ):
-            backup_path = root.with_name(
-                f"{root.name}.layout6-backup-{source_fingerprint[:12]}"
-            )
-            backup_paths[name] = str(backup_path)
-            if backup_path.exists():
-                continue
-            _copy_tree_checked(root, backup_path)
-    # Publish only verified project-scoped directories. The layout marker remains
-    # v6 until all are present.
-    _publish_stage(data_stage, paths.data_root)
-    _publish_stage(logs_stage, paths.logs_root)
-    _publish_stage(runtime_stage, paths.runtime_root)
-    _publish_stage(indexes_stage, paths.indexes_root, replace_existing=True)
+    backup_paths, physical_backups, replacement_records, raw_deletions = (
+        _publish_planned_mounts(plan, physical_groups, stage_base, source_fingerprint)
+    )
     from taskledger.storage.workspace_paths import taskledger_paths_from_context
 
     committed_paths = taskledger_paths_from_context(
@@ -2323,8 +2268,24 @@ def apply_layout6_to_layout7(
         if isinstance(source_summary, dict)
         else [],
         "active_task_target": selected_active,
+        "active_task_selection_rule": source_summary.get(
+            "active_task_selection_rule", []
+        ),
+        "runtime_control_choices": source_summary.get("runtime_control_choices", []),
+        "locks": source_summary.get("locks", {}),
         "task_count": expected_task_count,
         "backup_paths": backup_paths,
+        "physical_mount_groups": source_summary.get("physical_mount_groups", []),
+        "physical_backups": physical_backups,
+        "source_fingerprint": source_fingerprint,
+        "alias_collisions": source_summary.get("alias_collisions", []),
+        "root_overlay": source_summary.get("root_overlay", {}),
+        "active_task_candidates": source_summary.get("active_task_candidates", []),
+        "displaced_active_task_candidates": source_summary.get(
+            "displaced_active_task_candidates", []
+        ),
+        "managed_replacements": replacement_records,
+        "managed_deletions": raw_deletions,
     }
     atomic_write_text(
         receipt_path, json.dumps(receipt, indent=2, sort_keys=True) + "\n"

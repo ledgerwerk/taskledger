@@ -17,6 +17,10 @@ MAX_FUNCTION_SCOPE_IMPORTS = 577
 # Explicit layout migration is reviewed separately and is not part of runtime imports.
 MIGRATION_ONLY_MODULES = {
     "taskledger.migrations.layout6_branch_layout",
+    "taskledger.migrations.layout6_identity_resolution",
+    "taskledger.migrations.layout6_mount_topology",
+    "taskledger.migrations.layout6_root_overlay",
+    "taskledger.migrations.layout6_secondary_merge",
     "taskledger.migrations.layout6_to_layout7",
 }
 MODULE_LINE_WHITELIST: dict[str, str] = {
