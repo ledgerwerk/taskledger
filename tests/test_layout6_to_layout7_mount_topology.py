@@ -115,7 +115,7 @@ def test_unique_backup_and_managed_replacement_evidence(tmp_path: Path) -> None:
 
     managed = managed_replacement_candidates(groups)
     event_entry = next(
-        item for item in managed if item["managed_path"].endswith("/events")
+        item for item in managed if Path(item["managed_path"]).name == "events"
     )
     assert event_entry["replacement_allowed"] is True
     assert event_entry["source_sha256"]

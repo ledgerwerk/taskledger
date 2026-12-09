@@ -307,4 +307,6 @@ def rewrite_snapshot_ref(
             )
     if task_uuid is None or task_uuid not in new_aliases:
         return value
-    return str(Path("runtime") / "workspace-snapshots" / str(task_uuid) / Path(*suffix))
+    return (
+        Path("runtime") / "workspace-snapshots" / str(task_uuid) / Path(*suffix)
+    ).as_posix()

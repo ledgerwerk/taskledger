@@ -300,9 +300,9 @@ def _inspect_secondary_state(
                 key = (task_uuid, path.name)
                 content = path.read_bytes()
                 previous_snapshot = snapshots.get(key)
-                target = str(
+                target = (
                     Path("runtime") / "workspace-snapshots" / str(task_uuid) / path.name
-                )
+                ).as_posix()
                 if previous_snapshot is not None:
                     previous_scope, previous_path = snapshot_sources[key]
                     if previous_snapshot != content:
