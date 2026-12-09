@@ -1,0 +1,46 @@
+ taskledger/migrations/layout6_identity_resolution.py | 4 +++-
+ taskledger/migrations/layout6_secondary_merge.py     | 4 ++--
+ tests/test_layout6_to_layout7_mount_topology.py      | 2 +-
+ 3 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/taskledger/migrations/layout6_identity_resolution.py b/taskledger/migrations/layout6_identity_resolution.py
+index d24790a..09f32ef 100644
+--- a/taskledger/migrations/layout6_identity_resolution.py
++++ b/taskledger/migrations/layout6_identity_resolution.py
+@@ -307,4 +307,6 @@ def rewrite_snapshot_ref(
+             )
+     if task_uuid is None or task_uuid not in new_aliases:
+         return value
+-    return str(Path("runtime") / "workspace-snapshots" / str(task_uuid) / Path(*suffix))
++    return (
++        Path("runtime") / "workspace-snapshots" / str(task_uuid) / Path(*suffix)
++    ).as_posix()
+diff --git a/taskledger/migrations/layout6_secondary_merge.py b/taskledger/migrations/layout6_secondary_merge.py
+index 6c382b7..cb7e5f1 100644
+--- a/taskledger/migrations/layout6_secondary_merge.py
++++ b/taskledger/migrations/layout6_secondary_merge.py
+@@ -300,9 +300,9 @@ def _inspect_secondary_state(
+                 key = (task_uuid, path.name)
+                 content = path.read_bytes()
+                 previous_snapshot = snapshots.get(key)
+-                target = str(
++                target = (
+                     Path("runtime") / "workspace-snapshots" / str(task_uuid) / path.name
+-                )
++                ).as_posix()
+                 if previous_snapshot is not None:
+                     previous_scope, previous_path = snapshot_sources[key]
+                     if previous_snapshot != content:
+diff --git a/tests/test_layout6_to_layout7_mount_topology.py b/tests/test_layout6_to_layout7_mount_topology.py
+index 06c807c..35dae7c 100644
+--- a/tests/test_layout6_to_layout7_mount_topology.py
++++ b/tests/test_layout6_to_layout7_mount_topology.py
+@@ -115,7 +115,7 @@ def test_unique_backup_and_managed_replacement_evidence(tmp_path: Path) -> None:
+ 
+     managed = managed_replacement_candidates(groups)
+     event_entry = next(
+-        item for item in managed if item["managed_path"].endswith("/events")
++        item for item in managed if Path(item["managed_path"]).name == "events"
+     )
+     assert event_entry["replacement_allowed"] is True
+     assert event_entry["source_sha256"]

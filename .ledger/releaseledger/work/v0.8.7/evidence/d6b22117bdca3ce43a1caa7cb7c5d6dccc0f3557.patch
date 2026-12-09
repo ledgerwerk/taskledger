@@ -1,0 +1,376 @@
+ .github/workflows/pre-commit.yml                 |  2 +-
+ .ledger/ledger.toml                              |  7 +++++++
+ .ledger/reviewledger/.ledger-project.toml        |  6 ++++++
+ .ledger/reviewledger/config.toml                 |  6 ++++++
+ taskledger/migrations/layout6_secondary_merge.py |  4 ++--
+ taskledger/migrations/layout6_to_layout7.py      | 12 +++++++-----
+ taskledger/storage/task_directory_journal.py     |  2 ++
+ tests/test_active_task.py                        |  6 +++---
+ tests/test_agent_session_protocol.py             | 12 ++++++------
+ tests/test_docs_and_skill.py                     | 12 ++++++------
+ tests/test_lock_diagnostics.py                   | 18 +++++++++---------
+ tests/test_next_action_expired_lock.py           | 12 ++++++------
+ tests/test_performance_caching.py                |  6 +++---
+ tests/test_service_boundaries.py                 |  6 +++---
+ tests/test_task_directory_migration.py           | 10 +++++-----
+ tests/test_workspace_snapshot.py                 |  3 +--
+ 16 files changed, 73 insertions(+), 51 deletions(-)
+
+diff --git a/.github/workflows/pre-commit.yml b/.github/workflows/pre-commit.yml
+index 4702b64..c37febf 100644
+--- a/.github/workflows/pre-commit.yml
++++ b/.github/workflows/pre-commit.yml
+@@ -22,7 +22,7 @@ jobs:
+       - name: Install Python tools
+         run: |
+           python -m pip install --upgrade pip
+-          python -m pip install "ruff==0.16.3"
++          python -m pip install "ruff==0.17.6"
+ 
+       - name: Install Node tools
+         run: |
+diff --git a/.ledger/ledger.toml b/.ledger/ledger.toml
+index f15bcce..e72317e 100644
+--- a/.ledger/ledger.toml
++++ b/.ledger/ledger.toml
+@@ -29,3 +29,10 @@ storage = "cache"
+ [ledgers.planledger.mounts.data]
+ storage = "external"
+ root = "../ledger"
++
++[ledgers.reviewledger.mounts.data]
++storage = "external"
++root = "../ledger"
++
++[ledgers.reviewledger.mounts.cache]
++storage = "cache"
+diff --git a/.ledger/reviewledger/.ledger-project.toml b/.ledger/reviewledger/.ledger-project.toml
+new file mode 100644
+index 0000000..14fe20e
+--- /dev/null
++++ b/.ledger/reviewledger/.ledger-project.toml
+@@ -0,0 +1,6 @@
++schema_version = 1
++layout_version = 3
++project_uuid = "081c7c05-2d10-42b7-9b37-3d814c2f400a"
++tool = "reviewledger"
++mount = "config"
++storage = "project"
+diff --git a/.ledger/reviewledger/config.toml b/.ledger/reviewledger/config.toml
+new file mode 100644
+index 0000000..4b54a73
+--- /dev/null
++++ b/.ledger/reviewledger/config.toml
+@@ -0,0 +1,6 @@
++# Project-local reviewledger configuration.
++config_version = 1
++
++[ledger]
++code = "rv"
++name = "reviewledger"
+diff --git a/taskledger/migrations/layout6_secondary_merge.py b/taskledger/migrations/layout6_secondary_merge.py
+index 28b731e..6c382b7 100644
+--- a/taskledger/migrations/layout6_secondary_merge.py
++++ b/taskledger/migrations/layout6_secondary_merge.py
+@@ -34,7 +34,7 @@ def snapshot_reference_owners(
+                 continue
+             try:
+                 metadata, _body = read_markdown_front_matter(run_path)
+-            except Exception:  # noqa: BLE001
++            except Exception:  # noqa: BLE001, S112
+                 continue
+             reference = metadata.get("workspace_snapshot_ref")
+             if not isinstance(reference, str):
+@@ -263,7 +263,7 @@ def _inspect_secondary_state(
+             try:
+                 payload = json.loads(path.read_text(encoding="utf-8"))
+                 if not isinstance(payload, dict):
+-                    raise ValueError("snapshot must contain a JSON object")
++                    raise TypeError("snapshot must contain a JSON object")
+                 relative = path.relative_to(root).as_posix()
+                 referenced_owners = snapshot_owners.get(
+                     (namespace.ref, relative), set()
+diff --git a/taskledger/migrations/layout6_to_layout7.py b/taskledger/migrations/layout6_to_layout7.py
+index 42a3f8c..ef899ff 100644
+--- a/taskledger/migrations/layout6_to_layout7.py
++++ b/taskledger/migrations/layout6_to_layout7.py
+@@ -173,7 +173,7 @@ def _read_sources(
+                 task_path = identity.path / "task.md"
+                 try:
+                     metadata, _body = read_markdown_front_matter(task_path)
+-                except Exception as exc:  # noqa: BLE001
++                except Exception as exc:
+                     raise LaunchError(
+                         f"Cannot inspect layout-6 task record {task_path}.",
+                         code="TASKLEDGER_LAYOUT7_SOURCE_INVALID",
+@@ -806,7 +806,7 @@ def plan_layout6_to_layout7(
+     (
+         source,
+         namespaces,
+-        paths_by_ref,
++        _paths_by_ref,
+         identities,
+         task_sources,
+         alias_to_uuid,
+@@ -828,7 +828,7 @@ def plan_layout6_to_layout7(
+                 }
+             )
+     (
+-        introductions,
++        _introductions,
+         intro_map,
+         intro_slug_map,
+         intro_blockers,
+@@ -1009,8 +1009,10 @@ def plan_layout6_to_layout7(
+         "physical_backups": physical_backups,
+         "blockers": blockers,
+         "warnings": [
+-            "Layout-6 namespace trees are retained as migration provenance; "
+-            "they are not active after layout 7 is committed.",
++            (
++                "Layout-6 namespace trees are retained as migration provenance; "
++                "they are not active after layout 7 is committed."
++            ),
+             *control_warnings,
+             *sorted(
+                 alias_to_uuid.reference_warnings,
+diff --git a/taskledger/storage/task_directory_journal.py b/taskledger/storage/task_directory_journal.py
+index 6867de7..34aaff0 100644
+--- a/taskledger/storage/task_directory_journal.py
++++ b/taskledger/storage/task_directory_journal.py
+@@ -308,6 +308,8 @@ def _validate_mixed_task_sources(
+             not isinstance(legacy_id, str)
+             or not isinstance(task_uuid, str)
+             or not _is_uuid_directory_name(task_uuid)
++            or not isinstance(old, str)
++            or not isinstance(new, str)
+             or old != f"tasks/{legacy_id}"
+             or new != f"tasks/{task_uuid}"
+             or item.get("status") not in {"pending", "complete"}
+diff --git a/tests/test_active_task.py b/tests/test_active_task.py
+index e620758..b2f21c0 100644
+--- a/tests/test_active_task.py
++++ b/tests/test_active_task.py
+@@ -364,9 +364,9 @@ def test_export_import_preserves_active_task(tmp_path: Path) -> None:
+         app,
+         ["--root", str(dest), "import", str(archive_path), "--replace"],
+     )
+-    assert (
+-        import_result.exit_code == 0
+-    ), f"{import_result.stdout}\n{import_result.stderr}"
++    assert import_result.exit_code == 0, (
++        f"{import_result.stdout}\n{import_result.stderr}"
++    )
+     active = _json(
+         runner.invoke(app, ["--root", str(dest), "--json", "task", "active"])
+     )
+diff --git a/tests/test_agent_session_protocol.py b/tests/test_agent_session_protocol.py
+index db81ff6..726dfe4 100644
+--- a/tests/test_agent_session_protocol.py
++++ b/tests/test_agent_session_protocol.py
+@@ -516,9 +516,9 @@ def test_plan_command_no_change_records(
+     )
+     payload = _json(result)
+     assert result.exit_code == 0
+-    assert (
+-        payload["result"]["change"] is None
+-    ), "plan command should not create change records"
++    assert payload["result"]["change"] is None, (
++        "plan command should not create change records"
++    )
+ 
+     view_result = runner.invoke(
+         app,
+@@ -533,9 +533,9 @@ def test_plan_command_no_change_records(
+     )
+     view_payload = _json(view_result)
+     task_data = view_payload["result"]["task"]
+-    assert (
+-        len(task_data.get("code_change_log", [])) == 0
+-    ), "plan command should not add to code_change_log"
++    assert len(task_data.get("code_change_log", [])) == 0, (
++        "plan command should not add to code_change_log"
++    )
+ 
+ 
+ # specmason: req=REQ-0005 ac=AC-0075
+diff --git a/tests/test_docs_and_skill.py b/tests/test_docs_and_skill.py
+index 6037738..3d38b89 100644
+--- a/tests/test_docs_and_skill.py
++++ b/tests/test_docs_and_skill.py
+@@ -477,16 +477,16 @@ def test_service_boundary_whitelist_doc_matches_test_constants() -> None:
+ 
+     # Module whitelist entries must appear in the doc
+     for module_path in MODULE_LINE_WHITELIST:
+-        assert (
+-            module_path in doc
+-        ), f"Module whitelist entry missing from doc: {module_path}"
++        assert module_path in doc, (
++            f"Module whitelist entry missing from doc: {module_path}"
++        )
+ 
+     # Function whitelist entries must appear in the doc
+     for func_path in FUNCTION_LINE_WHITELIST:
+         # Doc uses :: separator same as test keys
+-        assert (
+-            func_path in doc
+-        ), f"Function whitelist entry missing from doc: {func_path}"
++        assert func_path in doc, (
++            f"Function whitelist entry missing from doc: {func_path}"
++        )
+ 
+     # CLI services import whitelist entries must appear in the doc
+     for import_ref in CLI_SERVICES_IMPORT_WHITELIST:
+diff --git a/tests/test_lock_diagnostics.py b/tests/test_lock_diagnostics.py
+index 652210e..0c2e296 100644
+--- a/tests/test_lock_diagnostics.py
++++ b/tests/test_lock_diagnostics.py
+@@ -143,9 +143,9 @@ def test_diagnose_lock_local_dead_pid_for_planning_only_recommends_repair() -> N
+     )
+ 
+     assert diag.classification == CLASSIFICATION_ACTIVE_DEAD_LOCAL_PROCESS
+-    assert all(
+-        "implement resume" not in cmd for cmd in diag.remediation
+-    ), diag.remediation
++    assert all("implement resume" not in cmd for cmd in diag.remediation), (
++        diag.remediation
++    )
+ 
+ 
+ # specmason: req=REQ-0030 ac=AC-0343
+@@ -164,9 +164,9 @@ def test_diagnose_lock_local_live_pid_other_actor_classifies_other_actor() -> No
+     assert diag.classification == CLASSIFICATION_ACTIVE_OTHER_ACTOR
+     assert diag.holder_pid_check == PID_CHECK_ALIVE
+     # Live other-actor locks must not advertise `repair lock`.
+-    assert all(
+-        "taskledger repair lock" not in cmd for cmd in diag.remediation
+-    ), diag.remediation
++    assert all("taskledger repair lock" not in cmd for cmd in diag.remediation), (
++        diag.remediation
++    )
+ 
+ 
+ # specmason: req=REQ-0030 ac=AC-0344
+@@ -278,9 +278,9 @@ def test_diagnose_lock_unknown_pid_check_stays_unverifiable() -> None:
+         == CLASSIFICATION_ACTIVE_UNVERIFIABLE_REMOTE_OR_UNKNOWN_PROCESS
+     )
+     assert diag.holder_pid_check == PID_CHECK_UNKNOWN
+-    assert all(
+-        "taskledger repair lock" not in cmd for cmd in diag.remediation
+-    ), diag.remediation
++    assert all("taskledger repair lock" not in cmd for cmd in diag.remediation), (
++        diag.remediation
++    )
+ 
+ 
+ # specmason: req=REQ-0030 ac=AC-0351
+diff --git a/tests/test_next_action_expired_lock.py b/tests/test_next_action_expired_lock.py
+index 6b799dd..098716d 100644
+--- a/tests/test_next_action_expired_lock.py
++++ b/tests/test_next_action_expired_lock.py
+@@ -62,9 +62,9 @@ def test_expired_impl_lock_next_action_recommends_resume(
+     )
+     assert r.exit_code == 0, r.output
+     data = _json(r.stdout)["result"]
+-    assert (
+-        data["action"] == "expired-lock-resume"
+-    ), f"Expected expired-lock-resume, got {data['next_item']}"
++    assert data["action"] == "expired-lock-resume", (
++        f"Expected expired-lock-resume, got {data['next_item']}"
++    )
+ 
+ 
+ # specmason: req=REQ-0034 ac=AC-0375
+@@ -112,6 +112,6 @@ def test_expired_planning_lock_still_routes_to_repair(tmp_path: Path) -> None:
+     )
+     assert r.exit_code == 0, r.output
+     data = _json(r.stdout)["result"]
+-    assert (
+-        data["action"] == "repair-lock"
+-    ), f"Expected repair-lock for expired planning lock, got {data['next_item']}"
++    assert data["action"] == "repair-lock", (
++        f"Expected repair-lock for expired planning lock, got {data['next_item']}"
++    )
+diff --git a/tests/test_performance_caching.py b/tests/test_performance_caching.py
+index 3103eab..cdf23a5 100644
+--- a/tests/test_performance_caching.py
++++ b/tests/test_performance_caching.py
+@@ -40,9 +40,9 @@ def test_resolve_task_by_id_reads_one_file(tmp_path: Path) -> None:
+ 
+     assert task.id == ids[2]
+     task_md_reads = sum(v for k, v in counter.items() if k == "task.md")
+-    assert (
+-        task_md_reads == 1
+-    ), f"Expected 1 task.md read, got {task_md_reads}: {counter}"
++    assert task_md_reads == 1, (
++        f"Expected 1 task.md read, got {task_md_reads}: {counter}"
++    )
+ 
+ 
+ def test_resolve_task_by_slug_reads_all(tmp_path: Path) -> None:
+diff --git a/tests/test_service_boundaries.py b/tests/test_service_boundaries.py
+index dadf089..0139466 100644
+--- a/tests/test_service_boundaries.py
++++ b/tests/test_service_boundaries.py
+@@ -811,9 +811,9 @@ def test_task_service_facade_has_been_removed() -> None:
+                 )
+             ):
+                 imports.append((str(source_path.relative_to(ROOT)), node.lineno))
+-    assert (
+-        not imports
+-    ), f"Production imports of the task service facade remain: {imports}"
++    assert not imports, (
++        f"Production imports of the task service facade remain: {imports}"
++    )
+ 
+ 
+ # specmason: req=REQ-0048 ac=AC-0531
+diff --git a/tests/test_task_directory_migration.py b/tests/test_task_directory_migration.py
+index c0ece8c..4f4d5a0 100644
+--- a/tests/test_task_directory_migration.py
++++ b/tests/test_task_directory_migration.py
+@@ -1123,7 +1123,7 @@ def test_active_task_ambiguity_lists_candidate_evidence_without_rebinding(
+ ) -> None:
+     from taskledger.storage.mixed_layout_recovery import plan_mixed_layout_recovery
+ 
+-    root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
++    _root, paths, _fork_paths, _candidate_paths = _ttsforge_recovery_fixture(tmp_path)
+     plan = plan_mixed_layout_recovery(paths)
+     blocker = next(
+         item
+@@ -2116,7 +2116,7 @@ def test_completed_receipt_reallocation_apply_moves_and_reindexes_complete_bundl
+         paths,
+         receipt_bytes,
+         historical_uuid,
+-        historical_task_id,
++        _historical_task_id,
+         inventory_before,
+         candidate_task_path,
+     ) = _completed_receipt_reuse_fixture(tmp_path)
+@@ -3081,9 +3081,9 @@ def test_mixed_layout_plan_blocks_deterministic_uuid_collision_without_mutation(
+     plan = plan_mixed_layout_recovery(paths)
+ 
+     assert plan.apply_safe is False
+-    assert (
+-        plan.blockers[0]["code"] == "TASKLEDGER_TASK_IDENTITY_CONFLICT"
+-    ), plan.blockers
++    assert plan.blockers[0]["code"] == "TASKLEDGER_TASK_IDENTITY_CONFLICT", (
++        plan.blockers
++    )
+     assert _file_snapshot(paths) == before_files
+ 
+ 
+diff --git a/tests/test_workspace_snapshot.py b/tests/test_workspace_snapshot.py
+index b47cdf5..3f39ee7 100644
+--- a/tests/test_workspace_snapshot.py
++++ b/tests/test_workspace_snapshot.py
+@@ -154,8 +154,7 @@ def test_snapshot_manifests_are_project_scoped_outside_the_source_repository(
+     context, _ = init_canonical_project_state(tmp_path, data_storage="project")
+     task = create_task(tmp_path, title="Snapshot task", description="", slug="snapshot")
+     manifest_ref = (
+-        f"runtime/workspace-snapshots/{task.task_uuid}/"
+-        "run-0002.workspace-snapshot.json"
++        f"runtime/workspace-snapshots/{task.task_uuid}/run-0002.workspace-snapshot.json"
+     )
+     snapshot = WorkspaceContentSnapshot(
+         git_commit="HEAD",
