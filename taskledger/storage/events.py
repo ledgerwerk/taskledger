@@ -1,10 +1,21 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from taskledger.domain.models import TaskEvent
 from taskledger.errors import LaunchError
+
+
+@dataclass(frozen=True, slots=True)
+class EventLogRecord:
+    event: TaskEvent
+    path: Path
+    line_number: int
+    raw_sha256: str
 
 
 def append_event(events_dir: Path, event: TaskEvent) -> Path:
@@ -18,28 +29,49 @@ def append_event(events_dir: Path, event: TaskEvent) -> Path:
     return path
 
 
-def load_events(events_dir: Path) -> list[TaskEvent]:
+def iter_event_records(events_dir: Path) -> Iterator[EventLogRecord]:
     if not events_dir.exists():
-        return []
-    events: list[TaskEvent] = []
+        return
     seen_ids: set[str] = set()
     for path in sorted(events_dir.glob("*.ndjson")):
         try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                payload = json.loads(line)
-                if isinstance(payload, dict):
+            with path.open("rb") as handle:
+                for line_number, raw_line in enumerate(handle, start=1):
+                    if not raw_line.strip():
+                        continue
+                    try:
+                        payload = json.loads(raw_line)
+                    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                        raise LaunchError(
+                            f"Failed to read event log {path}: {exc}"
+                        ) from exc
+                    if not isinstance(payload, dict):
+                        continue
                     event = TaskEvent.from_dict(payload)
                     if event.event_id in seen_ids:
                         raise LaunchError(
                             f"Duplicate event id detected: {event.event_id}"
                         )
                     seen_ids.add(event.event_id)
-                    events.append(event)
-        except (OSError, json.JSONDecodeError) as exc:
+                    yield EventLogRecord(
+                        event=event,
+                        path=path,
+                        line_number=line_number,
+                        raw_sha256=hashlib.sha256(raw_line).hexdigest(),
+                    )
+        except OSError as exc:
             raise LaunchError(f"Failed to read event log {path}: {exc}") from exc
-    return sorted(events, key=lambda item: (item.ts, item.event_id))
+
+
+def load_event_records(events_dir: Path) -> list[EventLogRecord]:
+    return list(iter_event_records(events_dir))
+
+
+def load_events(events_dir: Path) -> list[TaskEvent]:
+    return sorted(
+        (record.event for record in load_event_records(events_dir)),
+        key=lambda item: (item.ts, item.event_id),
+    )
 
 
 def load_recent_events(
@@ -92,8 +124,11 @@ def event_log_path(events_dir: Path, timestamp: str) -> Path:
 
 
 __all__ = [
+    "EventLogRecord",
     "append_event",
     "event_log_path",
+    "iter_event_records",
+    "load_event_records",
     "load_events",
     "load_recent_events",
     "next_event_id",

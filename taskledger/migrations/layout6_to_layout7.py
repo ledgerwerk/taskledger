@@ -26,6 +26,10 @@ from taskledger.domain.models import (
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
 from taskledger.ids import TASK_ID_FORMAT, parse_uuid7
+from taskledger.migrations.layout6_attribution import (
+    ReviewedLayout6Attributions,
+    load_layout6_attribution_map,
+)
 from taskledger.migrations.layout6_branch_layout import (
     Layout6Namespace,
     discover_layout6_source_for_context,
@@ -49,7 +53,6 @@ from taskledger.migrations.layout6_mount_topology import (
     backup_physical_mount_groups,
     compose_physical_mount_stages,
     discover_physical_mount_groups,
-    fingerprint_physical_mount_groups,
     managed_replacement_candidates,
     path_digest,
     physical_mount_stage_paths,
@@ -65,14 +68,18 @@ from taskledger.migrations.layout6_root_overlay import (
     root_overlay_namespace,
     root_overlay_paths,
     runtime_control_choices,
-    summarize_root_overlay,
 )
 from taskledger.migrations.layout6_secondary_merge import (
-    _inspect_secondary_state,
     _merge_agent_logs,
     _write_events,
     _write_snapshots,
+    assess_events,
+    assess_snapshots,
     collect_repo_registry,
+)
+from taskledger.migrations.layout6_to_layout7_plan import (
+    _collect_layout6_plan_evidence,
+    _layout6_source_summary,
 )
 from taskledger.storage.atomic import atomic_write_text
 from taskledger.storage.frontmatter import (
@@ -113,6 +120,7 @@ class _MigrationSources:
     introduction_records: list[_IntroductionSource]
     intro_map: dict[tuple[str, str], str]
     intro_slug_map: dict[tuple[str, str], str]
+    event_identity_history: dict[str, dict[str, object]]
 
 
 def _json_hash(value: object) -> str:
@@ -787,6 +795,7 @@ def plan_layout6_to_layout7(
     workspace_root: Path,
     *,
     active_task: str | None = None,
+    attribution_map: Path | None = None,
 ) -> dict[str, object]:
     """Build a deterministic, side-effect-free flattening plan."""
     from taskledger.storage.project_context import load_project_context
@@ -803,183 +812,16 @@ def plan_layout6_to_layout7(
         )
     if context.project_uuid is None:
         raise LaunchError("Layout-7 migration requires a canonical project UUID.")
-    (
-        source,
-        namespaces,
-        _paths_by_ref,
-        identities,
-        task_sources,
-        alias_to_uuid,
-        aliases,
-    ) = _read_sources(context)
-    blockers: list[dict[str, object]] = []
-    repo_registry_content, repo_blockers, repo_registry_deduplications = (
-        collect_repo_registry(namespaces)
-    )
-    blockers.extend(repo_blockers)
-    for task in task_sources:
-        if task.state == "incomplete":
-            blockers.append(
-                {
-                    "code": "incomplete_task_bundle",
-                    "source_ledger_ref": task.namespace.ref,
-                    "path": str(task.path),
-                    "task_uuid": str(task.task_uuid),
-                }
-            )
-    (
-        _introductions,
-        intro_map,
-        intro_slug_map,
-        intro_blockers,
-        introduction_deduplications,
-    ) = _collect_introductions(namespaces)
-    (
-        task_uuid_blockers,
-        task_bundle_deduplications,
-        tombstone_deduplications,
-    ) = _duplicate_uuid_blockers(
-        identities, task_sources, aliases, alias_to_uuid, intro_map
-    )
-    blockers.extend(task_uuid_blockers)
-    blockers.extend(intro_blockers)
-    releases, release_blockers, release_deduplications = _collect_release_conflicts(
-        namespaces, alias_to_uuid
-    )
-    blockers.extend(release_blockers)
-    lock_summary = _inspect_locks(namespaces, context.paths.runtime_root / "locks")
-    if lock_summary["active_count"] or lock_summary["malformed_count"]:
-        blockers.append({"code": "locks_block_migration", **lock_summary})
-    candidates, selected_active, active_blockers = _select_active_task_target(
-        source, namespaces, alias_to_uuid, aliases, active_task
-    )
-    blockers.extend(active_blockers)
-    relationship_count, relationship_blockers = _preflight_task_sources(
-        task_sources,
-        aliases,
-        alias_to_uuid,
-        intro_map,
-    )
-    blockers.extend(relationship_blockers)
-    (
-        event_count,
-        agent_log_count,
-        snapshot_count,
-        secondary_blockers,
-        event_deduplications,
-        agent_log_deduplications,
-        snapshot_deduplications,
-    ) = _inspect_secondary_state(namespaces, task_sources, alias_to_uuid, aliases)
-    blockers.extend(secondary_blockers)
-    mount_roots = (
-        ("data", context.paths.data_root),
-        ("logs", context.paths.logs_root),
-        ("runtime", context.paths.runtime_root),
-        ("indexes", context.paths.indexes_root),
-    )
-    physical_groups, topology_blockers = discover_physical_mount_groups(mount_roots)
-    blockers.extend(topology_blockers)
-    source_fingerprint = fingerprint_physical_mount_groups(physical_groups, blockers)
-    managed_replacements = managed_replacement_candidates(physical_groups)
-    alias_mapping = [
-        {
-            "source_ledger_ref": claim.source_scope,
-            "old_task_id": claim.alias,
-            "task_uuid": str(claim.task_uuid),
-            "new_task_id": aliases[claim.task_uuid],
-            "claim_strength": claim.strength,
-            "source_path": str(claim.source_path),
-        }
-        for claim in alias_to_uuid.claims
-    ]
-    intro_remaps = [
-        {
-            "source_ledger_ref": ref,
-            "old_intro_ref": old,
-            "new_intro_id": intro_map[(ref, old)],
-            "new_intro_slug": slug,
-        }
-        for (ref, old), slug in sorted(intro_slug_map.items())
-    ]
-    root_overlay = next(
-        namespace for namespace in namespaces if namespace.ref == ROOT_OVERLAY_REF
-    )
-    root_overlay_summary = summarize_root_overlay(
-        root_overlay, task_sources, candidates
-    )
-    control_choices, control_warnings, control_blockers = runtime_control_choices(
-        namespaces, source.selected_ref
-    )
-    blockers.extend(control_blockers)
-    source_summary = {
-        "layout_version": 6,
-        "source_fingerprint": source_fingerprint,
-        "physical_mount_groups": [
-            {"root": str(group.root), "logical_roles": list(group.logical_roles)}
-            for group in physical_groups
-        ],
-        "active_task_selection_rule": [
-            "explicit_override",
-            "selected_ledger_ref",
-            "sole_candidate",
-            "ambiguous_candidates_block",
-        ],
-        "root_overlay": root_overlay_summary,
-        "runtime_control_choices": control_choices,
-        "selected_ledger_ref": source.selected_ref,
-        "ledger_refs": list(source.refs),
-        "task_count_by_ref": {
-            namespace.ref: sum(
-                1
-                for task in task_sources
-                if task.namespace.ref == namespace.ref and task.state == "live"
-            )
-            for namespace in namespaces
-        },
-        "task_uuid_count": len({identity.task_uuid for identity in identities}),
-        "tombstone_reserved_count": len(
-            {
-                identity.task_uuid
-                for identity in identities
-                if identity.state in {"tombstone", "reserved"}
-            }
-        ),
-        "alias_mapping": alias_mapping,
-        "alias_collisions": alias_to_uuid.collisions(),
-        "task_bundle_deduplications": task_bundle_deduplications,
-        "tombstone_deduplications": tombstone_deduplications,
-        "introduction_remaps": intro_remaps,
-        "introduction_deduplications": introduction_deduplications,
-        "release_versions": releases,
-        "release_deduplications": release_deduplications,
-        "repo_registry_present": repo_registry_content is not None,
-        "repo_registry_deduplications": repo_registry_deduplications,
-        "active_task_candidates": [
-            {key: value for key, value in item.items() if key != "state"}
-            for item in candidates
-        ],
-        "active_task_target": selected_active,
-        "displaced_active_task_candidates": [
-            {key: value for key, value in item.items() if key != "state"}
-            for item in candidates
-            if selected_active is not None
-            and item.get("task_uuid") != selected_active.get("task_uuid")
-        ],
-        "locks": lock_summary,
-        "event_count": event_count,
-        "event_deduplications": event_deduplications,
-        "agent_log_count": agent_log_count,
-        "agent_log_deduplications": agent_log_deduplications,
-        "workspace_snapshot_deduplications": snapshot_deduplications,
-        "workspace_snapshot_count": snapshot_count,
-        "relationship_rewrite_count": relationship_count,
-    }
+
+    evidence = _collect_layout6_plan_evidence(context, active_task, attribution_map)
+    source_summary, control_warnings = _layout6_source_summary(evidence)
+    managed_replacements = managed_replacement_candidates(evidence.physical_groups)
     target_paths = _target_plan_paths(context)
     backup_paths: dict[str, str] = {}
     physical_backups: list[dict[str, object]] = []
-    for group in physical_groups:
+    for group in evidence.physical_groups:
         backup = group.root.with_name(
-            f"{group.root.name}.layout6-backup-{source_fingerprint[:12]}"
+            f"{group.root.name}.layout6-backup-{evidence.source_fingerprint[:12]}"
         )
         physical_backups.append(
             {
@@ -993,7 +835,7 @@ def plan_layout6_to_layout7(
     active_state_path = context.paths.active_task_path
     managed_deletions = (
         [str(active_state_path)]
-        if selected_active is None and active_state_path.exists()
+        if evidence.selected_active is None and active_state_path.exists()
         else []
     )
     plan_data: dict[str, object] = {
@@ -1007,7 +849,7 @@ def plan_layout6_to_layout7(
         },
         "backup_paths": backup_paths,
         "physical_backups": physical_backups,
-        "blockers": blockers,
+        "blockers": evidence.blockers,
         "warnings": [
             (
                 "Layout-6 namespace trees are retained as migration provenance; "
@@ -1015,7 +857,7 @@ def plan_layout6_to_layout7(
             ),
             *control_warnings,
             *sorted(
-                alias_to_uuid.reference_warnings,
+                evidence.alias_to_uuid.reference_warnings,
                 key=lambda warning: (
                     str(warning.get("source_ledger_ref", "")),
                     str(warning.get("path", "")),
@@ -1026,8 +868,8 @@ def plan_layout6_to_layout7(
             ),
         ],
     }
-    plan_data["status"] = "blocked" if blockers else "ready"
-    plan_data["ready"] = not blockers
+    plan_data["status"] = "blocked" if evidence.blockers else "ready"
+    plan_data["ready"] = not evidence.blockers
     plan_data["plan_id"] = _json_hash(plan_data)
     return plan_data
 
@@ -1690,7 +1532,10 @@ def _verify_layout7_doctor(workspace_root: Path) -> None:
 
 
 def _applied_layout7_result(
-    paths: Any, requested_plan_id: str | None, active_task: str | None
+    paths: Any,
+    requested_plan_id: str | None,
+    active_task: str | None,
+    attribution_map: Path | None,
 ) -> dict[str, object] | None:
     receipt_dir = paths.data_root / "migrations" / "layout6-to-layout7"
     receipts = sorted(receipt_dir.glob("*.json")) if receipt_dir.exists() else []
@@ -1721,6 +1566,43 @@ def _applied_layout7_result(
             f"Layout migration receipt is invalid: {receipt_path}",
             code="TASKLEDGER_LAYOUT7_RECEIPT_INVALID",
         )
+    reviewed_attribution = receipt.get("reviewed_attribution")
+    if reviewed_attribution is None:
+        if attribution_map is not None:
+            raise LaunchError(
+                "Completed layout migration did not use an attribution map.",
+                code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            )
+    else:
+        if attribution_map is None:
+            raise LaunchError(
+                "The completed migration requires its reviewed attribution map.",
+                code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            )
+        if (
+            not isinstance(reviewed_attribution, dict)
+            or not isinstance(reviewed_attribution.get("content_sha256"), str)
+            or attribution_map.is_symlink()
+            or not attribution_map.is_file()
+        ):
+            raise LaunchError(
+                "Completed layout migration attribution evidence is invalid.",
+                code="TASKLEDGER_LAYOUT7_RECEIPT_INVALID",
+            )
+        try:
+            attribution_sha256 = hashlib.sha256(
+                attribution_map.read_bytes()
+            ).hexdigest()
+        except OSError as exc:
+            raise LaunchError(
+                f"Unable to read attribution map: {attribution_map}",
+                code="TASKLEDGER_LAYOUT7_ATTRIBUTION_MAP_INVALID",
+            ) from exc
+        if attribution_sha256 != reviewed_attribution["content_sha256"]:
+            raise LaunchError(
+                "Attribution map differs from the completed migration receipt.",
+                code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            )
     target = receipt.get("active_task_target")
     target_uuid = target.get("task_uuid") if isinstance(target, dict) else None
     if active_task is not None:
@@ -1833,6 +1715,7 @@ def _write_stage_records(
     data_stage: Path,
     logs_stage: Path,
     runtime_stage: Path,
+    reviewed_attributions: ReviewedLayout6Attributions | None,
 ) -> None:
     stage_blockers: list[dict[str, object]] = []
     seen_live: set[UUID] = set()
@@ -1891,21 +1774,24 @@ def _write_stage_records(
         stage_blockers,
     )
     _merge_agent_logs(sources.namespaces, logs_stage)
-    _write_events(
+    event_assessment = assess_events(
         sources.namespaces,
-        logs_stage,
         sources.alias_to_uuid,
         sources.aliases,
-        stage_blockers,
+        sources.event_identity_history,
+        reviewed_attributions,
     )
-    _write_snapshots(
+    stage_blockers.extend(event_assessment.blockers)
+    _write_events(event_assessment, logs_stage)
+    snapshot_assessment = assess_snapshots(
         sources.namespaces,
         sources.task_sources,
-        runtime_stage,
         sources.alias_to_uuid,
         sources.aliases,
-        stage_blockers,
+        reviewed_attributions,
     )
+    stage_blockers.extend(snapshot_assessment.blockers)
+    _write_snapshots(snapshot_assessment, runtime_stage)
     source_summary = plan.get("source")
     selected_active = (
         source_summary.get("active_task_target")
@@ -1935,6 +1821,7 @@ def _prepare_layout7_stage(
     plan: dict[str, object],
     sources: _MigrationSources,
     stage_base: Path,
+    reviewed_attributions: ReviewedLayout6Attributions | None,
 ) -> set[UUID]:
     from taskledger.storage.indexes import rebuild_taskledger_indexes
     from taskledger.storage.workspace_paths import taskledger_paths_from_context
@@ -1981,7 +1868,13 @@ def _prepare_layout7_stage(
     if repo_registry_content is not None:
         (data_stage / "repos.json").write_bytes(repo_registry_content)
     _write_stage_records(
-        plan, sources, stage_base, data_stage, logs_stage, runtime_stage
+        plan,
+        sources,
+        stage_base,
+        data_stage,
+        logs_stage,
+        runtime_stage,
+        reviewed_attributions,
     )
     (runtime_stage / "locks").mkdir(exist_ok=True)
     staged_paths = _stage_paths(
@@ -2097,14 +1990,68 @@ def _publish_planned_mounts(
     return backup_paths, physical_backups, replacements, deletions
 
 
+def _layout6_migration_receipt(
+    plan_hash: str,
+    sources: _MigrationSources,
+    source_summary: dict[str, object],
+    selected_active: dict[str, object] | None,
+    task_count: int,
+    backup_paths: dict[str, str],
+    physical_backups: list[dict[str, object]],
+    replacement_records: list[dict[str, object]],
+    raw_deletions: list[str],
+) -> dict[str, object]:
+    return {
+        "plan_id": plan_hash,
+        "source_layout_version": 6,
+        "target_layout_version": TASKLEDGER_STORAGE_LAYOUT_VERSION,
+        "selected_source_ledger_ref": sources.source.selected_ref,
+        "ledger_refs": list(sources.source.refs),
+        "alias_mapping": source_summary.get("alias_mapping", []),
+        "introduction_remaps": source_summary.get("introduction_remaps", []),
+        "active_task_target": selected_active,
+        "active_task_selection_rule": source_summary.get(
+            "active_task_selection_rule", []
+        ),
+        "runtime_control_choices": source_summary.get("runtime_control_choices", []),
+        "locks": source_summary.get("locks", {}),
+        "task_count": task_count,
+        "backup_paths": backup_paths,
+        "physical_mount_groups": source_summary.get("physical_mount_groups", []),
+        "physical_backups": physical_backups,
+        "source_fingerprint": source_summary.get("source_fingerprint"),
+        "reviewed_attribution": source_summary.get("reviewed_attribution"),
+        "event_resolution_summary": source_summary.get("event_resolution_summary", {}),
+        "event_resolutions": source_summary.get("event_resolutions", []),
+        "workspace_snapshot_resolution_summary": source_summary.get(
+            "workspace_snapshot_resolution_summary", {}
+        ),
+        "workspace_snapshot_resolutions": source_summary.get(
+            "workspace_snapshot_resolutions", []
+        ),
+        "alias_collisions": source_summary.get("alias_collisions", []),
+        "root_overlay": source_summary.get("root_overlay", {}),
+        "active_task_candidates": source_summary.get("active_task_candidates", []),
+        "displaced_active_task_candidates": source_summary.get(
+            "displaced_active_task_candidates", []
+        ),
+        "managed_replacements": replacement_records,
+        "managed_deletions": raw_deletions,
+    }
+
+
 def apply_layout6_to_layout7(
     workspace_root: Path,
     *,
     plan_id: str | None = None,
     active_task: str | None = None,
     backup: bool = True,
+    attribution_map: Path | None = None,
 ) -> dict[str, object]:
     """Stage, verify, and publish one project-wide layout-7 namespace."""
+    from taskledger.storage.event_identity_history import (
+        load_event_identity_attributions,
+    )
     from taskledger.storage.indexes import rebuild_taskledger_indexes
     from taskledger.storage.project_context import load_project_context
 
@@ -2114,10 +2061,15 @@ def apply_layout6_to_layout7(
         current_meta is not None
         and current_meta.storage_layout_version == TASKLEDGER_STORAGE_LAYOUT_VERSION
     ):
-        applied = _applied_layout7_result(context.paths, plan_id, active_task)
+        applied = _applied_layout7_result(
+            context.paths, plan_id, active_task, attribution_map
+        )
         if applied is not None:
             return applied
-    plan = plan_layout6_to_layout7(workspace_root, active_task=active_task)
+    event_identity_history = load_event_identity_attributions(context.paths)
+    plan = plan_layout6_to_layout7(
+        workspace_root, active_task=active_task, attribution_map=attribution_map
+    )
     if plan_id is None:
         raise LaunchError(
             "Layout-6 to layout-7 apply requires a reviewed plan ID.",
@@ -2182,6 +2134,7 @@ def apply_layout6_to_layout7(
         intro_records,
         intro_map,
         intro_slug_map,
+        event_identity_history,
     )
     source_summary = plan.get("source")
     if not isinstance(source_summary, dict):
@@ -2204,17 +2157,50 @@ def apply_layout6_to_layout7(
             "Layout migration plan has no source fingerprint.",
             code="TASKLEDGER_MIGRATION_PLAN_STALE",
         )
+    reviewed_attributions = None
+    if attribution_map is not None:
+        unresolved_events = source_summary.get("reviewable_event_attributions")
+        unresolved_snapshots = source_summary.get(
+            "reviewable_workspace_snapshot_attributions"
+        )
+        if (
+            not isinstance(unresolved_events, list)
+            or not all(isinstance(item, dict) for item in unresolved_events)
+            or not isinstance(unresolved_snapshots, list)
+            or not all(isinstance(item, dict) for item in unresolved_snapshots)
+        ):
+            raise LaunchError(
+                "Layout migration plan has invalid attribution evidence.",
+                code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            )
+        reviewed_attributions = load_layout6_attribution_map(
+            attribution_map,
+            source_fingerprint=source_fingerprint,
+            unresolved_events=unresolved_events,
+            unresolved_snapshots=unresolved_snapshots,
+        )
+        if reviewed_attributions.summary() != source_summary.get(
+            "reviewed_attribution"
+        ):
+            raise LaunchError(
+                "Layout migration attribution map changed after planning.",
+                code="TASKLEDGER_MIGRATION_PLAN_STALE",
+            )
     if not isinstance(selected_active, dict):
         selected_active = None
     plan_hash = str(plan["plan_id"])
     stage_base = paths.data_root.parent / f".taskledger-layout7-stage-{plan_hash[:12]}"
-    expected_live = _prepare_layout7_stage(context, plan, sources, stage_base)
+    expected_live = _prepare_layout7_stage(
+        context, plan, sources, stage_base, reviewed_attributions
+    )
     if not backup:
         raise LaunchError(
             "Layout-6 to layout-7 migration requires a complete source backup.",
             code="TASKLEDGER_LAYOUT7_BACKUP_REQUIRED",
         )
-    final_plan = plan_layout6_to_layout7(workspace_root, active_task=active_task)
+    final_plan = plan_layout6_to_layout7(
+        workspace_root, active_task=active_task, attribution_map=attribution_map
+    )
     if final_plan.get("plan_id") != plan_hash:
         raise LaunchError(
             "Layout migration sources changed during staging; inspect a new plan.",
@@ -2257,38 +2243,17 @@ def apply_layout6_to_layout7(
     receipt_dir = paths.data_root / "migrations" / "layout6-to-layout7"
     receipt_dir.mkdir(parents=True, exist_ok=True)
     receipt_path = receipt_dir / f"{plan_hash}.json"
-    receipt = {
-        "plan_id": plan_hash,
-        "source_layout_version": 6,
-        "target_layout_version": TASKLEDGER_STORAGE_LAYOUT_VERSION,
-        "selected_source_ledger_ref": source.selected_ref,
-        "ledger_refs": list(source.refs),
-        "alias_mapping": source_summary.get("alias_mapping", [])
-        if isinstance(source_summary, dict)
-        else [],
-        "introduction_remaps": source_summary.get("introduction_remaps", [])
-        if isinstance(source_summary, dict)
-        else [],
-        "active_task_target": selected_active,
-        "active_task_selection_rule": source_summary.get(
-            "active_task_selection_rule", []
-        ),
-        "runtime_control_choices": source_summary.get("runtime_control_choices", []),
-        "locks": source_summary.get("locks", {}),
-        "task_count": expected_task_count,
-        "backup_paths": backup_paths,
-        "physical_mount_groups": source_summary.get("physical_mount_groups", []),
-        "physical_backups": physical_backups,
-        "source_fingerprint": source_fingerprint,
-        "alias_collisions": source_summary.get("alias_collisions", []),
-        "root_overlay": source_summary.get("root_overlay", {}),
-        "active_task_candidates": source_summary.get("active_task_candidates", []),
-        "displaced_active_task_candidates": source_summary.get(
-            "displaced_active_task_candidates", []
-        ),
-        "managed_replacements": replacement_records,
-        "managed_deletions": raw_deletions,
-    }
+    receipt = _layout6_migration_receipt(
+        plan_hash,
+        sources,
+        source_summary,
+        selected_active,
+        expected_task_count,
+        backup_paths,
+        physical_backups,
+        replacement_records,
+        raw_deletions,
+    )
     atomic_write_text(
         receipt_path, json.dumps(receipt, indent=2, sort_keys=True) + "\n"
     )

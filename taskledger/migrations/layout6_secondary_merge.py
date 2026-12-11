@@ -2,29 +2,106 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from taskledger.domain.models import TaskEvent
+from taskledger.errors import LaunchError
+from taskledger.migrations.layout6_attribution import ReviewedLayout6Attributions
 from taskledger.migrations.layout6_branch_layout import Layout6Namespace
 from taskledger.migrations.layout6_identity_resolution import (
     Layout6IdentityResolver,
-)
-from taskledger.migrations.layout6_identity_resolution import (
-    resolve_task_uuid as _resolve_task_uuid,
+    TaskReferenceResolution,
+    reference_blocker,
 )
 from taskledger.migrations.layout6_mount_topology import merge_tree as _merge_tree
 from taskledger.storage.atomic import atomic_write_text
+from taskledger.storage.events import EventLogRecord, load_event_records
 from taskledger.storage.frontmatter import read_markdown_front_matter
+
+
+@dataclass(frozen=True, slots=True)
+class Layout6EventSource:
+    source_ledger_ref: str
+    relative_path: str
+    path: Path
+    line_number: int
+    raw_sha256: str
+    event: TaskEvent
+
+
+@dataclass(frozen=True, slots=True)
+class Layout6ResolvedEvent:
+    source: Layout6EventSource
+    normalized: TaskEvent
+    basis: str
+    task_uuid: UUID | None
+    history_basis: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Layout6EventAssessment:
+    resolved_events: tuple[Layout6ResolvedEvent, ...]
+    events_to_write: tuple[TaskEvent, ...]
+    unresolved_events: tuple[dict[str, object], ...]
+    blockers: tuple[dict[str, object], ...]
+    deduplications: tuple[dict[str, object], ...]
+    event_count: int
+    global_event_count: int
+    resolution_counts: tuple[tuple[str, int], ...]
+
+    def resolution_summary(self) -> dict[str, int]:
+        return dict(self.resolution_counts)
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotRunReference:
+    owner_task_uuid: UUID
+    owner_source_ledger_ref: str
+    run_path: Path
+    workspace_snapshot_ref: str
+
+
+@dataclass(frozen=True, slots=True)
+class Layout6SnapshotSource:
+    source_ledger_ref: str
+    relative_path: str
+    path: Path
+    content: bytes
+    source_sha256: str
+    legacy_task_id: str
+    payload_task_uuid: object | None
+    referenced_by: tuple[SnapshotRunReference, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Layout6ResolvedSnapshot:
+    source: Layout6SnapshotSource
+    task_uuid: UUID
+    basis: str
+
+
+@dataclass(frozen=True, slots=True)
+class Layout6SnapshotAssessment:
+    resolved_snapshots: tuple[Layout6ResolvedSnapshot, ...]
+    blockers: tuple[dict[str, object], ...]
+    deduplications: tuple[dict[str, object], ...]
+    snapshot_count: int
+    resolution_counts: tuple[tuple[str, int], ...]
+
+    def resolution_summary(self) -> dict[str, int]:
+        return dict(self.resolution_counts)
 
 
 def snapshot_reference_owners(
     task_sources: tuple[Any, ...],
-) -> dict[tuple[str, str], set[UUID]]:
-    owners: dict[tuple[str, str], set[UUID]] = {}
+) -> dict[tuple[str, str], tuple[SnapshotRunReference, ...]]:
+    owners: dict[tuple[str, str], list[SnapshotRunReference]] = {}
     for task in task_sources:
         runs_dir = task.path / "runs"
         if not runs_dir.is_dir():
@@ -48,8 +125,835 @@ def snapshot_reference_owners(
             ):
                 continue
             relative = Path(*relative_parts).as_posix()
-            owners.setdefault((task.namespace.ref, relative), set()).add(task.task_uuid)
-    return owners
+            owner = SnapshotRunReference(
+                owner_task_uuid=task.task_uuid,
+                owner_source_ledger_ref=task.namespace.ref,
+                run_path=run_path,
+                workspace_snapshot_ref=reference,
+            )
+            owners.setdefault((task.namespace.ref, relative), []).append(owner)
+    return {
+        key: tuple(
+            sorted(
+                references,
+                key=lambda item: (
+                    str(item.owner_task_uuid),
+                    item.owner_source_ledger_ref,
+                    item.run_path.as_posix(),
+                    item.workspace_snapshot_ref,
+                ),
+            )
+        )
+        for key, references in owners.items()
+    }
+
+
+def _snapshot_references_details(
+    references: tuple[SnapshotRunReference, ...],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "owner_task_uuid": str(reference.owner_task_uuid),
+            "owner_source_ledger_ref": reference.owner_source_ledger_ref,
+            "run_path": str(reference.run_path),
+            "workspace_snapshot_ref": reference.workspace_snapshot_ref,
+        }
+        for reference in references
+    ]
+
+
+def _snapshot_candidate_details(
+    resolver: Layout6IdentityResolver,
+    source_scope: str,
+    legacy_task_id: str,
+    candidates: tuple[UUID, ...],
+    references: tuple[SnapshotRunReference, ...],
+) -> list[dict[str, object]]:
+    details: list[dict[str, object]] = []
+    for task_uuid in sorted(candidates, key=str):
+        claims = [
+            claim
+            for claim in resolver.claims
+            if claim.source_scope == source_scope
+            and claim.alias == legacy_task_id
+            and claim.task_uuid == task_uuid
+        ]
+        details.append(
+            {
+                "task_uuid": str(task_uuid),
+                "legacy_alias": legacy_task_id,
+                "claim_strengths": sorted({claim.strength for claim in claims}),
+                "source_paths": sorted({str(claim.source_path) for claim in claims}),
+                "referenced_by": _snapshot_references_details(
+                    tuple(
+                        reference
+                        for reference in references
+                        if reference.owner_task_uuid == task_uuid
+                    )
+                ),
+            }
+        )
+    return details
+
+
+def _snapshot_blocker(
+    source: Layout6SnapshotSource,
+    resolver: Layout6IdentityResolver,
+    code: str,
+    reason: str,
+    candidates: tuple[UUID, ...],
+) -> dict[str, object]:
+    return {
+        "code": code,
+        "source_ledger_ref": source.source_ledger_ref,
+        "path": str(source.path),
+        "relative_path": source.relative_path,
+        "source_sha256": source.source_sha256,
+        "legacy_task_id": source.legacy_task_id,
+        "payload_task_uuid": source.payload_task_uuid,
+        "candidate_task_uuids": sorted(str(item) for item in candidates),
+        "candidates": _snapshot_candidate_details(
+            resolver,
+            source.source_ledger_ref,
+            source.legacy_task_id,
+            candidates,
+            source.referenced_by,
+        ),
+        "referenced_by": _snapshot_references_details(source.referenced_by),
+        "reason": reason,
+    }
+
+
+def _assess_snapshot_source(
+    namespace: Layout6Namespace,
+    path: Path,
+    content: bytes,
+    payload: dict[str, object],
+    references_by_path: Mapping[tuple[str, str], tuple[SnapshotRunReference, ...]],
+    resolver: Layout6IdentityResolver,
+    aliases: dict[UUID, str],
+    reviewed_task_uuid: UUID | None = None,
+) -> tuple[Layout6ResolvedSnapshot | None, dict[str, object] | None]:
+    relative_path = path.relative_to(namespace.workspace_snapshots_dir).as_posix()
+    legacy_task_id = path.parent.name
+    payload_task_uuid = payload.get("task_uuid")
+    referenced_by = references_by_path.get((namespace.ref, relative_path), ())
+    source = Layout6SnapshotSource(
+        source_ledger_ref=namespace.ref,
+        relative_path=relative_path,
+        path=path,
+        content=content,
+        source_sha256=hashlib.sha256(content).hexdigest(),
+        legacy_task_id=legacy_task_id,
+        payload_task_uuid=payload_task_uuid,
+        referenced_by=referenced_by,
+    )
+    if payload_task_uuid is not None and not isinstance(payload_task_uuid, str):
+        return None, _snapshot_blocker(
+            source,
+            resolver,
+            "invalid_workspace_snapshot_owner",
+            "Snapshot task_uuid must be a UUID string or null.",
+            (),
+        )
+
+    alias_resolution = resolver.resolve(namespace.ref, legacy_task_id, None)
+    alias_candidates = alias_resolution.candidates
+    referenced_owners = tuple(
+        sorted({reference.owner_task_uuid for reference in referenced_by}, key=str)
+    )
+    task_uuid: UUID | None = None
+    basis: str | None = None
+
+    if isinstance(payload_task_uuid, str):
+        explicit_resolution = resolver.resolve(
+            namespace.ref, legacy_task_id, payload_task_uuid
+        )
+        if (
+            explicit_resolution.status != "resolved"
+            or explicit_resolution.task_uuid is None
+        ):
+            code = (
+                "workspace_snapshot_identity_conflict"
+                if explicit_resolution.status == "uuid_alias_mismatch"
+                else "unresolved_workspace_snapshot_owner"
+            )
+            return None, _snapshot_blocker(
+                source,
+                resolver,
+                code,
+                (
+                    "Explicit snapshot task_uuid conflicts with layout-6 "
+                    "identity evidence."
+                ),
+                explicit_resolution.candidates,
+            )
+        if referenced_owners and explicit_resolution.task_uuid not in referenced_owners:
+            return None, _snapshot_blocker(
+                source,
+                resolver,
+                "workspace_snapshot_owner_conflict",
+                ("Explicit snapshot task_uuid conflicts with run-reference ownership."),
+                tuple(
+                    sorted(
+                        (*referenced_owners, explicit_resolution.task_uuid),
+                        key=str,
+                    )
+                ),
+            )
+        task_uuid = explicit_resolution.task_uuid
+        basis = "explicit_payload_task_uuid"
+    elif len(referenced_owners) == 1:
+        task_uuid = referenced_owners[0]
+        authoritative_claims = {
+            claim.task_uuid
+            for claim in resolver.claims
+            if claim.source_scope == namespace.ref
+            and claim.alias == legacy_task_id
+            and claim.strength == "authoritative_legacy"
+        }
+        if authoritative_claims and task_uuid not in authoritative_claims:
+            return None, _snapshot_blocker(
+                source,
+                resolver,
+                "workspace_snapshot_owner_conflict",
+                (
+                    "Run-reference owner conflicts with authoritative path "
+                    "identity evidence."
+                ),
+                tuple(sorted((*authoritative_claims, task_uuid), key=str)),
+            )
+        basis = "unique_run_reference_owner"
+    elif len(referenced_owners) > 1:
+        authoritative_claims = {
+            claim.task_uuid
+            for claim in resolver.claims
+            if claim.source_scope == namespace.ref
+            and claim.alias == legacy_task_id
+            and claim.strength == "authoritative_legacy"
+        }
+        authoritative_owners = tuple(
+            owner for owner in referenced_owners if owner in authoritative_claims
+        )
+        if len(authoritative_claims) == 1 and len(authoritative_owners) == 1:
+            task_uuid = authoritative_owners[0]
+            basis = "authoritative_path_alias_and_run_references"
+        elif authoritative_claims and not authoritative_owners:
+            return None, _snapshot_blocker(
+                source,
+                resolver,
+                "workspace_snapshot_owner_conflict",
+                "Authoritative path identity evidence conflicts with run references.",
+                tuple(sorted((*referenced_owners, *authoritative_claims), key=str)),
+            )
+        else:
+            if reviewed_task_uuid in referenced_owners:
+                task_uuid = reviewed_task_uuid
+                basis = "operator_reviewed_layout_migration"
+            else:
+                return None, _snapshot_blocker(
+                    source,
+                    resolver,
+                    "ambiguous_workspace_snapshot_owner",
+                    "Multiple run records identify credible snapshot owners.",
+                    referenced_owners,
+                )
+    elif alias_resolution.status == "resolved":
+        task_uuid = alias_resolution.task_uuid
+        basis = "unique_path_alias"
+    else:
+        if (
+            alias_resolution.status == "ambiguous"
+            and reviewed_task_uuid in alias_candidates
+        ):
+            task_uuid = reviewed_task_uuid
+            basis = "operator_reviewed_layout_migration"
+        else:
+            code = (
+                "ambiguous_workspace_snapshot_owner"
+                if alias_resolution.status == "ambiguous"
+                else "unresolved_workspace_snapshot_owner"
+            )
+            reason = (
+                "Path alias has multiple credible task UUID candidates."
+                if alias_resolution.status == "ambiguous"
+                else "No authoritative candidate exists for the snapshot path alias."
+            )
+            return None, _snapshot_blocker(
+                source, resolver, code, reason, alias_candidates
+            )
+
+    if task_uuid is None or task_uuid not in aliases:
+        return None, _snapshot_blocker(
+            source,
+            resolver,
+            "unresolved_workspace_snapshot_owner",
+            "Resolved snapshot owner has no target layout-7 identity.",
+            (task_uuid,) if task_uuid is not None else (),
+        )
+    return Layout6ResolvedSnapshot(source, task_uuid, basis or ""), None
+
+
+def assess_snapshots(
+    namespaces: tuple[Layout6Namespace, ...],
+    task_sources: tuple[Any, ...],
+    resolver: Layout6IdentityResolver,
+    aliases: dict[UUID, str],
+    reviewed_attributions: ReviewedLayout6Attributions | None = None,
+) -> Layout6SnapshotAssessment:
+    references_by_path = snapshot_reference_owners(task_sources)
+    blockers: list[dict[str, object]] = []
+    reviewed_snapshots = (
+        {
+            (
+                item.source_ledger_ref,
+                item.relative_path,
+                item.source_sha256,
+            ): item.task_uuid
+            for item in reviewed_attributions.workspace_snapshots
+        }
+        if reviewed_attributions is not None
+        else {}
+    )
+    deduplications: list[dict[str, object]] = []
+    resolved_by_target: dict[tuple[UUID, str], Layout6ResolvedSnapshot] = {}
+    resolution_counts: dict[str, int] = {}
+    snapshot_count = 0
+
+    for namespace in namespaces:
+        root = namespace.workspace_snapshots_dir
+        if root.is_symlink():
+            blockers.append(
+                {
+                    "code": "symlink_source",
+                    "source_ledger_ref": namespace.ref,
+                    "path": str(root),
+                }
+            )
+            continue
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*.json")):
+            snapshot_count += 1
+            if path.is_symlink():
+                blockers.append(
+                    {
+                        "code": "symlink_source",
+                        "source_ledger_ref": namespace.ref,
+                        "path": str(path),
+                    }
+                )
+                continue
+            try:
+                content = path.read_bytes()
+                payload = json.loads(content)
+                if not isinstance(payload, dict):
+                    raise TypeError("snapshot must contain a JSON object")
+            except (
+                OSError,
+                json.JSONDecodeError,
+                UnicodeDecodeError,
+                TypeError,
+            ) as exc:
+                blockers.append(
+                    {
+                        "code": "invalid_workspace_snapshot",
+                        "source_ledger_ref": namespace.ref,
+                        "path": str(path),
+                        "message": str(exc),
+                    }
+                )
+                continue
+
+            relative_path = path.relative_to(root).as_posix()
+            reviewed_task_uuid = reviewed_snapshots.get(
+                (namespace.ref, relative_path, hashlib.sha256(content).hexdigest())
+            )
+            resolved, blocker = _assess_snapshot_source(
+                namespace,
+                path,
+                content,
+                payload,
+                references_by_path,
+                resolver,
+                aliases,
+                reviewed_task_uuid,
+            )
+            if blocker is not None:
+                blockers.append(blocker)
+                continue
+            if resolved is None:
+                continue
+            resolution_counts[resolved.basis] = (
+                resolution_counts.get(resolved.basis, 0) + 1
+            )
+            target_key = (resolved.task_uuid, path.name)
+            previous = resolved_by_target.get(target_key)
+            if previous is None:
+                resolved_by_target[target_key] = resolved
+                continue
+            target = (
+                Path("runtime")
+                / "workspace-snapshots"
+                / str(resolved.task_uuid)
+                / path.name
+            ).as_posix()
+            if previous.source.content != resolved.source.content:
+                blockers.append(
+                    {
+                        "code": "conflicting_workspace_snapshot",
+                        "source_ledger_ref": namespace.ref,
+                        "task_uuid": str(resolved.task_uuid),
+                        "target": target,
+                        "source_scopes": sorted(
+                            (
+                                previous.source.source_ledger_ref,
+                                namespace.ref,
+                            )
+                        ),
+                        "source_paths": sorted((str(previous.source.path), str(path))),
+                        "source_sha256s": sorted(
+                            (
+                                previous.source.source_sha256,
+                                resolved.source.source_sha256,
+                            )
+                        ),
+                    }
+                )
+            else:
+                deduplications.append(
+                    {
+                        "kind": "workspace_snapshot",
+                        "task_uuid": str(resolved.task_uuid),
+                        "target": target,
+                        "canonical_source_scope": previous.source.source_ledger_ref,
+                        "canonical_source_path": str(previous.source.path),
+                        "source_scope": namespace.ref,
+                        "source_path": str(path),
+                    }
+                )
+
+    return Layout6SnapshotAssessment(
+        resolved_snapshots=tuple(
+            resolved_by_target[key]
+            for key in sorted(
+                resolved_by_target, key=lambda item: (str(item[0]), item[1])
+            )
+        ),
+        blockers=tuple(blockers),
+        deduplications=tuple(deduplications),
+        snapshot_count=snapshot_count,
+        resolution_counts=tuple(sorted(resolution_counts.items())),
+    )
+
+
+def _event_candidate_details(
+    resolver: Layout6IdentityResolver,
+    source_scope: str,
+    task_id: str,
+    candidates: tuple[UUID, ...],
+) -> list[dict[str, object]]:
+    details: list[dict[str, object]] = []
+    for task_uuid in sorted(candidates, key=str):
+        claims = [
+            claim
+            for claim in resolver.claims
+            if claim.source_scope == source_scope
+            and claim.alias == task_id
+            and claim.task_uuid == task_uuid
+        ]
+        details.append(
+            {
+                "task_uuid": str(task_uuid),
+                "legacy_alias": task_id,
+                "claim_strengths": sorted({claim.strength for claim in claims}),
+                "source_paths": sorted({str(claim.source_path) for claim in claims}),
+            }
+        )
+    return details
+
+
+def _validate_event_history(
+    event: TaskEvent,
+    resolution: TaskReferenceResolution,
+    history_mapping: dict[str, object] | None,
+    occurrences: list[Any],
+    resolver: Layout6IdentityResolver,
+) -> tuple[str | None, UUID | None]:
+    if history_mapping is None:
+        return None, None
+    try:
+        history_uuid = UUID(str(history_mapping.get("task_uuid")))
+    except ValueError:
+        return "Durable event identity history has an invalid task UUID.", None
+    if history_uuid not in resolver.known_uuids:
+        return (
+            "Durable event identity history references an unknown task UUID.",
+            history_uuid,
+        )
+    if history_mapping.get("source_legacy_task_id") != event.task_id:
+        return (
+            "Durable event identity history does not match the stored task alias.",
+            history_uuid,
+        )
+    if any(other.event.to_dict() != event.to_dict() for other in occurrences):
+        return (
+            "Event ID occurs with differing source records across namespaces.",
+            history_uuid,
+        )
+    if resolution.status == "uuid_alias_mismatch":
+        return "Explicit task UUID conflicts with alias evidence.", history_uuid
+    if history_uuid not in resolution.candidates:
+        return (
+            "Durable event identity history is outside the current candidate set.",
+            history_uuid,
+        )
+    if event.task_uuid is not None and event.task_uuid != str(history_uuid):
+        return (
+            "Explicit task UUID conflicts with durable event identity history.",
+            history_uuid,
+        )
+    return None, history_uuid
+
+
+def _load_event_sources(
+    namespaces: tuple[Layout6Namespace, ...],
+) -> tuple[list[tuple[Layout6Namespace, EventLogRecord]], list[dict[str, object]], int]:
+    sources: list[tuple[Layout6Namespace, EventLogRecord]] = []
+    blockers: list[dict[str, object]] = []
+    event_count = 0
+    for namespace in namespaces:
+        try:
+            records = load_event_records(namespace.events_dir)
+        except LaunchError as exc:
+            blockers.append(
+                {
+                    "code": "invalid_events",
+                    "source_ledger_ref": namespace.ref,
+                    "path": str(namespace.events_dir),
+                    "message": str(exc),
+                }
+            )
+            continue
+        event_count += len(records)
+        sources.extend((namespace, record) for record in records)
+    return sources, blockers, event_count
+
+
+def _assess_event_source(
+    namespace: Layout6Namespace,
+    record: EventLogRecord,
+    resolver: Layout6IdentityResolver,
+    aliases: dict[UUID, str],
+    history: Mapping[str, dict[str, object]],
+    reviewed_task_uuid: UUID | None,
+    occurrences: list[EventLogRecord],
+) -> tuple[Layout6ResolvedEvent | None, dict[str, object] | None, bool]:
+    event = record.event
+    relative_path = record.path.relative_to(namespace.events_dir).as_posix()
+    source = Layout6EventSource(
+        source_ledger_ref=namespace.ref,
+        path=record.path,
+        relative_path=relative_path,
+        line_number=record.line_number,
+        raw_sha256=record.raw_sha256,
+        event=event,
+    )
+    if event.task_id == "*":
+        if event.task_uuid is not None:
+            blocker = {
+                "code": "global_event_uuid_conflict",
+                "source_ledger_ref": namespace.ref,
+                "path": str(record.path),
+                "relative_path": relative_path,
+                "line_number": record.line_number,
+                "event_id": event.event_id,
+                "task_id": event.task_id,
+                "task_uuid": event.task_uuid,
+                "raw_sha256": record.raw_sha256,
+            }
+            return None, blocker, False
+        return (
+            Layout6ResolvedEvent(
+                source=source,
+                normalized=event,
+                basis="global_event_sentinel",
+                task_uuid=None,
+            ),
+            None,
+            True,
+        )
+
+    resolution = resolver.resolve(namespace.ref, event.task_id, event.task_uuid)
+    if resolution.warning is not None:
+        warning: dict[str, object] = {
+            "code": resolution.warning,
+            "source_ledger_ref": namespace.ref,
+            "field": "task_id",
+            "task_id": event.task_id,
+            "task_uuid": event.task_uuid,
+            "path": str(record.path),
+        }
+        if warning not in resolver.reference_warnings:
+            resolver.reference_warnings.append(warning)
+
+    candidates = resolution.candidates
+    history_mapping = history.get(event.event_id)
+    history_error, history_uuid = _validate_event_history(
+        event,
+        resolution,
+        history_mapping,
+        occurrences,
+        resolver,
+    )
+    if history_error is not None:
+        code = (
+            "task_reference_uuid_alias_mismatch"
+            if resolution.status == "uuid_alias_mismatch"
+            else "event_identity_history_conflict"
+        )
+        blocker = {
+            "code": code,
+            "source_ledger_ref": namespace.ref,
+            "path": str(record.path),
+            "relative_path": relative_path,
+            "field": "task_id",
+            "line_number": record.line_number,
+            "event_id": event.event_id,
+            "timestamp": event.ts,
+            "event": event.event,
+            "task_id": event.task_id,
+            "task_uuid": event.task_uuid,
+            "stored_task_id": event.task_id,
+            "stored_task_uuid": event.task_uuid,
+            "raw_sha256": record.raw_sha256,
+            "reason": history_error,
+            "candidate_task_uuids": sorted(str(item) for item in candidates),
+            "candidates": _event_candidate_details(
+                resolver, namespace.ref, event.task_id, candidates
+            ),
+        }
+        return None, blocker, False
+
+    if history_uuid is not None and event.task_uuid is None:
+        task_uuid = history_uuid
+        basis = "durable_event_identity_history"
+        history_basis = (
+            str(history_mapping.get("basis")) if history_mapping is not None else None
+        )
+    elif resolution.status == "ambiguous" and reviewed_task_uuid in candidates:
+        task_uuid = reviewed_task_uuid
+        basis = "operator_reviewed_layout_migration"
+        history_basis = None
+    elif resolution.status == "resolved" and resolution.task_uuid is not None:
+        task_uuid = resolution.task_uuid
+        basis = (
+            "explicit_task_uuid"
+            if resolution.resolved_by == "task_uuid"
+            else "unique_legacy_alias"
+        )
+        history_basis = None
+    else:
+        blocker = reference_blocker(
+            resolution,
+            source_scope=namespace.ref,
+            path=record.path,
+            field="task_id",
+            task_id=event.task_id,
+            task_uuid=event.task_uuid,
+        )
+        reason = {
+            "ambiguous": "Multiple credible task UUID candidates exist.",
+            "unknown": (
+                "No authoritative candidate exists; reviewed attribution cannot "
+                "safely resolve this record."
+            ),
+            "uuid_alias_mismatch": "Explicit task UUID conflicts with alias evidence.",
+        }.get(resolution.status, "Event task identity could not be resolved.")
+        blocker.update(
+            {
+                "relative_path": relative_path,
+                "line_number": record.line_number,
+                "event_id": event.event_id,
+                "timestamp": event.ts,
+                "event": event.event,
+                "stored_task_id": event.task_id,
+                "stored_task_uuid": event.task_uuid,
+                "raw_sha256": record.raw_sha256,
+                "reason": reason,
+                "candidate_task_uuids": sorted(str(item) for item in candidates),
+                "candidates": _event_candidate_details(
+                    resolver, namespace.ref, event.task_id, candidates
+                ),
+            }
+        )
+        return None, blocker, False
+
+    if task_uuid not in aliases:
+        blocker = reference_blocker(
+            resolver.resolve(namespace.ref, event.task_id, str(task_uuid)),
+            source_scope=namespace.ref,
+            path=record.path,
+            field="task_id",
+            task_id=event.task_id,
+            task_uuid=str(task_uuid),
+        )
+        blocker.update(
+            {
+                "relative_path": relative_path,
+                "line_number": record.line_number,
+                "event_id": event.event_id,
+                "timestamp": event.ts,
+                "event": event.event,
+                "stored_task_id": event.task_id,
+                "stored_task_uuid": event.task_uuid,
+                "raw_sha256": record.raw_sha256,
+                "reason": "Resolved UUID has no target layout-7 alias.",
+                "candidate_task_uuids": sorted(str(item) for item in candidates),
+                "candidates": _event_candidate_details(
+                    resolver, namespace.ref, event.task_id, candidates
+                ),
+            }
+        )
+        return None, blocker, False
+
+    normalized = replace(event, task_id=aliases[task_uuid], task_uuid=str(task_uuid))
+    return (
+        Layout6ResolvedEvent(
+            source=source,
+            normalized=normalized,
+            basis=basis,
+            task_uuid=task_uuid,
+            history_basis=history_basis,
+        ),
+        None,
+        False,
+    )
+
+
+def _deduplicate_resolved_events(
+    resolved: list[Layout6ResolvedEvent],
+) -> tuple[tuple[TaskEvent, ...], list[dict[str, object]], list[dict[str, object]]]:
+    events_by_id: dict[str, TaskEvent] = {}
+    event_sources: dict[str, tuple[str, str]] = {}
+    blockers: list[dict[str, object]] = []
+    deduplications: list[dict[str, object]] = []
+    for item in resolved:
+        normalized = item.normalized
+        previous = events_by_id.get(normalized.event_id)
+        if previous is None:
+            events_by_id[normalized.event_id] = normalized
+            event_sources[normalized.event_id] = (
+                item.source.source_ledger_ref,
+                str(item.source.path),
+            )
+            continue
+        previous_scope, previous_path = event_sources[normalized.event_id]
+        if previous.to_dict() != normalized.to_dict():
+            blockers.append(
+                {
+                    "code": "duplicate_event_id",
+                    "event_id": normalized.event_id,
+                    "source_ledger_ref": item.source.source_ledger_ref,
+                    "source_scopes": sorted(
+                        (previous_scope, item.source.source_ledger_ref)
+                    ),
+                    "source_paths": sorted((previous_path, str(item.source.path))),
+                    "differing_fields": sorted(
+                        key
+                        for key in previous.to_dict()
+                        if previous.to_dict()[key] != normalized.to_dict()[key]
+                    ),
+                }
+            )
+        else:
+            deduplications.append(
+                {
+                    "kind": "event",
+                    "event_id": normalized.event_id,
+                    "task_uuid": normalized.task_uuid,
+                    "canonical_source_scope": previous_scope,
+                    "canonical_source_path": previous_path,
+                    "source_scope": item.source.source_ledger_ref,
+                    "source_path": str(item.source.path),
+                }
+            )
+    return (
+        tuple(
+            sorted(events_by_id.values(), key=lambda event: (event.ts, event.event_id))
+        ),
+        deduplications,
+        blockers,
+    )
+
+
+def assess_events(
+    namespaces: tuple[Layout6Namespace, ...],
+    resolver: Layout6IdentityResolver,
+    aliases: dict[UUID, str],
+    event_identity_history: Mapping[str, dict[str, object]] | None = None,
+    reviewed_attributions: ReviewedLayout6Attributions | None = None,
+) -> Layout6EventAssessment:
+    reviewed_events = (
+        {
+            (
+                item.source_ledger_ref,
+                item.relative_path,
+                item.event_id,
+                item.raw_sha256,
+            ): item.task_uuid
+            for item in reviewed_attributions.events
+        }
+        if reviewed_attributions is not None
+        else {}
+    )
+    sources, blockers, event_count = _load_event_sources(namespaces)
+    history = event_identity_history or {}
+    occurrences_by_id: dict[str, list[EventLogRecord]] = {}
+    for _namespace, record in sources:
+        occurrences_by_id.setdefault(record.event.event_id, []).append(record)
+
+    resolved: list[Layout6ResolvedEvent] = []
+    unresolved: list[dict[str, object]] = []
+    global_event_count = 0
+    resolution_counts: dict[str, int] = {}
+    for namespace, record in sources:
+        relative_path = record.path.relative_to(namespace.events_dir).as_posix()
+        reviewed_task_uuid = reviewed_events.get(
+            (namespace.ref, relative_path, record.event.event_id, record.raw_sha256)
+        )
+        item, blocker, is_global = _assess_event_source(
+            namespace,
+            record,
+            resolver,
+            aliases,
+            history,
+            reviewed_task_uuid,
+            occurrences_by_id[record.event.event_id],
+        )
+        if blocker is not None:
+            blockers.append(blocker)
+            unresolved.append(blocker)
+            continue
+        assert item is not None
+        resolved.append(item)
+        global_event_count += is_global
+        resolution_counts[item.basis] = resolution_counts.get(item.basis, 0) + 1
+
+    events_to_write, deduplications, duplicate_blockers = _deduplicate_resolved_events(
+        resolved
+    )
+    blockers.extend(duplicate_blockers)
+    return Layout6EventAssessment(
+        resolved_events=tuple(resolved),
+        events_to_write=events_to_write,
+        unresolved_events=tuple(unresolved),
+        blockers=tuple(blockers),
+        deduplications=tuple(deduplications),
+        event_count=event_count,
+        global_event_count=global_event_count,
+        resolution_counts=tuple(sorted(resolution_counts.items())),
+    )
 
 
 def collect_repo_registry(
@@ -153,270 +1057,61 @@ def _inspect_secondary_state(
     task_sources: tuple[Any, ...],
     alias_to_uuid: Layout6IdentityResolver,
     aliases: dict[UUID, str],
+    event_identity_history: Mapping[str, dict[str, object]] | None = None,
+    reviewed_attributions: ReviewedLayout6Attributions | None = None,
 ) -> tuple[
     int,
     int,
     int,
+    int,
     list[dict[str, object]],
     list[dict[str, object]],
     list[dict[str, object]],
     list[dict[str, object]],
+    Layout6EventAssessment,
+    Layout6SnapshotAssessment,
 ]:
-    from taskledger.storage.events import load_events
-
-    snapshot_owners = snapshot_reference_owners(task_sources)
-
-    event_count = 0
-    agent_log_count = 0
-    snapshot_count = 0
-    blockers: list[dict[str, object]] = []
-    events_by_id: dict[str, TaskEvent] = {}
-    event_sources: dict[str, tuple[str, str]] = {}
-    event_deduplications: list[dict[str, object]] = []
+    event_assessment = assess_events(
+        namespaces,
+        alias_to_uuid,
+        aliases,
+        event_identity_history,
+        reviewed_attributions,
+    )
+    snapshot_assessment = assess_snapshots(
+        namespaces, task_sources, alias_to_uuid, aliases, reviewed_attributions
+    )
+    blockers = [*event_assessment.blockers, *snapshot_assessment.blockers]
     agent_logs: dict[str, bytes] = {}
     agent_log_sources: dict[str, tuple[str, str]] = {}
     agent_log_deduplications: list[dict[str, object]] = []
-    snapshots: dict[tuple[UUID, str], bytes] = {}
-    snapshot_sources: dict[tuple[UUID, str], tuple[str, str]] = {}
-    snapshot_deduplications: list[dict[str, object]] = []
+    agent_log_count = 0
+
     for namespace in namespaces:
-        try:
-            events = load_events(namespace.events_dir)
-        except Exception as exc:  # noqa: BLE001
-            blockers.append(
-                {
-                    "code": "invalid_events",
-                    "source_ledger_ref": namespace.ref,
-                    "path": str(namespace.events_dir),
-                    "message": str(exc),
-                }
-            )
-            events = []
-        event_count += len(events)
-        for event in events:
-            source_path = namespace.events_dir / f"{event.ts[:10]}.ndjson"
-            task_uuid = _resolve_task_uuid(
-                namespace.ref,
-                event.task_id,
-                event.task_uuid,
-                alias_to_uuid,
-                path=source_path,
-                field="task_id",
-                blockers=blockers,
-            )
-            if task_uuid is None or task_uuid not in aliases:
-                continue
-            normalized = replace(
-                event, task_id=aliases[task_uuid], task_uuid=str(task_uuid)
-            )
-            previous = events_by_id.get(normalized.event_id)
-            if previous is not None:
-                previous_payload = previous.to_dict()
-                incoming_payload = normalized.to_dict()
-                previous_scope, previous_path = event_sources[normalized.event_id]
-                if previous_payload != incoming_payload:
-                    blockers.append(
-                        {
-                            "code": "duplicate_event_id",
-                            "event_id": normalized.event_id,
-                            "source_ledger_ref": namespace.ref,
-                            "source_scopes": sorted((previous_scope, namespace.ref)),
-                            "source_paths": sorted((previous_path, str(source_path))),
-                            "differing_fields": sorted(
-                                key
-                                for key in previous_payload
-                                if previous_payload[key] != incoming_payload[key]
-                            ),
-                        }
-                    )
-                else:
-                    event_deduplications.append(
-                        {
-                            "kind": "event",
-                            "event_id": normalized.event_id,
-                            "task_uuid": str(task_uuid),
-                            "canonical_source_scope": previous_scope,
-                            "canonical_source_path": previous_path,
-                            "source_scope": namespace.ref,
-                            "source_path": str(source_path),
-                        }
-                    )
-            else:
-                events_by_id[normalized.event_id] = normalized
-                event_sources[normalized.event_id] = (namespace.ref, str(source_path))
-        (
-            namespace_agent_log_count,
-            agent_log_blockers,
-            namespace_agent_log_deduplications,
-        ) = _inspect_agent_logs(namespace, agent_logs, agent_log_sources)
+        namespace_agent_log_count, agent_log_blockers, deduplications = (
+            _inspect_agent_logs(namespace, agent_logs, agent_log_sources)
+        )
         agent_log_count += namespace_agent_log_count
         blockers.extend(agent_log_blockers)
-        agent_log_deduplications.extend(namespace_agent_log_deduplications)
-        root = namespace.workspace_snapshots_dir
-        if not root.exists():
-            continue
-        for path in sorted(root.rglob("*.json")):
-            snapshot_count += 1
-            if path.is_symlink():
-                blockers.append({"code": "symlink_source", "path": str(path)})
-                continue
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(payload, dict):
-                    raise TypeError("snapshot must contain a JSON object")
-                relative = path.relative_to(root).as_posix()
-                referenced_owners = snapshot_owners.get(
-                    (namespace.ref, relative), set()
-                )
-                payload_ref = payload.get("task_uuid")
-                if len(referenced_owners) > 1 and not isinstance(payload_ref, str):
-                    blockers.append(
-                        {
-                            "code": "ambiguous_workspace_snapshot_owner",
-                            "source_ledger_ref": namespace.ref,
-                            "path": str(path),
-                            "field": "workspace_snapshot_ref",
-                            "candidate_task_uuids": sorted(
-                                str(owner_uuid) for owner_uuid in referenced_owners
-                            ),
-                        }
-                    )
-                owner_ref = (
-                    str(next(iter(referenced_owners)))
-                    if len(referenced_owners) == 1 and not isinstance(payload_ref, str)
-                    else payload_ref
-                )
-                task_uuid = _resolve_task_uuid(
-                    namespace.ref,
-                    path.parent.name,
-                    owner_ref if isinstance(owner_ref, str) else None,
-                    alias_to_uuid,
-                    path=path,
-                    field="task_uuid",
-                    blockers=blockers,
-                )
-                if task_uuid is None:
-                    continue
-                key = (task_uuid, path.name)
-                content = path.read_bytes()
-                previous_snapshot = snapshots.get(key)
-                target = (
-                    Path("runtime") / "workspace-snapshots" / str(task_uuid) / path.name
-                ).as_posix()
-                if previous_snapshot is not None:
-                    previous_scope, previous_path = snapshot_sources[key]
-                    if previous_snapshot != content:
-                        blockers.append(
-                            {
-                                "code": "conflicting_workspace_snapshot",
-                                "source_ledger_ref": namespace.ref,
-                                "task_uuid": str(task_uuid),
-                                "target": target,
-                                "source_scopes": sorted(
-                                    (previous_scope, namespace.ref)
-                                ),
-                                "source_paths": sorted((previous_path, str(path))),
-                            }
-                        )
-                    else:
-                        snapshot_deduplications.append(
-                            {
-                                "kind": "workspace_snapshot",
-                                "task_uuid": str(task_uuid),
-                                "target": target,
-                                "canonical_source_scope": previous_scope,
-                                "canonical_source_path": previous_path,
-                                "source_scope": namespace.ref,
-                                "source_path": str(path),
-                            }
-                        )
-                else:
-                    snapshots[key] = content
-                    snapshot_sources[key] = (namespace.ref, str(path))
-            except Exception as exc:  # noqa: BLE001
-                blockers.append(
-                    {
-                        "code": "invalid_workspace_snapshot",
-                        "source_ledger_ref": namespace.ref,
-                        "path": str(path),
-                        "message": str(exc),
-                    }
-                )
+        agent_log_deduplications.extend(deduplications)
+
     return (
-        event_count,
+        event_assessment.event_count,
+        event_assessment.global_event_count,
         agent_log_count,
-        snapshot_count,
+        snapshot_assessment.snapshot_count,
         blockers,
-        event_deduplications,
+        list(event_assessment.deduplications),
         agent_log_deduplications,
-        snapshot_deduplications,
+        list(snapshot_assessment.deduplications),
+        event_assessment,
+        snapshot_assessment,
     )
 
 
-def _write_events(
-    namespaces: tuple[Layout6Namespace, ...],
-    stage: Path,
-    alias_to_uuid: Layout6IdentityResolver,
-    aliases: dict[UUID, str],
-    blockers: list[dict[str, object]],
-) -> None:
-    from taskledger.storage.events import load_events
-
-    events_by_id: dict[str, TaskEvent] = {}
-    event_sources: dict[str, tuple[str, str]] = {}
-    for namespace in namespaces:
-        try:
-            source_events = load_events(namespace.events_dir)
-        except Exception as exc:  # noqa: BLE001
-            blockers.append(
-                {
-                    "code": "invalid_events",
-                    "source_ledger_ref": namespace.ref,
-                    "message": str(exc),
-                }
-            )
-            continue
-        for event in source_events:
-            source_path = namespace.events_dir / f"{event.ts[:10]}.ndjson"
-            resolved = _resolve_task_uuid(
-                namespace.ref,
-                event.task_id,
-                event.task_uuid,
-                alias_to_uuid,
-                path=source_path,
-                field="task_id",
-                blockers=blockers,
-            )
-            if resolved is None or resolved not in aliases:
-                continue
-            normalized = replace(
-                event, task_id=aliases[resolved], task_uuid=str(resolved)
-            )
-            previous = events_by_id.get(normalized.event_id)
-            if previous is not None:
-                previous_payload = previous.to_dict()
-                incoming_payload = normalized.to_dict()
-                previous_scope, previous_path = event_sources[normalized.event_id]
-                if previous_payload != incoming_payload:
-                    blockers.append(
-                        {
-                            "code": "duplicate_event_id",
-                            "event_id": normalized.event_id,
-                            "source_ledger_ref": namespace.ref,
-                            "source_scopes": sorted((previous_scope, namespace.ref)),
-                            "source_paths": sorted((previous_path, str(source_path))),
-                            "differing_fields": sorted(
-                                key
-                                for key in previous_payload
-                                if previous_payload[key] != incoming_payload[key]
-                            ),
-                        }
-                    )
-            else:
-                events_by_id[normalized.event_id] = normalized
-                event_sources[normalized.event_id] = (namespace.ref, str(source_path))
+def _write_events(assessment: Layout6EventAssessment, stage: Path) -> None:
     by_date: dict[str, list[TaskEvent]] = {}
-    for event in events_by_id.values():
+    for event in assessment.events_to_write:
         by_date.setdefault(event.ts[:10], []).append(event)
     for date in sorted(by_date):
         events = by_date[date]
@@ -430,87 +1125,14 @@ def _write_events(
 
 
 def _write_snapshots(
-    namespaces: tuple[Layout6Namespace, ...],
-    task_sources: tuple[Any, ...],
+    assessment: Layout6SnapshotAssessment,
     stage: Path,
-    alias_to_uuid: Layout6IdentityResolver,
-    aliases: dict[UUID, str],
-    blockers: list[dict[str, object]],
 ) -> None:
-    snapshot_owners = snapshot_reference_owners(task_sources)
-    for namespace in namespaces:
-        root = namespace.workspace_snapshots_dir
-        if not root.exists():
-            continue
-        for path in sorted(root.rglob("*.json")):
-            if path.is_symlink():
-                blockers.append(
-                    {
-                        "code": "symlink_source",
-                        "source_ledger_ref": namespace.ref,
-                        "path": str(path),
-                    }
-                )
-                continue
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                raw_uuid = (
-                    payload.get("task_uuid") if isinstance(payload, dict) else None
-                )
-                relative = path.relative_to(root).as_posix()
-                referenced_owners = snapshot_owners.get(
-                    (namespace.ref, relative), set()
-                )
-                if len(referenced_owners) > 1 and not isinstance(raw_uuid, str):
-                    blockers.append(
-                        {
-                            "code": "ambiguous_workspace_snapshot_owner",
-                            "source_ledger_ref": namespace.ref,
-                            "path": str(path),
-                            "field": "workspace_snapshot_ref",
-                            "candidate_task_uuids": sorted(
-                                str(owner_uuid) for owner_uuid in referenced_owners
-                            ),
-                        }
-                    )
-                owner_ref = (
-                    str(next(iter(referenced_owners)))
-                    if len(referenced_owners) == 1 and not isinstance(raw_uuid, str)
-                    else raw_uuid
-                )
-                task_uuid = _resolve_task_uuid(
-                    namespace.ref,
-                    path.parent.name,
-                    owner_ref if isinstance(owner_ref, str) else None,
-                    alias_to_uuid,
-                    path=path,
-                    field="task_uuid",
-                    blockers=blockers,
-                )
-                if task_uuid is None or task_uuid not in aliases:
-                    continue
-                content = path.read_bytes()
-                target = stage / "workspace-snapshots" / str(task_uuid) / path.name
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if target.exists() and target.read_bytes() != content:
-                    blockers.append(
-                        {
-                            "code": "conflicting_workspace_snapshot",
-                            "path": str(path),
-                            "target": str(target),
-                        }
-                    )
-                elif not target.exists():
-                    target.write_bytes(content)
-            except Exception as exc:  # noqa: BLE001
-                blockers.append(
-                    {
-                        "code": "invalid_workspace_snapshot",
-                        "source_ledger_ref": namespace.ref,
-                        "path": str(path),
-                        "message": str(exc),
-                    }
-                )
+    for item in assessment.resolved_snapshots:
+        target = stage / "workspace-snapshots" / str(item.task_uuid)
+        target = target / item.source.path.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(item.source.content)
 
 
 def _merge_agent_logs(namespaces: tuple[Layout6Namespace, ...], stage: Path) -> None:

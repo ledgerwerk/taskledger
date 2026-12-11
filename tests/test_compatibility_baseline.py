@@ -19,10 +19,11 @@ def test_v0_7_8_commands_are_partitioned_by_v0_8_disposition() -> None:
         "migrate journal recover",
         "todo start",
         "repair change-runs",
+        "migrate attribution-template",
     }
     historical_paths = (set(COMMAND_METADATA) - new_paths) | set(COMMAND_DISPOSITIONS)
 
-    assert len(COMMAND_METADATA) == 197
+    assert len(COMMAND_METADATA) == 198
     assert len(historical_paths) == 207
     assert len({command.split()[0] for command in historical_paths}) == 47
     assert _digest(list(historical_paths)) == (

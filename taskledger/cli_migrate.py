@@ -18,6 +18,12 @@ from taskledger.cli_common import (
     emit_payload,
     launch_error_exit_code,
 )
+from taskledger.cli_migrate_layout6 import (
+    layout7_plan_human as _layout7_plan_human,
+)
+from taskledger.cli_migrate_layout6 import (
+    register_layout6_attribution_template_command,
+)
 from taskledger.errors import LaunchError
 from taskledger.services.storage_commands import (
     task_directory_recovery,
@@ -35,6 +41,7 @@ from taskledger.services.storage_migration import (
 migrate_app = typer.Typer(
     add_completion=False, help="Inspect and apply storage migrations."
 )
+register_layout6_attribution_template_command(migrate_app)
 
 journal_app = typer.Typer(
     add_completion=False, help="Inspect and recover migration journals."
@@ -229,6 +236,7 @@ def _inspect(
     source_checkout_id: str | None = None,
     project_uuid: str | None = None,
     active_task: str | None = None,
+    attribution_map: Path | None = None,
 ) -> dict[str, object]:
     state = ctx.obj
     assert isinstance(state, CLIState)
@@ -242,7 +250,16 @@ def _inspect(
         context = load_project_context(state.cwd, require_initialized=False)
         meta = read_storage_meta(context.project_root)
         if meta is not None and meta.storage_layout_version == 6:
-            return plan_taskledger_layout_migration(state.cwd, active_task=active_task)
+            return plan_taskledger_layout_migration(
+                state.cwd,
+                active_task=active_task,
+                attribution_map=attribution_map,
+            )
+    if attribution_map is not None:
+        raise LaunchError(
+            "--attribution-map applies only to layout-6 to layout-7 migration.",
+            code="TASKLEDGER_MIGRATION_OPTION_INVALID",
+        )
     options = _migration_options(
         sibling_ledger_root=sibling_ledger_root,
         source_data_root=source_data_root,
@@ -266,45 +283,6 @@ def _common_options(
     )
 
 
-def _layout7_plan_human(payload: dict[str, object]) -> str:
-    source = payload.get("source")
-    source = source if isinstance(source, dict) else {}
-    target = payload.get("target")
-    target = target if isinstance(target, dict) else {}
-    blockers = payload.get("blockers")
-    blockers = blockers if isinstance(blockers, list) else []
-    refs = source.get("ledger_refs")
-    ref_text = ", ".join(str(item) for item in refs) if isinstance(refs, list) else "?"
-    locks = source.get("locks")
-    locks = locks if isinstance(locks, dict) else {}
-    lines = [
-        "TASKLEDGER LAYOUT MIGRATION PLAN",
-        "",
-        f"Status: {'blocked' if blockers else 'ready'}",
-        f"Plan ID: {payload.get('plan_id')}",
-        f"Layout: {source.get('layout_version')} -> {target.get('layout_version')}",
-        f"Selected source: {source.get('selected_ledger_ref')}",
-        f"Source namespaces: {ref_text}",
-        f"Task UUIDs: {source.get('task_uuid_count')}",
-        f"Tombstones/reservations: {source.get('tombstone_reserved_count')}",
-        f"Active locks: {locks.get('active_count', '?')}",
-        f"Malformed locks: {locks.get('malformed_count', '?')}",
-    ]
-    if blockers:
-        lines.extend(["", "Blockers"])
-        for blocker in blockers:
-            if isinstance(blocker, dict):
-                lines.append(f"  [{blocker.get('code')}] {blocker}")
-    else:
-        lines.extend(
-            [
-                "",
-                f"Apply: taskledger migrate apply --plan-id {payload.get('plan_id')}\n",
-            ]
-        )
-    return "\n".join(lines).rstrip()
-
-
 def _emit_layout7_apply(ctx: typer.Context, payload: dict[str, object]) -> None:
     emit_payload(
         ctx,
@@ -325,9 +303,10 @@ def _emit_inspection(
     payload: dict[str, object],
     *,
     compact: bool = False,
+    attribution_map: Path | None = None,
 ) -> None:
     human = (
-        _layout7_plan_human(payload)
+        _layout7_plan_human(payload, attribution_map=attribution_map)
         if payload.get("kind") == "taskledger_layout_migration_plan"
         else _inspection_human(payload, compact=compact)
     )
@@ -393,6 +372,16 @@ def migrate_inspect_command(
     ] = None,
     project_uuid: Annotated[str | None, typer.Option("--project-uuid")] = None,
     active_task: Annotated[str | None, typer.Option("--active-task")] = None,
+    attribution_map: Annotated[
+        Path | None,
+        typer.Option(
+            "--attribution-map",
+            help=(
+                "Layout-6 to layout-7 attribution. "
+                "Separate from migrate recover --event-map."
+            ),
+        ),
+    ] = None,
 ) -> None:
     try:
         payload = _inspect(
@@ -402,11 +391,12 @@ def migrate_inspect_command(
             source_checkout_id=source_checkout_id,
             project_uuid=project_uuid,
             active_task=active_task,
+            attribution_map=attribution_map,
         )
     except LaunchError as exc:
         emit_error(ctx, exc)
         raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    _emit_inspection(ctx, payload)
+    _emit_inspection(ctx, payload, attribution_map=attribution_map)
 
 
 @migrate_app.command("status")
@@ -473,6 +463,16 @@ def migrate_apply_command(
     retire_source: Annotated[bool, typer.Option("--retire-source")] = False,
     plan_id: Annotated[str | None, typer.Option("--plan-id")] = None,
     active_task: Annotated[str | None, typer.Option("--active-task")] = None,
+    attribution_map: Annotated[
+        Path | None,
+        typer.Option(
+            "--attribution-map",
+            help=(
+                "Layout-6 to layout-7 attribution. "
+                "Separate from migrate recover --event-map."
+            ),
+        ),
+    ] = None,
 ) -> None:
     state = ctx.obj
     assert isinstance(state, CLIState)
@@ -492,13 +492,18 @@ def migrate_apply_command(
 
             context = load_project_context(state.cwd, require_initialized=False)
             meta = read_storage_meta(context.project_root)
-            if meta is not None and meta.storage_layout_version == 6:
+            if meta is not None and meta.storage_layout_version == 6 and not dry_run:
                 payload = apply_taskledger_layout_migration(
-                    state.cwd, plan_id=plan_id, active_task=active_task
+                    state.cwd,
+                    plan_id=plan_id,
+                    active_task=active_task,
+                    attribution_map=attribution_map,
                 )
                 _emit_layout7_apply(ctx, payload)
                 return
-        layout_plan = _inspect(ctx, active_task=active_task)
+        layout_plan = _inspect(
+            ctx, active_task=active_task, attribution_map=attribution_map
+        )
         if layout_plan.get("kind") == "taskledger_layout_migration_plan":
             if dry_run:
                 payload = {
@@ -510,7 +515,9 @@ def migrate_apply_command(
                     ctx,
                     payload,
                     result_type="taskledger_layout_migration",
-                    human=_layout7_plan_human(layout_plan),
+                    human=_layout7_plan_human(
+                        layout_plan, attribution_map=attribution_map
+                    ),
                 )
                 return
             if plan_id is None:
@@ -520,7 +527,10 @@ def migrate_apply_command(
                 )
 
             payload = apply_taskledger_layout_migration(
-                state.cwd, plan_id=plan_id, active_task=active_task
+                state.cwd,
+                plan_id=plan_id,
+                active_task=active_task,
+                attribution_map=attribution_map,
             )
             _emit_layout7_apply(ctx, payload)
             return

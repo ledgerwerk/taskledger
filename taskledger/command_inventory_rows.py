@@ -328,6 +328,8 @@ COMMAND_ROWS = (
     _row("migrate inspect", AGENT, READ, MIGRATION, REPAIR_PHASE, tier=RARE),
     _row("migrate status", AGENT, READ, MIGRATION, REPAIR_PHASE, tier=RARE),
     _row("migrate plan", AGENT, READ, MIGRATION, REPAIR_PHASE, tier=RARE),
+    _row("migrate attribution-template", OPERATOR, WRITE, MIGRATION, REPAIR_PHASE,
+         tier=RARE, workspace=EFFECT_WRITE, external=FILE_WRITE),
     _row("migrate apply", REPAIR, WRITE, MIGRATION, REPAIR_PHASE, tier=RARE),
     _row("migrate recover", REPAIR, WRITE, MIGRATION, REPAIR_PHASE, tier=RARE),
     _row("migrate cleanup", REPAIR, WRITE, MIGRATION, REPAIR_PHASE, tier=RARE),

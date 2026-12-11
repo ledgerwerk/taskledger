@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -7,7 +8,12 @@ import pytest
 
 from taskledger.domain.models import ActorRef, TaskEvent
 from taskledger.errors import LaunchError
-from taskledger.storage.events import append_event, load_events, load_recent_events
+from taskledger.storage.events import (
+    append_event,
+    load_event_records,
+    load_events,
+    load_recent_events,
+)
 
 
 # specmason: req=REQ-0020 ac=AC-0283
@@ -169,3 +175,43 @@ def test_event_task_uuid_round_trips(tmp_path: Path) -> None:
     assert loaded[0].task_id == "task-0001"
     assert loaded[0].task_uuid == task_uuid
     assert loaded[0].to_dict()["task_uuid"] == task_uuid
+
+
+def test_load_event_records_preserve_exact_source_location_and_hash(
+    tmp_path: Path,
+) -> None:
+    events_dir = tmp_path / "events"
+    events_dir.mkdir()
+    first = TaskEvent(
+        ts="2026-04-24T08:45:00+00:00",
+        event="plan.proposed",
+        task_id="task-1",
+        actor=ActorRef(),
+        event_id="evt-first",
+    )
+    second = TaskEvent(
+        ts="2026-04-24T08:44:00+00:00",
+        event="plan.started",
+        task_id="task-1",
+        actor=ActorRef(),
+        event_id="evt-second",
+    )
+    first_line = json.dumps(first.to_dict(), separators=(",", ":")).encode()
+    second_line = json.dumps(second.to_dict(), separators=(",", ":")).encode()
+    source = events_dir / "2026-04-24.ndjson"
+    source.write_bytes(first_line + b"\r\n\n" + second_line)
+
+    records = load_event_records(events_dir)
+
+    assert [(record.line_number, record.event.event_id) for record in records] == [
+        (1, "evt-first"),
+        (3, "evt-second"),
+    ]
+    assert all(record.path == source for record in records)
+    assert records[0].raw_sha256 == hashlib.sha256(first_line + b"\r\n").hexdigest()
+    assert records[1].raw_sha256 == hashlib.sha256(second_line).hexdigest()
+    assert load_events(events_dir) == [second, first]
+
+    source.write_bytes(first_line + b"\r\n\n " + second_line)
+    changed_records = load_event_records(events_dir)
+    assert changed_records[1].raw_sha256 != records[1].raw_sha256

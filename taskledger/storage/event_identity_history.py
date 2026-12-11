@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 from taskledger.errors import LaunchError
@@ -13,6 +13,12 @@ from taskledger.storage.common import is_sha256
 
 if TYPE_CHECKING:
     from taskledger.storage.paths import TaskledgerStoragePaths
+
+
+class _EventHistoryPaths(Protocol):
+    @property
+    def ledger_dir(self) -> Path: ...
+
 
 _HISTORY_DIRECTORY = "event-identity-history"
 _MIGRATION_JOURNAL = "task-directory-migration-v5-to-v6.json"
@@ -288,7 +294,7 @@ def _validate_history_payload(
 
 
 def event_attribution_history_path(
-    paths: TaskledgerStoragePaths, transaction_id: str
+    paths: _EventHistoryPaths, transaction_id: str
 ) -> Path:
     return (
         paths.ledger_dir / "_recovery" / _HISTORY_DIRECTORY / f"{transaction_id}.json"
@@ -355,7 +361,7 @@ def _encode_history(payload: dict[str, object]) -> bytes:
     return (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _safe_history_directory(paths: TaskledgerStoragePaths, *, create: bool) -> Path:
+def _safe_history_directory(paths: _EventHistoryPaths, *, create: bool) -> Path:
     recovery_root = paths.ledger_dir / "_recovery"
     history_directory = recovery_root / _HISTORY_DIRECTORY
     for directory in (recovery_root, history_directory):
@@ -431,7 +437,7 @@ def validate_completed_event_attribution_history(
         raise _history_error(f"Completed event identity history differs: {target}.")
 
 
-def _transaction_status(paths: TaskledgerStoragePaths, transaction_id: str) -> str:
+def _transaction_status(paths: _EventHistoryPaths, transaction_id: str) -> str:
     from taskledger.storage.task_directory_journal import _read_journal
 
     archive = (
@@ -471,7 +477,7 @@ def _transaction_status(paths: TaskledgerStoragePaths, transaction_id: str) -> s
 
 
 def load_event_identity_attributions(
-    paths: TaskledgerStoragePaths,
+    paths: _EventHistoryPaths,
 ) -> dict[str, dict[str, object]]:
     directory = _safe_history_directory(paths, create=False)
     if not directory.exists():

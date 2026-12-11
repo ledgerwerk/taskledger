@@ -147,6 +147,10 @@ CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     "taskledger/cli_navigation.py:taskledger.services.actors": (
         "Navigation commands resolve actor and harness context for usage metadata."
     ),
+    "taskledger/cli_migrate_layout6.py:taskledger.services.storage_migration": (
+        "Layout-6 attribution template command delegates mount and file "
+        "safety to the migration service."
+    ),
 }
 EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     "taskledger/services/storage_commands.py::storage_validate:except-1": (
@@ -534,25 +538,11 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "taskledger/migrations/layout6_secondary_merge.py::"
         "snapshot_reference_owners:except-1"
     ): ("Malformed run records do not establish snapshot ownership."),
-    (
-        "taskledger/migrations/layout6_secondary_merge.py::"
-        "_inspect_secondary_state:except-1"
-    ): ("Migration reports invalid task-sidecar metadata during preflight."),
-    (
-        "taskledger/migrations/layout6_secondary_merge.py::"
-        "_inspect_secondary_state:except-2"
-    ): ("Migration blocks when secondary-state references cannot be verified."),
     "taskledger/migrations/layout6_to_layout7.py::_preflight_task_sources:except-1": (
         "Migration records source verification failures before any mutation."
     ),
     "taskledger/migrations/layout6_to_layout7.py::_read_sources:except-1": (
         "Migration reports unreadable source records in the reviewed plan."
-    ),
-    "taskledger/migrations/layout6_secondary_merge.py::_write_events:except-1": (
-        "Migration restores staged event output when verification fails."
-    ),
-    "taskledger/migrations/layout6_secondary_merge.py::_write_snapshots:except-1": (
-        "Migration rolls back staged snapshots when staged verification fails."
     ),
 }
 

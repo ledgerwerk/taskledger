@@ -58,6 +58,23 @@ def test_removed_aliases_are_not_registered() -> None:
     assert REMOVED_COMMANDS.isdisjoint(_registered_command_paths())
 
 
+def test_layout6_attribution_options_are_separate_from_recovery() -> None:
+    plan_help = runner.invoke(app, ["migrate", "plan", "--help"], terminal_width=120)
+    apply_help = runner.invoke(app, ["migrate", "apply", "--help"])
+    recovery_help = runner.invoke(app, ["migrate", "recover", "--help"])
+    template_help = runner.invoke(app, ["migrate", "attribution-template", "--help"])
+
+    assert plan_help.exit_code == 0
+    assert "--attribution-map" in unstyle(plan_help.output)
+    assert apply_help.exit_code == 0
+    assert "--attribution-map" in unstyle(apply_help.output)
+    assert recovery_help.exit_code == 0
+    assert "--event-map" in unstyle(recovery_help.output)
+    assert "--attribution-map" not in unstyle(recovery_help.output)
+    assert template_help.exit_code == 0
+    assert "output_path" in unstyle(template_help.output)
+
+
 # specmason: req=REQ-0007 ac=AC-0083
 def test_commands_do_not_register_local_json_options() -> None:
     import inspect

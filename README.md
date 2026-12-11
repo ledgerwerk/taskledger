@@ -568,18 +568,29 @@ The cache path is checkout-specific and ends in `/indexes`. Legacy projects are
 migrated explicitly with `taskledger migrate status`, `taskledger migrate plan`,
 and `taskledger migrate apply`.
 
-For proof-backed mixed numeric/UUID layouts and validated schema-1 tombstone drift
-under layout 6, `taskledger migrate recover --ledger-ref main` prints a read-only
-plan. For unresolved historical events, generate a read-only template with
-`--write-event-map-template PATH`, review every generation decision, and pass the
-completed file with `--event-map PATH`. Resolve an ambiguous active pointer only
-with `--active-task clear` or `--active-task-rebind UUID`.
+For ambiguous historical ownership in project-wide layout-6 to layout-7 migration,
+use the dedicated attribution map:
 
-Use the same reviewed inputs with `--action apply --plan-id PLAN_ID --reason ...`.
-Taskledger recomputes the plan, creates and verifies a scoped tar backup before
-mutation, and preserves original event bytes while recording reviewed attribution.
-Changed sources invalidate the plan; inspect and review a regenerated plan before
-applying. Active journals expose explicit `resume` and `rollback` actions.
+```bash
+taskledger migrate attribution-template ./taskledger-layout7-attribution.yaml
+# Review exact candidate choices, then use the same file for planning and apply.
+taskledger migrate plan --attribution-map ./taskledger-layout7-attribution.yaml
+taskledger migrate apply --plan-id PLAN_ID --attribution-map ./taskledger-layout7-attribution.yaml
+```
+
+The template command does not modify source records. Its output must be outside all
+managed Taskledger mounts. The map is bound to the source fingerprint and exact event
+or snapshot hashes.
+
+`migrate recover --event-map` is separate. It applies only to proof-backed mixed
+numeric/UUID task-directory recovery and validated schema-1 tombstone drift. For that
+workflow, `taskledger migrate recover --ledger-ref main` prints a read-only plan. Use
+`--write-event-map-template PATH` and `--event-map PATH` there, not the layout-6
+`--attribution-map`. Resolve an ambiguous active pointer only with `--active-task clear`
+or `--active-task-rebind UUID`. Apply recovery with the same reviewed inputs and
+`--action apply --plan-id PLAN_ID --reason ...`. Changed sources invalidate the recovery
+plan; inspect and review a regenerated plan before applying. Active journals expose
+explicit `resume` and `rollback` actions.
 Migration discovery is independent of the current manifest registrations. When a canonical
 `.ledger/ledger.toml` already contains another ledger, Taskledger adopts its project UUID
 and records the legacy UUID as the source identity. Use the same options for inspection

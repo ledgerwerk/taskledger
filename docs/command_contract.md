@@ -829,26 +829,29 @@ taskledger migrate recover --ledger-ref main
 taskledger migrate recover --ledger-ref main --action apply --plan-id PLAN_ID --reason "Reviewed task-directory recovery"
 ```
 
-For validated schema-1 tombstone drift and proof-backed mixed numeric/UUID task
-layouts under layout 6, `migrate recover` without `--action` is read-only and prints
-the ledger plan. Unresolved event ownership remains blocked until reviewed with an
-event map. Generate a read-only template, complete the source-generation decisions,
-and use the same map for planning and apply:
+For ambiguous historical ownership in project-wide layout-6 to layout-7 migration, use
+a dedicated attribution map:
 
 ```bash
-taskledger migrate recover --ledger-ref main --write-event-map-template event-map.yaml
-taskledger migrate recover --ledger-ref main --event-map event-map.yaml --active-task clear
-taskledger migrate recover --ledger-ref main --event-map event-map.yaml --active-task clear --action apply --plan-id PLAN_ID --reason "Reviewed mixed-layout recovery"
+taskledger migrate attribution-template ./taskledger-layout7-attribution.yaml
+# Review exact candidate choices, then use the same file for planning and apply.
+taskledger migrate plan --attribution-map ./taskledger-layout7-attribution.yaml
+taskledger migrate apply --plan-id PLAN_ID --attribution-map ./taskledger-layout7-attribution.yaml
 ```
 
-An ambiguous active pointer requires either `--active-task clear` or
-`--active-task-rebind UUID`; Taskledger never infers its generation from the display
-ID. Apply recomputes the reviewed plan and creates and verifies a scoped tar backup
-before mutation. Historical event files remain byte-identical; reviewed attribution
-is recorded separately. If sources change after review, the plan is refused and must
-be regenerated. Active mixed-recovery journals expose explicit `resume` and
-`rollback` actions. `migrate apply` does not bypass this reviewed recovery flow.
+The template output must be outside all managed Taskledger mounts. The map is bound to
+the source fingerprint and exact event or snapshot hashes. `migrate recover --event-map`
+is separate and applies only to mixed task-directory recovery.
 
+For validated schema-1 tombstone drift and proof-backed mixed numeric/UUID task
+layouts under layout 6, `migrate recover` without `--action` is read-only and prints
+the ledger plan. Generate its task-directory event map with
+`--write-event-map-template PATH`, review source-generation decisions, and pass it with
+`--event-map PATH`. Resolve an ambiguous active pointer with `--active-task clear` or
+`--active-task-rebind UUID`. Apply recovery with the same reviewed inputs and
+`--action apply --plan-id PLAN_ID --reason ...`. Changed sources invalidate the recovery
+plan. Active mixed-recovery journals expose explicit `resume` and `rollback` actions.
+`migrate recover --event-map` must not be used for layout-6 to layout-7 attribution.
 After migration to layout 7, verify health with:
 
 ```bash

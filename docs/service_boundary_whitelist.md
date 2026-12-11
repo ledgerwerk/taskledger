@@ -103,6 +103,8 @@ Current sanctioned imports:
 - `taskledger/cli_task.py:taskledger.services.change_tracking` — Task event history reads from the change-tracking service.
 - `taskledger/cli_trace.py:taskledger.services.trace` — Trace CLI delegates to
   the trace service.
+- `taskledger/cli_migrate_layout6.py:taskledger.services.storage_migration` — Layout-6 attribution template creation delegates mount
+  and file safety to the migration service.
 - `taskledger/cli_migrate.py:taskledger.services.storage_migration` — Migration
   CLI delegates to the storage migration service.
 - `taskledger/cli_migrate.py:taskledger.services.storage_commands` — Migration CLI
