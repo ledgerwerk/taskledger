@@ -71,16 +71,20 @@ Do not create bindings or copy task directories manually.
 ## Project-scoped storage
 
 Taskledger stores one active task namespace per project. Git branches, worktrees,
-and checkout-local paths do not select separate task histories. Existing layout-6
-projects must use the reviewed migration flow:
+and checkout-local paths do not select separate task histories. Existing canonical
+layout-6 projects must use `ledgermigrate` for the reviewed layout-6 to layout-7
+transition:
 
 ```bash
-taskledger migrate plan
-taskledger migrate apply --plan-id PLAN_ID
+ledgermigrate inspect --tool taskledger --project .
+ledgermigrate plan --tool taskledger --project . --output /tmp/taskledger-migration.json
+ledgermigrate apply --plan /tmp/taskledger-migration.json
+taskledger doctor
 ```
 
-Source ledger refs are retained as migration provenance, not runtime selectors.
-Legacy namespace recovery is available only through explicit migration commands.
+Taskledger detects layout 6 but does not mutate it. Source ledger refs are retained as
+migration provenance, not runtime selectors. Older unregistered roots continue through
+the Taskledger migration workflow described above.
 Task-first workflow
 \-------------------
 

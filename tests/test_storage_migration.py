@@ -400,7 +400,6 @@ class TestMigrateCLI:
         assert "migrate status" in COMMAND_METADATA
         assert "migrate plan" in COMMAND_METADATA
         assert "migrate apply" in COMMAND_METADATA
-        assert "migrate attribution-template" in COMMAND_METADATA
 
 
 # ---------------------------------------------------------------------------

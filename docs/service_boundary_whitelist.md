@@ -31,8 +31,6 @@ it shrinks, and split only when ownership becomes clearer.
 
 - `taskledger/cli_repair.py` (1336): Repair CLI command family remains cohesive.
 - `taskledger/exchange.py` (1401): Archive validation and import/export are one cohesive boundary.
-- `taskledger/migrations/layout6_to_layout7.py` (2352): Reviewed one-way layout transition with collision preflight and
-  staged verification.
 - `taskledger/services/allocation_recovery.py` (1472): Allocation recovery preserves transaction and identity invariants.
 - `taskledger/services/doctor_checks/project_inspection.py` (1346): Project inspection coordinates ordered read-only diagnostics.
 - `taskledger/services/repair.py` (1394): Repair facade coordinates domain-specific repair flows.
@@ -103,8 +101,6 @@ Current sanctioned imports:
 - `taskledger/cli_task.py:taskledger.services.change_tracking` — Task event history reads from the change-tracking service.
 - `taskledger/cli_trace.py:taskledger.services.trace` — Trace CLI delegates to
   the trace service.
-- `taskledger/cli_migrate_layout6.py:taskledger.services.storage_migration` — Layout-6 attribution template creation delegates mount
-  and file safety to the migration service.
 - `taskledger/cli_migrate.py:taskledger.services.storage_migration` — Migration
   CLI delegates to the storage migration service.
 - `taskledger/cli_migrate.py:taskledger.services.storage_commands` — Migration CLI

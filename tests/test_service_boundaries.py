@@ -11,9 +11,6 @@ MAX_FUNCTION_LINES = 250
 MODULE_LINE_WHITELIST: dict[str, str] = {
     "taskledger/cli_repair.py": "Repair CLI command family remains cohesive.",
     "taskledger/exchange.py": "Archive validation and I/O share an ownership boundary.",
-    "taskledger/migrations/layout6_to_layout7.py": (
-        "Reviewed layout transition remains isolated in migration-only code."
-    ),
     "taskledger/services/allocation_recovery.py": (
         "Allocation recovery preserves transaction and identity invariants."
     ),
@@ -36,7 +33,6 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
 MODULE_LINE_BUDGETS: dict[str, int] = {
     "taskledger/cli_repair.py": 1336,
     "taskledger/exchange.py": 1401,
-    "taskledger/migrations/layout6_to_layout7.py": 2352,
     "taskledger/services/allocation_recovery.py": 1472,
     "taskledger/services/doctor_checks/project_inspection.py": 1346,
     "taskledger/services/repair.py": 1394,
@@ -146,10 +142,6 @@ CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     ),
     "taskledger/cli_navigation.py:taskledger.services.actors": (
         "Navigation commands resolve actor and harness context for usage metadata."
-    ),
-    "taskledger/cli_migrate_layout6.py:taskledger.services.storage_migration": (
-        "Layout-6 attribution template command delegates mount and file "
-        "safety to the migration service."
     ),
 }
 EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
@@ -520,29 +512,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     ): ("Lock and physical-run inventory failures block allocation movement."),
     "taskledger/storage/physical_runs.py::list_physical_runs_from_paths:except-1": (
         "Unreadable physical run records fail inspection instead of being omitted."
-    ),
-    "taskledger/migrations/layout6_to_layout7.py::_active_task_candidates:except-1": (
-        "Migration blocks when layout-6 active-task state cannot be resolved."
-    ),
-    "taskledger/migrations/layout6_to_layout7.py::_collect_introductions:except-1": (
-        "Migration reports malformed introductions before applying any changes."
-    ),
-    (
-        "taskledger/migrations/layout6_to_layout7.py::"
-        "_collect_release_conflicts:except-1"
-    ): ("Migration blocks on malformed or conflicting release records."),
-    "taskledger/migrations/layout6_to_layout7.py::_inspect_locks:except-1": (
-        "Migration blocks on malformed lock state rather than guessing ownership."
-    ),
-    (
-        "taskledger/migrations/layout6_secondary_merge.py::"
-        "snapshot_reference_owners:except-1"
-    ): ("Malformed run records do not establish snapshot ownership."),
-    "taskledger/migrations/layout6_to_layout7.py::_preflight_task_sources:except-1": (
-        "Migration records source verification failures before any mutation."
-    ),
-    "taskledger/migrations/layout6_to_layout7.py::_read_sources:except-1": (
-        "Migration reports unreadable source records in the reviewed plan."
     ),
 }
 

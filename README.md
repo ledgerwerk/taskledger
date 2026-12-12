@@ -537,16 +537,20 @@ index paths are project-scoped, as described below.
 ### Project-scoped storage
 
 Taskledger maintains one active task namespace per project. Git branches, worktrees,
-and checkout-local paths do not select separate task histories. Existing layout-6
-projects must use the reviewed migration flow:
+and checkout-local paths do not select separate task histories. Existing canonical
+layout-6 projects must use `ledgermigrate` for the reviewed layout-6 to layout-7
+transition:
 
 ```bash
-taskledger migrate plan
-taskledger migrate apply --plan-id PLAN_ID
+ledgermigrate inspect --tool taskledger --project .
+ledgermigrate plan --tool taskledger --project . --output /tmp/taskledger-migration.json
+ledgermigrate apply --plan /tmp/taskledger-migration.json
+taskledger doctor
 ```
 
-Source ledger refs are retained as migration provenance, not runtime selectors.
-Legacy namespace recovery is available only through explicit migration commands.
+Taskledger detects layout 6 but does not plan or apply that transition. Source ledger
+refs are retained as migration provenance, not runtime selectors. Legacy namespace
+recovery is available only through explicit migration commands.
 Canonical Taskledger storage uses the schema-3 Ledgercore mounts:
 
 ```bash
@@ -564,9 +568,8 @@ For a project UUID `PROJECT_UUID`, default data is stored at:
 ../ledger/taskledger/PROJECT_UUID/data
 ````
 
-The cache path is checkout-specific and ends in `/indexes`. Legacy projects are
-migrated explicitly with `taskledger migrate status`, `taskledger migrate plan`,
-and `taskledger migrate apply`.
+The cache path is checkout-specific and ends in `/indexes`. Older unregistered
+legacy roots are migrated explicitly with `taskledger migrate status`, `taskledger migrate plan`, and `taskledger migrate apply`.
 
 For ambiguous historical ownership in a layout-6 project, follow the
 `ledgermigrate` attribution workflow. Taskledger does not generate attribution maps
@@ -574,8 +577,9 @@ or mutate layout-6 data.
 `migrate recover --event-map` is separate. It applies only to proof-backed mixed
 numeric/UUID task-directory recovery and validated schema-1 tombstone drift. For that
 workflow, `taskledger migrate recover --ledger-ref main` prints a read-only plan. Use
-`--write-event-map-template PATH` and `--event-map PATH` there, not the layout-6
-`--attribution-map`. Resolve an ambiguous active pointer only with `--active-task clear`
+`--write-event-map-template PATH` and `--event-map PATH` there. These options do not
+apply to layout-6 to layout-7 migration, which uses ledgermigrate. Resolve an ambiguous
+active pointer only with `--active-task clear`
 or `--active-task-rebind UUID`. Apply recovery with the same reviewed inputs and
 `--action apply --plan-id PLAN_ID --reason ...`. Changed sources invalidate the recovery
 plan; inspect and review a regenerated plan before applying. Active journals expose

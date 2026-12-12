@@ -374,7 +374,7 @@ def test_layout5_migration_recovers_a_prepared_partial_rename(
 
     doctor = CliRunner().invoke(app, ["--root", str(root), "doctor"])
     assert doctor.exit_code == 0, doctor.stdout
-    assert "requires migration to 7" in doctor.stdout.lower()
+    assert "ledgermigrate plan" in doctor.stdout.lower()
 
 
 def test_layout5_migration_blocks_unresolved_git_conflicts(
@@ -566,8 +566,8 @@ def test_doctor_reports_layout6_migration_required(tmp_path: Path) -> None:
 
     assert result["healthy"] is False
     assert any(
-        item["code"] == "SCHEMA_CHECK_FAILED"
-        and "requires migration to 7" in item["message"]
+        item["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+        and "ledgermigrate plan" in item["message"]
         for item in result["diagnostics"]
     )
     assert (paths.tasks_dir / "task-0001").is_dir()
@@ -587,8 +587,8 @@ def test_doctor_reports_layout6_migration_required_with_invalid_legacy_source(
 
     assert result["healthy"] is False
     assert any(
-        item["code"] == "SCHEMA_CHECK_FAILED"
-        and "requires migration to 7" in item["message"]
+        item["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+        and "ledgermigrate plan" in item["message"]
         for item in result["diagnostics"]
     )
 
@@ -628,7 +628,7 @@ def test_layout6_tombstone_drift_requires_reviewed_layout7_migration(
     with pytest.raises(LaunchError) as caught:
         reconcile_storage_layout(root)
 
-    assert caught.value.code == "TASKLEDGER_MIGRATION_PLAN_ID_REQUIRED"
+    assert caught.value.code == "TASKLEDGER_MIGRATION_REQUIRED"
     assert source.is_file()
 
 
@@ -4149,7 +4149,7 @@ def test_migrate_recover_applies_only_reviewed_reallocation_plan(
     } == event_bytes
 
 
-def test_migrate_apply_does_not_auto_apply_identity_reallocation(
+def test_migrate_apply_hands_off_layout6_before_identity_reallocation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, paths, _, _, _, _, _ = _completed_receipt_reuse_fixture(
@@ -4158,11 +4158,12 @@ def test_migrate_apply_does_not_auto_apply_identity_reallocation(
     _isolate_completed_reuse_cli_paths(monkeypatch, paths)
     before = _file_snapshot(paths)
 
-    exit_code, payload, _ = _invoke_migrate_json(root, "apply")
+    exit_code, payload, output = _invoke_migrate_json(root, "apply")
 
     assert exit_code != 0
     assert payload["ok"] is False
-    assert payload["error"]["code"] == "TASKLEDGER_TASK_IDENTITY_CONFLICT"
+    assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+    assert "ledgermigrate plan" in output
     assert _file_snapshot(paths) == before
 
 

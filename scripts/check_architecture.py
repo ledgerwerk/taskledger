@@ -14,21 +14,13 @@ MAX_MODULE_LINES = 1200
 MAX_FUNCTION_LINES = 250
 MAX_FUNCTION_SCOPE_IMPORTS = 577
 
-# Explicit layout migration is reviewed separately and is not part of runtime imports.
+# Legacy layout-6 discovery remains outside current runtime import analysis.
 MIGRATION_ONLY_MODULES = {
     "taskledger.migrations.layout6_branch_layout",
-    "taskledger.migrations.layout6_identity_resolution",
-    "taskledger.migrations.layout6_mount_topology",
-    "taskledger.migrations.layout6_root_overlay",
-    "taskledger.migrations.layout6_secondary_merge",
-    "taskledger.migrations.layout6_to_layout7",
 }
 MODULE_LINE_WHITELIST: dict[str, str] = {
     "taskledger.cli_repair": "Repair CLI command family remains cohesive.",
     "taskledger.exchange": "Archive validation and I/O share an ownership boundary.",
-    "taskledger.migrations.layout6_to_layout7": (
-        "Reviewed layout transition is isolated from normal runtime imports."
-    ),
     "taskledger.services.allocation_recovery": (
         "Allocation recovery preserves transaction and identity invariants."
     ),
@@ -51,7 +43,6 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
 MODULE_LINE_BUDGETS: dict[str, int] = {
     "taskledger.cli_repair": 1336,
     "taskledger.exchange": 1401,
-    "taskledger.migrations.layout6_to_layout7": 2352,
     "taskledger.services.allocation_recovery": 1472,
     "taskledger.services.doctor_checks.project_inspection": 1346,
     "taskledger.services.repair": 1394,

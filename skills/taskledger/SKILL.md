@@ -170,8 +170,7 @@ and checkout-local paths do not select separate task histories.
 
 - Do not use `taskledger ledger` commands. That command group is removed.
 - Preserve layout-6 source refs only as migration provenance, never as runtime selectors.
-- For an existing layout-6 project, inspect `taskledger migrate plan`, review its
-  blockers and backup paths, then apply only with the reviewed `--plan-id`.
+- For canonical layout-6 to layout-7 migration, use `ledgermigrate` as described above. Do not use Taskledger migration commands for that transition.
 - Use `taskledger migrate recover` only for explicit migration recovery; it is not
   normal runtime namespace selection.
 

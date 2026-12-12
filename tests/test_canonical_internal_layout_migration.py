@@ -93,3 +93,52 @@ def test_complete_canonical_apply_preserves_unresolved_layout7_allocation(
     assert legacy_dir.is_dir()
     assert final.internal_layout_status == "reconciliation_required"
     assert final.to_dict()["status"] == "migration_needed"
+
+
+def test_layout6_plan_apply_and_doctor_handoff_to_ledgermigrate(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    from taskledger.storage.meta import read_storage_meta, write_storage_meta
+
+    context = _canonical_project(tmp_path / "layout6")
+    meta = read_storage_meta(context.project_root)
+    assert meta is not None
+    write_storage_meta(
+        context.project_root,
+        replace(meta, storage_layout_version=6),
+    )
+    storage_path = context.paths.data_root / "storage.yaml"
+    original_storage = storage_path.read_bytes()
+
+    for subcommand in ("plan", "apply"):
+        result = CliRunner().invoke(
+            app,
+            [
+                "--root",
+                str(context.project_root),
+                "--json",
+                "migrate",
+                subcommand,
+            ],
+        )
+        assert result.exit_code == 4
+        payload = json.loads(result.stdout)
+        assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+        assert "ledgermigrate plan" in payload["error"]["message"]
+        assert storage_path.read_bytes() == original_storage
+
+    doctor = CliRunner().invoke(
+        app,
+        ["--root", str(context.project_root), "--json", "doctor"],
+    )
+    assert doctor.exit_code == 0, doctor.stdout
+    doctor_payload = json.loads(doctor.stdout)
+    diagnostics = doctor_payload["result"]["diagnostics"]
+    assert any(
+        item["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+        and "ledgermigrate plan" in item["message"]
+        for item in diagnostics
+    )
+    assert storage_path.read_bytes() == original_storage

@@ -58,21 +58,20 @@ def test_removed_aliases_are_not_registered() -> None:
     assert REMOVED_COMMANDS.isdisjoint(_registered_command_paths())
 
 
-def test_layout6_attribution_options_are_separate_from_recovery() -> None:
+def test_layout6_migration_is_handed_off_and_recovery_options_remain() -> None:
     plan_help = runner.invoke(app, ["migrate", "plan", "--help"], terminal_width=120)
     apply_help = runner.invoke(app, ["migrate", "apply", "--help"])
     recovery_help = runner.invoke(app, ["migrate", "recover", "--help"])
-    template_help = runner.invoke(app, ["migrate", "attribution-template", "--help"])
 
     assert plan_help.exit_code == 0
-    assert "--attribution-map" in unstyle(plan_help.output)
+    assert "--attribution-map" not in unstyle(plan_help.output)
     assert apply_help.exit_code == 0
-    assert "--attribution-map" in unstyle(apply_help.output)
+    assert "--attribution-map" not in unstyle(apply_help.output)
+    assert "--plan-id" not in unstyle(apply_help.output)
     assert recovery_help.exit_code == 0
     assert "--event-map" in unstyle(recovery_help.output)
     assert "--attribution-map" not in unstyle(recovery_help.output)
-    assert template_help.exit_code == 0
-    assert "output_path" in unstyle(template_help.output)
+    assert "migrate attribution-template" not in _registered_command_paths()
 
 
 # specmason: req=REQ-0007 ac=AC-0083

@@ -281,17 +281,20 @@ tool. Load both skills when cross-ledger release notes need task context.
 ## Project-scoped storage
 
 Taskledger maintains one active task namespace per project. Git branches, worktrees,
-and checkout-local paths do not select separate task histories. Use the reviewed
-layout migration for existing layout-6 data:
+and checkout-local paths do not select separate task histories. Existing layout-6
+data must be migrated with `ledgermigrate`:
 
 ```bash
-taskledger migrate plan
-taskledger migrate apply --plan-id PLAN_ID
+ledgermigrate inspect --tool taskledger --project .
+ledgermigrate plan --tool taskledger --project . --output /tmp/taskledger-migration.json
+ledgermigrate apply --plan /tmp/taskledger-migration.json
+taskledger doctor
 ```
 
-The migration preserves source namespace references as provenance. They are not
-runtime selectors. Legacy namespace reconciliation remains available only through
-explicit migration recovery commands.
+Taskledger detects layout 6 but does not plan or apply that migration. Source
+namespace references remain migration provenance, not runtime selectors. Taskledger
+migration commands remain available for older unregistered storage roots and explicit
+recovery.
 
 Taskledger also exposes local storage discovery and sync helpers:
 
@@ -829,29 +832,9 @@ taskledger migrate recover --ledger-ref main
 taskledger migrate recover --ledger-ref main --action apply --plan-id PLAN_ID --reason "Reviewed task-directory recovery"
 ```
 
-For ambiguous historical ownership in project-wide layout-6 to layout-7 migration, use
-a dedicated attribution map:
-
-```bash
-taskledger migrate attribution-template ./taskledger-layout7-attribution.yaml
-# Review exact candidate choices, then use the same file for planning and apply.
-taskledger migrate plan --attribution-map ./taskledger-layout7-attribution.yaml
-taskledger migrate apply --plan-id PLAN_ID --attribution-map ./taskledger-layout7-attribution.yaml
-```
-
-The template output must be outside all managed Taskledger mounts. The map is bound to
-the source fingerprint and exact event or snapshot hashes. `migrate recover --event-map`
-is separate and applies only to mixed task-directory recovery.
-
-For validated schema-1 tombstone drift and proof-backed mixed numeric/UUID task
-layouts under layout 6, `migrate recover` without `--action` is read-only and prints
-the ledger plan. Generate its task-directory event map with
-`--write-event-map-template PATH`, review source-generation decisions, and pass it with
-`--event-map PATH`. Resolve an ambiguous active pointer with `--active-task clear` or
-`--active-task-rebind UUID`. Apply recovery with the same reviewed inputs and
-`--action apply --plan-id PLAN_ID --reason ...`. Changed sources invalidate the recovery
-plan. Active mixed-recovery journals expose explicit `resume` and `rollback` actions.
-`migrate recover --event-map` must not be used for layout-6 to layout-7 attribution.
+Layout-6 to layout-7 migration, including reviewed attribution, is owned by
+`ledgermigrate`. Taskledger no longer exposes layout-6 plan, apply, or attribution
+commands. Use the handoff commands shown under Project-scoped storage.
 After migration to layout 7, verify health with:
 
 ```bash
@@ -927,8 +910,9 @@ from local process checks; inspect handoffs or ask the user before repairing.
 `taskledger storage path data|runtime|logs|indexes` reports named resolved mounts.
 Use `storage validate`, `storage set`, and `storage clear-override` for schema-3
 storage selection. `storage set` changes topology only; use the explicit
-migration commands for data relocation. Legacy layout conversion remains explicit
-through `migrate status`, `migrate plan`, and `migrate apply`.
+migration commands for data relocation. Older unregistered storage-root conversion
+remains explicit through `migrate status`, `migrate plan`, and `migrate apply`. Canonical
+layout-6 to layout-7 migration uses ledgermigrate.
 
 Migration inspection and apply share these options:
 
