@@ -61,12 +61,9 @@ default. It refuses authoritative split-brain or foreign-bound targets. Do not c
 bindings manually or copy task directories. `--create-sibling-store` initializes only
 the sibling marker and does not repair target metadata.
 
-For project-wide layout-6 to layout-7 migration with ambiguous historical event or
-snapshot ownership, run `taskledger migrate attribution-template PATH`, review only
-listed candidate choices, then use the same `--attribution-map PATH` for `migrate plan`
-and `migrate apply`. Write the template outside managed mounts. This is separate from
-task-directory recovery, which uses `migrate recover --event-map`; do not interchange
-the two map formats.
+For canonical layout-6 projects, use `ledgermigrate` to inspect, plan, and apply the
+layout-6 to layout-7 migration. Taskledger detects this format but does not mutate it.
+Do not use Taskledger migration commands or attribution maps for this transition.
 
 Separately, for layout-6 mixed numeric/UUID recovery or validated schema-1
 tombstone drift, use

@@ -8,7 +8,10 @@ from typing import cast
 
 from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
 from taskledger.errors import LaunchError
-from taskledger.storage.migrations import inspect_records_for_migration
+from taskledger.storage.migrations import (
+    inspect_records_for_migration,
+    layout7_migration_handoff,
+)
 from taskledger.storage.project_context import load_project_context
 from taskledger.storage.task_layout import TaskDirectoryLayoutInspection
 
@@ -216,6 +219,19 @@ def inspect_schema(
             schema_errors.append(
                 f"Storage layout {meta.storage_layout_version} is newer than "
                 f"supported {TASKLEDGER_STORAGE_LAYOUT_VERSION}. Upgrade taskledger."
+            )
+        elif meta.storage_layout_version == 6:
+            error = layout7_migration_handoff(workspace_root)
+            message = str(error)
+            schema_errors.append(message)
+            project_diagnostics.append(
+                {
+                    "severity": "error",
+                    "code": error.code,
+                    "message": message,
+                    "details": dict(error.details),
+                    "remediation": error.details.get("remediation", []),
+                }
             )
         elif meta.storage_layout_version < TASKLEDGER_STORAGE_LAYOUT_VERSION:
             schema_errors.append(

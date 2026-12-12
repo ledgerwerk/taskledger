@@ -7,6 +7,7 @@ import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from shlex import quote
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -115,22 +116,44 @@ LAYOUT_MIGRATIONS: tuple[LayoutMigration, ...] = (
         from_version=6,
         to_version=7,
         name="project-scoped-taskledger",
-        apply=lambda workspace_root: _require_reviewed_layout7_migration(
-            workspace_root
-        ),
+        apply=lambda workspace_root: _require_layout7_migration_handoff(workspace_root),
     ),
 )
 
 
-def _require_reviewed_layout7_migration(workspace_root: Path) -> None:
-    from taskledger.migrations.layout6_to_layout7 import plan_layout6_to_layout7
-
-    plan = plan_layout6_to_layout7(workspace_root)
-    raise LaunchError(
-        "Layout-6 to layout-7 migration requires an explicitly reviewed plan ID.",
-        code="TASKLEDGER_MIGRATION_PLAN_ID_REQUIRED",
-        details={"plan": plan},
+def layout7_migration_handoff(workspace_root: Path) -> LaunchError:
+    project_root = workspace_root.resolve()
+    project_arg = quote(str(project_root))
+    plan_path = "/tmp/taskledger-migration.json"
+    remediation = [
+        f"ledgermigrate inspect --tool taskledger --project {project_arg}",
+        (
+            f"ledgermigrate plan --tool taskledger --project {project_arg} "
+            f"--output {plan_path}"
+        ),
+        f"ledgermigrate apply --plan {plan_path}",
+        "taskledger doctor",
+    ]
+    message = (
+        "TASKLEDGER_MIGRATION_REQUIRED: Old storage layout 6 detected. "
+        "This Taskledger version detects but does not migrate it. Install or "
+        "upgrade ledgermigrate and run:\n"
+        + "\n".join(f"  {command}" for command in remediation)
     )
+    return LaunchError(
+        message,
+        code="TASKLEDGER_MIGRATION_REQUIRED",
+        details={
+            "project_root": str(project_root),
+            "storage_layout_version": 6,
+            "target_version": TASKLEDGER_STORAGE_LAYOUT_VERSION,
+            "remediation": remediation,
+        },
+    )
+
+
+def _require_layout7_migration_handoff(workspace_root: Path) -> None:
+    raise layout7_migration_handoff(workspace_root)
 
 
 RECORD_MIGRATIONS: tuple[RecordMigration, ...] = ()
@@ -468,6 +491,8 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
             code="TASKLEDGER_STORAGE_MIGRATION_INCOMPLETE",
         )
     if meta.storage_layout_version != TASKLEDGER_STORAGE_LAYOUT_VERSION:
+        if meta.storage_layout_version == 6:
+            raise layout7_migration_handoff(context.project_root)
         raise LaunchError(
             "TASKLEDGER_MIGRATION_REQUIRED: Storage layout migration must be reviewed "
             "and applied explicitly with `taskledger migrate plan` and "
@@ -630,7 +655,7 @@ def reconcile_storage_layout(
     applied_names: list[str] = []
     repaired_drift = False
     if declared_version == 6:
-        _require_reviewed_layout7_migration(workspace_root)
+        _require_layout7_migration_handoff(workspace_root)
     elif declared_version < LAST_AUTOMATIC_LAYOUT_VERSION:
         applied_names.extend(apply_layout_migrations(workspace_root, declared_version))
     elif not before.current:
