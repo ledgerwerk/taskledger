@@ -9,7 +9,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 from taskledger.errors import LaunchError
 from taskledger.ledgercore_adapter.storage import (
@@ -221,7 +221,7 @@ class TaskledgerMigrationInspection:
                         "migrate",
                         "recover",
                         "--ledger-ref",
-                        ledger.ledger_ref,
+                        cast(str, ledger.ledger_ref),
                         "--action",
                         action,
                         "--plan-id",
