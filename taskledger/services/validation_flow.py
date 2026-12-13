@@ -67,6 +67,14 @@ def start_validation(
     refresh_implementation_snapshot_first: bool = False,
     refresh_reason: str | None = None,
 ) -> dict[str, object]:
+    """Start validation for a finished implementation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="start validation for")
     if task.status_stage != "implemented":
@@ -142,6 +150,14 @@ def resume_validation(
     harness: HarnessRef | None = None,
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
+    """Resume the latest validation run and reacquire its lifecycle lock.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="resume validation for")
     resume_reason = reason.strip()
@@ -237,6 +253,11 @@ def validation_status(
     *,
     run_id: str | None = None,
 ) -> dict[str, object]:
+    """Show validation status and checks for one task run.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     run = None
     if run_id:
@@ -297,7 +318,14 @@ def run_validation_command(
     argv: tuple[str, ...],
     command_cwd: Path | None = None,
 ) -> dict[str, object]:
-    """Run and durably record a command during an active validation run."""
+    """Run and durably record a command during an active validation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     from taskledger.services.agent_logging import record_managed_shell_command
 
     if not argv:
@@ -386,6 +414,13 @@ def add_validation_check(
     evidence: tuple[str, ...] = (),
     implementation_check_refs: tuple[str, ...] = (),
 ) -> TaskRunRecord:
+    """Add a criterion-linked validation check to the running validation.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task, run = _require_running_validation_with_decision(workspace_root, task_ref)
     normalized_status = normalize_validation_check_status(status)
     check_id = f"check-{len(run.checks) + 1:04d}"
@@ -488,6 +523,14 @@ def waive_criterion(
     reason: str,
     actor_name: str | None = None,
 ) -> TaskRunRecord:
+    """Record an explicitly authorized waiver for a validation criterion.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task, run = _require_running_validation_with_decision(workspace_root, task_ref)
 
     if task.accepted_plan_version is None:
@@ -552,6 +595,13 @@ def finish_validation(
     summary: str,
     recommendation: str | None = None,
 ) -> dict[str, object]:
+    """Finish validation after enforcing mandatory evidence and todo gates.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="finish validation for")
     run = _require_running_run(

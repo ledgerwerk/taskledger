@@ -8,6 +8,13 @@ from typing import cast
 
 
 def main() -> None:
+    """Load and invoke the CLI entrypoint, reporting startup failures.
+
+    Effects:
+    console-write
+    process-exit
+    dynamic-import
+    """
     try:
         cli_module = import_module("taskledger.cli")
         cli_main = cli_module.cli_main

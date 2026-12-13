@@ -31,6 +31,12 @@ RecordMigrationFunc = Callable[[Record], Record]
 
 @dataclass(frozen=True)
 class LayoutMigration:
+    """One versioned filesystem-layout migration step.
+
+    Effects:
+    pure
+    """
+
     from_version: int
     to_version: int
     name: str
@@ -39,6 +45,12 @@ class LayoutMigration:
 
 @dataclass(frozen=True)
 class RecordMigration:
+    """One versioned migration for a persisted record schema.
+
+    Effects:
+    pure
+    """
+
     object_type: str
     from_schema_version: int
     to_schema_version: int
@@ -48,6 +60,12 @@ class RecordMigration:
 
 @dataclass(frozen=True)
 class MigrationNeeded:
+    """Record whose persisted schema needs a migration.
+
+    Effects:
+    pure
+    """
+
     path: Path
     object_type: str
     current_version: int
@@ -56,6 +74,12 @@ class MigrationNeeded:
 
 @dataclass(frozen=True)
 class MigrationScanIssue:
+    """Malformed durable record found during a migration scan.
+
+    Effects:
+    pure
+    """
+
     path: Path
     object_type: str
     message: str
@@ -63,6 +87,12 @@ class MigrationScanIssue:
 
 @dataclass(frozen=True, slots=True)
 class StorageLayoutReconciliation:
+    """Before-and-after evidence for storage layout reconciliation.
+
+    Effects:
+    pure
+    """
+
     changed: bool
     declared_version_before: int | None
     declared_version_after: int | None
@@ -72,6 +102,11 @@ class StorageLayoutReconciliation:
     inspection_after: TaskDirectoryLayoutInspection
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize reconciliation state and both layout inspections.
+
+        Effects:
+        filesystem-read
+        """
         return {
             "changed": self.changed,
             "declared_version_before": self.declared_version_before,
@@ -122,6 +157,11 @@ LAYOUT_MIGRATIONS: tuple[LayoutMigration, ...] = (
 
 
 def layout7_migration_handoff(workspace_root: Path) -> LaunchError:
+    """Build the explicit external migration handoff error for layout 6.
+
+    Effects:
+    filesystem-read
+    """
     project_root = workspace_root.resolve()
     project_arg = quote(str(project_root))
     plan_path = "/tmp/taskledger-migration.json"
@@ -160,6 +200,11 @@ RECORD_MIGRATIONS: tuple[RecordMigration, ...] = ()
 
 
 def required_layout_migrations(current: int, target: int) -> list[LayoutMigration]:
+    """Return the ordered migration path between layout versions.
+
+    Effects:
+    pure
+    """
     migrations: list[LayoutMigration] = []
     version = current
     while version < target:
@@ -181,7 +226,11 @@ def required_layout_migrations(current: int, target: int) -> list[LayoutMigratio
 
 
 def inspect_storage_layout(workspace_root: Path) -> TaskDirectoryLayoutInspection:
-    """Return read-only physical layout inspection for every canonical ledger."""
+    """Return read-only physical layout inspection for every canonical ledger.
+
+    Effects:
+    filesystem-read
+    """
     return inspect_task_directory_layout(workspace_root)
 
 
@@ -213,7 +262,11 @@ def plan_task_directory_recovery(
     active_task: str | None = None,
     active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
-    """Return the read-only recovery plan for one canonical ledger."""
+    """Return the read-only recovery plan for one canonical ledger.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.task_layout import inspect_ledger_task_directory_layout
 
     paths, declared_version = _task_directory_recovery_context(
@@ -274,6 +327,12 @@ def write_task_directory_event_map_template(
     *,
     ledger_ref: str | None = None,
 ) -> dict[str, object]:
+    """Render and write an event-map template outside the selected ledger.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.event_map import (
         render_event_map_template,
         write_event_map_template,
@@ -341,7 +400,13 @@ def recover_task_directory_layout(
     active_task: str | None = None,
     active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
-    """Apply, resume, or roll back one reviewed task-directory recovery plan."""
+    """Apply, resume, or roll back one reviewed task-directory recovery plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     if action not in {"apply", "resume", "rollback"}:
         raise LaunchError(f"Unsupported task-directory recovery action: {action}.")
     if not reason.strip():
@@ -441,7 +506,11 @@ def recover_task_directory_layout(
 def require_current_storage_layout(
     workspace_root: Path,
 ) -> TaskDirectoryLayoutInspection:
-    """Require all canonical ledgers to satisfy the current physical layout."""
+    """Require all canonical ledgers to satisfy the current physical layout.
+
+    Effects:
+    filesystem-read
+    """
     inspection = inspect_storage_layout(workspace_root)
     if not inspection.current:
         code = (
@@ -481,7 +550,13 @@ def _write_migration_metadata(
 
 
 def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> bool:
-    """Reconcile global upgrades or only the selected current-layout ledger."""
+    """Reconcile global upgrades or the selected current-layout ledger.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.meta import read_storage_meta
 
     meta = read_storage_meta(context.project_root)
@@ -605,7 +680,13 @@ def reconcile_storage_layout_for_mutation(context: TaskledgerProjectContext) -> 
 def reconcile_storage_layout(
     workspace_root: Path, *, dry_run: bool = False
 ) -> StorageLayoutReconciliation:
-    """Apply safe layout migrations and repair known physical metadata drift."""
+    """Apply safe layout migrations and repair known physical metadata drift.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.meta import read_storage_meta
 
     meta = read_storage_meta(workspace_root)
@@ -698,6 +779,11 @@ def reconcile_storage_layout(
 def scan_records_for_migration(
     workspace_root: Path,
 ) -> list[MigrationNeeded]:
+    """List records with schemas below the current migration target.
+
+    Effects:
+    filesystem-read
+    """
     needed, _issues = inspect_records_for_migration(workspace_root)
     return needed
 
@@ -724,10 +810,13 @@ def _migration_taskledger_paths(workspace_root: Path) -> Any:
 def inspect_records_for_migration(
     workspace_root: Path,
 ) -> tuple[list[MigrationNeeded], list[MigrationScanIssue]]:
-    """Scan all durable records for pending schema migrations.
+    """Scan durable records for pending schema migrations and malformed files.
 
-    Returns records whose schema_version is below the current target and any
-    malformed Markdown/frontmatter records encountered during the scan.
+    Returns records below the current target schema and issues encountered while
+    reading Markdown and front matter.
+
+    Effects:
+    filesystem-read
     """
     paths = _migration_taskledger_paths(workspace_root)
     needed: list[MigrationNeeded] = []
@@ -761,7 +850,13 @@ def apply_layout_migrations(
     *,
     target_version: int = LAST_AUTOMATIC_LAYOUT_VERSION,
 ) -> list[str]:
-    """Apply layout migrations up to the last automatic storage layout."""
+    """Apply layout migrations up to the last automatic storage layout.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.meta import read_storage_meta
 
     migrations = required_layout_migrations(current_version, target_version)

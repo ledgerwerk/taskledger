@@ -34,6 +34,12 @@ TASK_INDEX_SCHEMA_VERSION = 2
 
 @dataclass(frozen=True, slots=True)
 class TaskSummaryRecord:
+    """Stable task metadata cached for fast list and filter operations.
+
+    Effects:
+    pure
+    """
+
     id: str
     task_uuid: str | None
     slug: str
@@ -57,6 +63,11 @@ class TaskSummaryRecord:
     mtime_ns: int
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable task summary fields for the derived index.
+
+        Effects:
+        pure
+        """
         return {
             "id": self.id,
             "task_uuid": self.task_uuid,
@@ -83,6 +94,11 @@ class TaskSummaryRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> TaskSummaryRecord:
+        """Decode one task summary from a JSON index entry.
+
+        Effects:
+        pure
+        """
         size_raw = data.get("size")
         mtime_raw = data.get("mtime_ns")
         return cls(
@@ -156,7 +172,13 @@ def _index_envelope(
 
 
 def rebuild_task_index(paths: TaskledgerStoragePaths) -> dict[str, int]:
-    """Rebuild tasks.json from canonical Markdown task files."""
+    """Rebuild tasks.json from canonical Markdown task files.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.timeutils import utc_now_iso
 
     entries: list[dict[str, object]] = []
@@ -193,7 +215,13 @@ def list_task_summaries(
     visibility: TaskVisibility = "visible",
     statuses: set[str] | None = None,
 ) -> list[TaskSummaryRecord]:
-    """List task summaries from the index, rebuilding if necessary."""
+    """List task summaries from the index, rebuilding if necessary.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.indexes import index_is_dirty
 
     if index_is_dirty(paths, "task_index"):
@@ -268,7 +296,13 @@ def _best_effort_update_task_index(
 
 
 def update_task_index_entry(paths: TaskledgerStoragePaths, task: TaskRecord) -> None:
-    """Write through one task summary without a synchronous index rebuild."""
+    """Write through one task summary without a synchronous index rebuild.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
 
     path = task_markdown_path(paths, task.task_uuid or task.id)
     if not path.is_file():

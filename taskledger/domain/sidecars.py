@@ -52,6 +52,12 @@ def _waiver_from_dict(
 
 @dataclass(slots=True, frozen=True)
 class FileLink:
+    """Immutable task artifact link and optional baseline snapshot.
+
+    Effects:
+    system-time
+    """
+
     path: str
     kind: FileLinkKind = "code"
     label: str | None = None
@@ -70,6 +76,13 @@ class FileLink:
     updated_at: str = field(default_factory=utc_now_iso)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize link state while preserving its path.
+
+        Effects:
+        pure
+
+        post[]: __return__["path"] == self.path
+        """
         return {
             "id": self.id,
             "task_id": self.task_id,
@@ -91,6 +104,13 @@ class FileLink:
 
     @classmethod
     def from_dict(cls, data: object) -> FileLink:
+        """Parse link state and normalize its kind.
+
+        Effects:
+        system-time
+
+        post[]: __return__.path == data["path"]
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid file link: expected mapping.")
         _require_sidecar_contract(data, expected_object_type="link")
@@ -123,6 +143,12 @@ class FileLink:
 
 @dataclass(slots=True, frozen=True)
 class TaskTodo:
+    """Immutable todo state and completion evidence.
+
+    Effects:
+    system-time
+    """
+
     id: str
     text: str
     done: bool = False
@@ -150,6 +176,13 @@ class TaskTodo:
     criterion_refs: tuple[str, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize todo state with its stable identifier.
+
+        Effects:
+        pure
+
+        post[]: __return__["id"] == self.id
+        """
         payload: dict[str, object] = {
             "id": self.id,
             "text": self.text,
@@ -186,6 +219,13 @@ class TaskTodo:
 
     @classmethod
     def from_dict(cls, data: object) -> TaskTodo:
+        """Parse todo state and normalize its lifecycle status.
+
+        Effects:
+        system-time
+
+        post[]: __return__.id == data["id"]
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid todo: expected mapping.")
 
@@ -255,11 +295,24 @@ class TaskTodo:
 
 @dataclass(slots=True, frozen=True)
 class AcceptanceCriterion:
+    """Immutable acceptance criterion used by validation.
+
+    Effects:
+    pure
+    """
+
     id: str
     text: str
     mandatory: bool = True
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the criterion without changing its identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["id"] == self.id
+        """
         return {
             "id": self.id,
             "text": self.text,
@@ -268,6 +321,13 @@ class AcceptanceCriterion:
 
     @classmethod
     def from_dict(cls, data: object) -> AcceptanceCriterion:
+        """Parse an acceptance criterion and preserve its identifier.
+
+        Effects:
+        pure
+
+        post[]: __return__.id == data["id"]
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid acceptance criterion: expected mapping.")
         return cls(
@@ -279,15 +339,35 @@ class AcceptanceCriterion:
 
 @dataclass(slots=True, frozen=True)
 class CriterionWaiver:
+    """Immutable user waiver for one acceptance criterion.
+
+    Effects:
+    system-time
+    """
+
     actor: ActorRef = field(default_factory=ActorRef)
     reason: str = ""
     created_at: str = field(default_factory=utc_now_iso)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize waiver actor, reason, and creation time.
+
+        Effects:
+        pure
+
+        post[]: __return__["reason"] == self.reason
+        """
         return _waiver_to_dict(self.actor, self.reason, self.created_at)
 
     @classmethod
     def from_dict(cls, data: object) -> CriterionWaiver | None:
+        """Parse an optional criterion waiver.
+
+        Effects:
+        system-time
+
+        post[]: __return__ is None or __return__.reason == data["reason"]
+        """
         parsed = _waiver_from_dict(
             data,
             invalid_message="Invalid criterion waiver: expected mapping.",
@@ -304,15 +384,35 @@ class CriterionWaiver:
 
 @dataclass(slots=True, frozen=True)
 class DependencyWaiver:
+    """Immutable user waiver for a dependency requirement.
+
+    Effects:
+    system-time
+    """
+
     actor: ActorRef = field(default_factory=ActorRef)
     reason: str = ""
     created_at: str = field(default_factory=utc_now_iso)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize waiver actor, reason, and creation time.
+
+        Effects:
+        pure
+
+        post[]: __return__["reason"] == self.reason
+        """
         return _waiver_to_dict(self.actor, self.reason, self.created_at)
 
     @classmethod
     def from_dict(cls, data: object) -> DependencyWaiver | None:
+        """Parse an optional dependency waiver.
+
+        Effects:
+        system-time
+
+        post[]: __return__ is None or __return__.reason == data["reason"]
+        """
         parsed = _waiver_from_dict(
             data,
             invalid_message="Invalid dependency waiver: expected mapping.",
@@ -329,6 +429,12 @@ class DependencyWaiver:
 
 @dataclass(slots=True, frozen=True)
 class DependencyRequirement:
+    """Immutable dependency relation and optional user waiver.
+
+    Effects:
+    system-time
+    """
+
     task_id: str
     required_status: str = "done"
     waiver: DependencyWaiver | None = None
@@ -344,6 +450,13 @@ class DependencyRequirement:
     parent_task_uuid: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize a requirement with its resolved task reference.
+
+        Effects:
+        pure
+
+        post[]: __return__["task_id"] == __return__["required_task_id"]
+        """
         payload: dict[str, object] = {
             "id": self.id,
             "task_id": self.required_task_id or self.task_id,
@@ -365,6 +478,13 @@ class DependencyRequirement:
 
     @classmethod
     def from_dict(cls, data: object) -> DependencyRequirement:
+        """Parse a dependency requirement and preserve its resolved task.
+
+        Effects:
+        system-time
+
+        post[]: __return__.task_id == __return__.required_task_id
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid dependency requirement: expected mapping.")
         _require_sidecar_contract(data, expected_object_type="requirement")
@@ -393,6 +513,12 @@ class DependencyRequirement:
 
 @dataclass(slots=True, frozen=True)
 class ValidationCheck:
+    """Immutable validation check for an acceptance criterion.
+
+    Effects:
+    pure
+    """
+
     name: str
     id: str | None = None
     criterion_id: str | None = None
@@ -403,6 +529,14 @@ class ValidationCheck:
     waiver: CriterionWaiver | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize validation result and criterion linkage.
+
+        Effects:
+        pure
+
+        post[]: __return__["status"] == self.status
+        post[]: __return__["criterion_id"] == self.criterion_id
+        """
         payload: dict[str, object] = {
             "id": self.id,
             "criterion_id": self.criterion_id,
@@ -417,6 +551,13 @@ class ValidationCheck:
 
     @classmethod
     def from_dict(cls, data: object) -> ValidationCheck:
+        """Parse a validation check and require criterion linkage when run.
+
+        Effects:
+        system-time
+
+        post[]: __return__.status == "not_run" or __return__.criterion_id is not None
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid validation check: expected mapping.")
         identifier = _optional_string(data.get("id")) or _optional_string(
@@ -447,12 +588,25 @@ class ValidationCheck:
 
 @dataclass(slots=True, frozen=True)
 class TodoCollection:
+    """Immutable task todo collection envelope.
+
+    Effects:
+    pure
+    """
+
     task_id: str
     todos: tuple[TaskTodo, ...] = ()
     schema_version: int = TASKLEDGER_SCHEMA_VERSION
     object_type: str = "todos"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the collection and retain its task identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["task_id"] == self.task_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -462,6 +616,13 @@ class TodoCollection:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> TodoCollection:
+        """Parse a todo collection, including its timestamped records.
+
+        Effects:
+        system-time
+
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="todos")
         return cls(
             task_id=_string_value(data, "task_id"),
@@ -475,12 +636,25 @@ class TodoCollection:
 
 @dataclass(slots=True, frozen=True)
 class LinkCollection:
+    """Immutable task link collection envelope.
+
+    Effects:
+    pure
+    """
+
     task_id: str
     links: tuple[FileLink, ...] = ()
     schema_version: int = TASKLEDGER_SCHEMA_VERSION
     object_type: str = "links"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the collection and retain its task identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["task_id"] == self.task_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -490,6 +664,13 @@ class LinkCollection:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> LinkCollection:
+        """Parse a link collection, including its timestamped records.
+
+        Effects:
+        system-time
+
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="links")
         return cls(
             task_id=_string_value(data, "task_id"),
@@ -503,12 +684,25 @@ class LinkCollection:
 
 @dataclass(slots=True, frozen=True)
 class RequirementCollection:
+    """Immutable task dependency collection envelope.
+
+    Effects:
+    pure
+    """
+
     task_id: str
     requirements: tuple[DependencyRequirement, ...] = ()
     schema_version: int = TASKLEDGER_SCHEMA_VERSION
     object_type: str = "requirements"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the collection and retain its task identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["task_id"] == self.task_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -518,6 +712,13 @@ class RequirementCollection:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> RequirementCollection:
+        """Parse a requirement collection, including timestamped records.
+
+        Effects:
+        system-time
+
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="requirements")
         return cls(
             task_id=_string_value(data, "task_id"),

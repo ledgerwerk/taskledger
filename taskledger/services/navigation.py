@@ -105,6 +105,13 @@ def next_action_for_task(
     lock: TaskLock | None = None,
     runs: list[TaskRunRecord] | None = None,
 ) -> dict[str, object]:
+    """Derive next-action guidance and blockers for a task.
+
+    Effects:
+    environment-read
+    filesystem-read
+    system-time
+    """
     current_actor, current_harness = resolve_effective_identity(
         workspace_root,
         actor=current_actor,
@@ -594,6 +601,13 @@ def next_action(
     current_actor: ActorRef | None = None,
     current_harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Resolve a task and derive its current next-action guidance.
+
+    Effects:
+    environment-read
+    filesystem-read
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     return next_action_for_task(
         workspace_root,
@@ -1010,6 +1024,11 @@ def task_dossier(
     *,
     format_name: str = "markdown",
 ) -> str | dict[str, object]:
+    """Render a full task dossier in the selected output format.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.services.handoff import render_handoff
 
     return render_handoff(

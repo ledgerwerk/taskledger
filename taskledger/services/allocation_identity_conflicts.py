@@ -34,7 +34,11 @@ def plan_identity_conflict_recovery(
     allow_unverifiable: bool = False,
     tombstone_id: str | None = None,
 ) -> dict[str, object]:
-    """Classify identity conflicts and fingerprint a reviewed repair plan."""
+    """Classify identity conflicts and fingerprint a reviewed repair plan.
+
+    Effects:
+    filesystem-read
+    """
     from uuid import NAMESPACE_URL, uuid5
 
     from taskledger.storage.task_identity import inspect_task_identity_conflicts
@@ -303,7 +307,13 @@ def apply_identity_conflict_repair_batch(
     allow_unverifiable: bool,
     tombstone_id: str | None = None,
 ) -> dict[str, object]:
-    """Apply the reviewed identity-conflict plan as one journaled transaction."""
+    """Apply a reviewed identity-conflict plan as one journaled transaction.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     import base64
 
     from taskledger.storage.task_identity import (

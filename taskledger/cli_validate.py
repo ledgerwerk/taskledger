@@ -135,6 +135,14 @@ def validation_command_command(
     allow_failure: Annotated[bool, typer.Option("--allow-failure")] = False,
     task_ref: TaskOption = None,
 ) -> None:
+    """Execute and record a validation command.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     argv = tuple(ctx.args)
     payload = invoke(
@@ -234,6 +242,11 @@ def _register_validate_resume_command(app: typer.Typer) -> None:
 
 
 def register_validate_commands(app: typer.Typer) -> None:
+    """Register validation-run commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
     _register_validate_resume_command(app)
     app.command(
         "command",

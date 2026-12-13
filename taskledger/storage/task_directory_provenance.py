@@ -26,12 +26,23 @@ def _validate_completed_receipt_header(journal: dict[str, object]) -> None:
 
 @dataclass(frozen=True, slots=True)
 class CompletedMigrationIdentityClaim:
+    """Auditable identity claim recovered from a completed migration.
+
+    Effects:
+    pure
+    """
+
     claim_kind: Literal["task", "tombstone", "reservation"]
     legacy_task_id: str
     task_uuid: str
     receipt_path: str
 
     def to_dict(self) -> dict[str, str]:
+        """Serialize the provenance claim with stable field names.
+
+        Effects:
+        pure
+        """
         return {
             "claim_kind": self.claim_kind,
             "legacy_task_id": self.legacy_task_id,
@@ -43,7 +54,11 @@ class CompletedMigrationIdentityClaim:
 def completed_migration_identity_claims(
     journal: dict[str, object],
 ) -> tuple[CompletedMigrationIdentityClaim, ...]:
-    """Normalize claims from a completed receipt after provenance validation."""
+    """Normalize claims from a completed receipt after provenance validation.
+
+    Effects:
+    pure
+    """
     _validate_completed_receipt_header(journal)
     claims: list[CompletedMigrationIdentityClaim] = []
     seen_legacy_ids: set[str] = set()

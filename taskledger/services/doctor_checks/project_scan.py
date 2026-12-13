@@ -11,7 +11,11 @@ def scan_project_config(
     errors: list[str],
     repair_hints: list[str],
 ) -> None:
-    """Validate canonical project configuration and storage bindings."""
+    """Validate the canonical project config and mount bindings.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.index_cache import has_recoverable_unbound_indexes_cache
     from taskledger.storage.project_config import load_canonical_project_config
     from taskledger.storage.project_context import load_project_context
@@ -55,7 +59,11 @@ def scan_project_config(
 
 
 def scan_canonical_boundary(workspace_root: Path) -> dict[str, object]:
-    """Report canonical registration and shadow-project state without writes."""
+    """Report canonical registration and shadow-project state without writes.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.paths import probe_taskledger_project
 
     probe = probe_taskledger_project(workspace_root)

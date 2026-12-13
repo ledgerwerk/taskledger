@@ -26,12 +26,25 @@ from taskledger.storage.project_context import load_project_context
 
 
 def storage_where(workspace_root: Path) -> dict[str, object]:
+    """Return the resolved storage location report.
+
+    Effects:
+    filesystem-read
+    process_exec
+    process-identity
+    system-time
+    """
     return build_storage_location_report(
         workspace_root, require_initialized=False
     ).to_dict()
 
 
 def storage_path(workspace_root: Path, mount: str) -> dict[str, object]:
+    """Resolve one canonical storage mount path.
+
+    Effects:
+    filesystem-read
+    """
     if mount not in {"data", "runtime", "logs", "indexes"}:
         raise LaunchError(
             "Unknown mount. Expected one of: data, runtime, logs, indexes."
@@ -61,14 +74,17 @@ def storage_validate(
     *,
     strict: bool = False,
 ) -> dict[str, object]:
-    """Validate storage configuration.
+    """Validate storage configuration, optionally checking mount accessibility.
 
     Args:
         workspace_root: The workspace root path.
-        strict: If True, run additional binding and fingerprint checks.
+        strict: If true, include additional mount binding and accessibility checks.
 
     Returns:
-        A dict with the validation result.
+        A dictionary containing the validation result.
+
+    Effects:
+    filesystem-read
     """
     bundle = load_taskledger_ledger_layout(workspace_root)
     report = bundle.validation_report
@@ -131,6 +147,12 @@ def storage_set(
     external_root: str | None = None,
     mode: str = "copy",
 ) -> dict[str, object]:
+    """Change a mutable ledger mount through Ledgercore storage operations.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     if mode not in {"copy", "move"}:
         raise LaunchError("mode must be copy or move")
     del mode
@@ -173,6 +195,13 @@ def storage_set(
 def storage_clear_override(
     workspace_root: Path, *, mount: str, mode: str = "copy"
 ) -> dict[str, object]:
+    """Remove a local mount override using the selected copy or move policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     bundle = load_taskledger_ledger_layout(workspace_root, validate_storage=False)
     base_mount = bundle.loaded_project.manifest.ledgers["taskledger"].mounts[mount]
     if mode not in {"copy", "move"}:
@@ -211,6 +240,11 @@ def storage_migration_inspect(
     project_uuid: str | None = None,
     sibling_ledger_root: Path | None = None,
 ) -> dict[str, object]:
+    """Inspect a project storage migration without applying it.
+
+    Effects:
+    filesystem-read
+    """
     return _inspect_project_migration(
         workspace_root,
         source_checkout=source_checkout,
@@ -235,6 +269,13 @@ def storage_migration_apply(
     project_uuid: str | None = None,
     sibling_ledger_root: Path | None = None,
 ) -> dict[str, object]:
+    """Apply project storage migration with the requested backup policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     return _apply_project_migration(
         workspace_root,
         backup=backup,
@@ -251,6 +292,11 @@ def storage_migration_apply(
 
 
 def storage_migration_status(journal_path: Path) -> dict[str, object]:
+    """Inspect the status of an existing storage migration journal.
+
+    Effects:
+    filesystem-read
+    """
     journal = inspect_taskledger_migration(journal_path)
     return {
         "kind": "storage_migration_status",
@@ -262,6 +308,13 @@ def storage_migration_status(journal_path: Path) -> dict[str, object]:
 
 
 def storage_migration_recover(journal_path: Path) -> dict[str, object]:
+    """Recover an interrupted storage migration journal.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     result = recover_taskledger_migration(journal_path)
     return {
         "kind": "storage_migration_recovery",
@@ -279,6 +332,11 @@ def task_directory_recovery_plan(
     active_task: str | None = None,
     active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
+    """Build a reviewed plan for physical task-directory recovery.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.migrations import plan_task_directory_recovery
 
     return plan_task_directory_recovery(
@@ -296,6 +354,12 @@ def task_directory_recovery_event_map_template(
     *,
     ledger_ref: str | None = None,
 ) -> dict[str, object]:
+    """Write a task-directory recovery event-map template.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.migrations import write_task_directory_event_map_template
 
     return write_task_directory_event_map_template(
@@ -314,6 +378,13 @@ def task_directory_recovery(
     active_task: str | None = None,
     active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
+    """Apply, resume, or roll back the reviewed directory recovery plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.migrations import recover_task_directory_layout
 
     return recover_task_directory_layout(
@@ -329,14 +400,36 @@ def task_directory_recovery(
 
 
 def sync_preflight(workspace_root: Path) -> dict[str, object]:
+    """Build a preflight report for data-mount synchronization.
+
+    Effects:
+    filesystem-read
+    process_exec
+    system-time
+    """
     return build_sync_preflight_report(workspace_root).to_dict()
 
 
 def sync_status(workspace_root: Path) -> dict[str, object]:
+    """Return Git status for the canonical data mount.
+
+    Effects:
+    filesystem-read
+    process_exec
+    system-time
+    """
     return build_sync_status_report(workspace_root).to_dict()
 
 
 def sync_commit(workspace_root: Path, *, message: str) -> dict[str, object]:
+    """Commit local data-mount changes to its configured Git repository.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     return sync_commit_storage(workspace_root, message=message).to_dict()
 
 

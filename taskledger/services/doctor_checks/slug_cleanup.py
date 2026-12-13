@@ -9,7 +9,12 @@ from taskledger.storage.task_store import _load_task, require_taskledger_layout
 
 
 def cleanup_orphan_slug_dirs(workspace_root: Path) -> dict[str, object]:
-    """Remove only empty slug directories backed by physically valid task records."""
+    """Remove empty, unreferenced task slug directories from the ledger.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
 
     paths = require_taskledger_layout(workspace_root)
     if paths.tasks_dir.is_symlink():

@@ -24,6 +24,12 @@ def view_command(
     ctx: typer.Context,
     task_ref: TaskOption = None,
 ) -> None:
+    """Render the current task dashboard.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -56,6 +62,13 @@ def monitor_command(
     plain: Annotated[bool, typer.Option("--plain")] = False,
     no_clear: Annotated[bool, typer.Option("--no-clear")] = False,
 ) -> None:
+    """Render a live or single-snapshot task activity monitor.
+
+    Effects:
+    filesystem-read
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -112,5 +125,10 @@ def monitor_command(
 
 
 def register_monitor_commands(app: typer.Typer) -> None:
+    """Register monitoring and runtime-info commands on the supplied app.
+
+    Effects:
+    process-state
+    """
     app.command("view")(view_command)
     app.command("monitor")(monitor_command)

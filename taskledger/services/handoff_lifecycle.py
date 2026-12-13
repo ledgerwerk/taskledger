@@ -26,7 +26,14 @@ def claim_handoff(
     harness: HarnessRef | None = None,
     new_run_id: str | None = None,
 ) -> TaskHandoffRecord:
-    """Claim a handoff, transitioning from 'open' to 'claimed'."""
+    """Claim an open handoff and apply any requested lock transfer.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     handoff = resolve_handoff(workspace_root, task_id, handoff_id)
     resolved_actor, resolved_harness = resolve_effective_identity(
         workspace_root, actor=actor, harness=harness, cwd=workspace_root
@@ -144,7 +151,13 @@ def close_handoff(
     actor: ActorRef | None = None,
     reason: str | None = None,
 ) -> TaskHandoffRecord:
-    """Close a handoff, transitioning from 'claimed' to 'closed'."""
+    """Close an open or claimed handoff with the supplied summary.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    """
     handoff = resolve_handoff(workspace_root, task_id, handoff_id)
 
     if handoff.status not in ("open", "claimed"):
@@ -173,7 +186,13 @@ def cancel_handoff(
     actor: ActorRef | None = None,
     reason: str | None = None,
 ) -> TaskHandoffRecord:
-    """Cancel a handoff, transitioning from 'open' to 'cancelled'."""
+    """Cancel an open handoff.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    """
     handoff = resolve_handoff(workspace_root, task_id, handoff_id)
 
     if handoff.status != "open":
@@ -203,7 +222,14 @@ def release_handoff(
     harness: HarnessRef | None = None,
     reason: str,
 ) -> TaskHandoffRecord:
-    """Release a claimed handoff back to open with audit metadata."""
+    """Release a claimed handoff and append a release audit event.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     handoff = resolve_handoff(workspace_root, task_id, handoff_id)
     if handoff.status != "claimed":
         raise LaunchError(f"Cannot release handoff in status {handoff.status}")
@@ -262,7 +288,14 @@ def retarget_handoff(
     harness: HarnessRef | None = None,
     reason: str,
 ) -> TaskHandoffRecord:
-    """Retarget an open handoff without changing its frozen context."""
+    """Retarget an open handoff and append a retarget audit event.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     handoff = resolve_handoff(workspace_root, task_id, handoff_id)
     if handoff.status != "open":
         raise LaunchError(

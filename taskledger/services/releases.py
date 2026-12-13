@@ -32,6 +32,14 @@ def tag_release(
     previous_version: str | None = None,
     actor: ActorRef | None = None,
 ) -> dict[str, object]:
+    """Record a release boundary at a completed task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     boundary_task = resolve_task(workspace_root, at_task)
     if boundary_task.status_stage != "done":
         raise LaunchError(
@@ -93,10 +101,20 @@ def tag_release(
 
 
 def list_release_records(workspace_root: Path) -> list[dict[str, object]]:
+    """List release records in the project.
+
+    Effects:
+    filesystem-read
+    """
     return [item.to_dict() for item in list_releases(workspace_root)]
 
 
 def show_release(workspace_root: Path, version: str) -> dict[str, object]:
+    """Show a release and the task at its recorded boundary.
+
+    Effects:
+    filesystem-read
+    """
     release = resolve_release(workspace_root, version)
     boundary_task = resolve_task(
         workspace_root, release.boundary_task_uuid or release.boundary_task_id

@@ -62,6 +62,12 @@ def _active_lock_blocks_resume_error(
 
 @dataclass(frozen=True)
 class ResumeLockResult:
+    """Result metadata for reacquiring a task run's lock.
+
+    Effects:
+    pure
+    """
+
     lock: TaskLock
     already_active: bool = False
     repaired_expired_lock: bool = False
@@ -79,7 +85,13 @@ def reacquire_run_lock(
     harness: HarnessRef | None,
     repair_expired_lock: bool,
 ) -> ResumeLockResult:
-    """Reacquire the matching active-stage lock for an existing running run."""
+    """Reacquire the matching active-stage lock for an existing running run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     existing = _current_lock(workspace_root, task.id)
     previous_lock_id: str | None = None
     if existing is not None:

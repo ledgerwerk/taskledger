@@ -24,6 +24,12 @@ from taskledger.storage.task_store import (
 
 @dataclass(frozen=True)
 class PlanReviewOptions:
+    """Select optional sections included in a plan review.
+
+    Effects:
+    pure
+    """
+
     include_lint: bool = True
     include_questions: bool = True
     include_next_commands: bool = True
@@ -33,6 +39,11 @@ class PlanReviewOptions:
 def show_plan(
     workspace_root: Path, task_ref: str, *, version: int | None = None
 ) -> dict[str, object]:
+    """Load a task plan version for inspection.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     plan = resolve_plan(
         workspace_root,
@@ -47,6 +58,11 @@ def show_plan(
 
 
 def list_plan_versions(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    """List stored plan versions for a task.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     plans = list_plans(workspace_root, task.id)
     return {
@@ -59,6 +75,11 @@ def list_plan_versions(workspace_root: Path, task_ref: str) -> dict[str, object]
 def diff_plan(
     workspace_root: Path, task_ref: str, *, from_version: int, to_version: int
 ) -> dict[str, object]:
+    """Return a unified diff between two stored plan versions.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     earlier = resolve_plan(workspace_root, task.id, version=from_version)
     later = resolve_plan(workspace_root, task.id, version=to_version)
@@ -87,6 +108,11 @@ def build_plan_review_payload(
     version: int | None = None,
     options: PlanReviewOptions | None = None,
 ) -> dict[str, object]:
+    """Build approval readiness details for a proposed plan.
+
+    Effects:
+    filesystem-read
+    """
     if options is None:
         options = PlanReviewOptions()
 
@@ -250,6 +276,11 @@ def build_plan_review_payload(
 
 
 def render_plan_review_markdown(payload: dict[str, object]) -> str:
+    """Render a plan review payload as human-readable Markdown.
+
+    Effects:
+    pure
+    """
     lines: list[str] = []
     title = str(payload.get("task_title") or payload.get("task_id") or "Task")
     lines.append(f"# Proposed Plan: {title}")
@@ -419,6 +450,11 @@ def render_plan_review(
     options: PlanReviewOptions | None = None,
     format_name: str = "markdown",
 ) -> dict[str, object]:
+    """Build a plan review payload and render its requested representation.
+
+    Effects:
+    filesystem-read
+    """
     if options is None:
         options = PlanReviewOptions()
     if format_name not in {"markdown", "json"}:

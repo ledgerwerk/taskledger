@@ -19,12 +19,14 @@ class NextActionDecision:
     """Pure decision result for what to do next on a task.
 
     Attributes:
-        action: The recommended action string (e.g. "todo-work",
-            "plan-propose", "implement-finish").
-        reason: Human-readable reason for the action.
-        next_item: Optional structured item that the action targets.
-        blockers: Tuple of blocker dicts preventing progress.
-        progress: Dict with stage-specific progress counters.
+        action: Recommended action, such as todo-work or implement-finish.
+        reason: Human-readable explanation for the action.
+        next_item: Optional structured item targeted by the action.
+        blockers: Blockers that prevent progress.
+        progress: Stage-specific progress counters.
+
+    Effects:
+    pure
     """
 
     action: str
@@ -42,7 +44,11 @@ def decide_orphaned_active_stage(
     lock: TaskLock | None,
     task_next_item: dict[str, object] | None,
 ) -> tuple[str, str, dict[str, object] | None, list[dict[str, object]]]:
-    """Shared orphaned-active-stage decision used by navigation and dashboard."""
+    """Decide how to recover a task whose active stage has no matching lock/run.
+
+    Effects:
+    pure
+    """
     blockers: list[dict[str, object]] = [
         {
             "kind": "active_stage",
@@ -98,11 +104,10 @@ def decide_expired_lock_action(
     runs: list[TaskRunRecord],
     task_next_item: dict[str, object] | None,
 ) -> tuple[str, str, dict[str, object] | None, list[dict[str, object]]]:
-    """Decide action for an expired lock with no active stage.
+    """Choose a resume or repair action for an expired task lock.
 
-    When the lock is expired and there is a resumable implementation run
-    whose run_id matches the lock, recommend expired-lock-resume.
-    Otherwise fall back to repair-lock.
+    Effects:
+    pure
     """
     impl_run = _find_run(runs, task.latest_implementation_run)
     if (

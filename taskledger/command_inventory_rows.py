@@ -79,6 +79,11 @@ def _row(
 def build_command_metadata(
     rows: Iterable[tuple[str, CommandSpec]],
 ) -> dict[str, CommandSpec]:
+    """Build command metadata and reject duplicate command paths.
+
+    Effects:
+    pure
+    """
     metadata: dict[str, CommandSpec] = {}
     for path, spec in rows:
         if path in metadata:

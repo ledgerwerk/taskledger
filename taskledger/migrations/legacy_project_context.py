@@ -28,6 +28,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class LegacyProjectContext:
+    """Validated read-only context for a legacy Taskledger project.
+
+    Effects:
+    pure
+    """
+
     project_paths: ProjectPaths
     project_uuid: str | None
     project_name: str
@@ -36,6 +42,11 @@ class LegacyProjectContext:
 
 
 def load_legacy_project_context(start: Path) -> LegacyProjectContext:
+    """Load legacy project paths, identity, config, and ledger state.
+
+    Effects:
+    filesystem-read
+    """
     probe = probe_taskledger_project(start)
     if probe.source != "legacy":
         raise LaunchError(
@@ -63,6 +74,11 @@ def load_legacy_project_context(start: Path) -> LegacyProjectContext:
 
 
 def legacy_taskledger_paths(context: LegacyProjectContext) -> TaskledgerStoragePaths:
+    """Build storage paths from the already inspected legacy context.
+
+    Effects:
+    pure
+    """
     from taskledger.storage.paths import TaskledgerStoragePaths
 
     taskledger_root = context.project_paths.taskledger_dir

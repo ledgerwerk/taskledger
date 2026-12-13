@@ -26,6 +26,12 @@ def dashboard(
     *,
     ref: str | None = None,
 ) -> dict[str, object]:
+    """Build a read-only dashboard payload for one task.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     if ref is not None:
         task = resolve_task(workspace_root, ref)
     else:
@@ -98,6 +104,11 @@ def dashboard(
 
 
 def render_dashboard_text(payload: dict[str, object]) -> str:  # noqa: C901
+    """Render a dashboard payload as concise human-readable text.
+
+    Effects:
+    pure
+    """
     lines: list[str] = []
 
     task = payload["task"]

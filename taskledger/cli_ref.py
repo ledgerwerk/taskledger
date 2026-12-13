@@ -67,6 +67,12 @@ def ref_show_command(
     ctx: typer.Context,
     value: str = typer.Argument(..., help="Resource ref or local id."),
 ) -> None:
+    """Parse and display a resource reference or local ID.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     _emit_ref(ctx, value)
 
 
@@ -75,4 +81,10 @@ def ref_parse_command(
     ctx: typer.Context,
     value: str = typer.Argument(..., help="Resource ref or local id."),
 ) -> None:
+    """Parse and display a resource reference or local ID.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     _emit_ref(ctx, value)

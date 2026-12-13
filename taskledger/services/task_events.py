@@ -17,6 +17,11 @@ from taskledger.timeutils import utc_now_iso
 
 
 def default_actor() -> ActorRef:
+    """Build the default actor identity from the current process.
+
+    Effects:
+    process-identity
+    """
     return ActorRef(
         actor_type="agent",
         actor_name=getpass.getuser() or "taskledger",
@@ -26,6 +31,12 @@ def default_actor() -> ActorRef:
 
 
 def default_harness() -> HarnessRef:
+    """Build the default harness identity from process environment and cwd.
+
+    Effects:
+    environment-read
+    process-identity
+    """
     return HarnessRef(
         harness_id="harness-unknown",
         name=os.getenv("TASKLEDGER_HARNESS") or "unknown",
@@ -41,6 +52,14 @@ def append_task_event(
     event_name: str,
     data: dict[str, object],
 ) -> str | None:
+    """Append a task event when project configuration enables event logging.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     from taskledger.services.event_logging import event_logging_enabled
 
     if not event_logging_enabled(workspace_root):
@@ -90,6 +109,12 @@ def append_task_event(
 def write_broken_lock_audit(
     paths: TaskledgerStoragePaths, task_id: str, lock: TaskLock
 ) -> Path:
+    """Write the audit record for a broken task lock.
+
+    Effects:
+    filesystem-write
+    system-time
+    """
     timestamp = lock.broken_at or utc_now_iso()
     filename = timestamp.replace(":", "").replace("-", "").replace("+00:00", "Z")
     path = task_audit_dir(paths, task_id) / f"broken-lock-{filename}.yaml"

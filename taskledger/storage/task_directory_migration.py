@@ -50,7 +50,13 @@ _LOCK_NAME = ".task-directory-uuidv7-migration.lock"
 
 
 def migrate_v5_task_directories_to_uuidv7(workspace_root: Path) -> None:
-    """Migrate every canonical ledger before the global layout can advance."""
+    """Migrate every canonical ledger before the global layout can advance.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.migrations.layout6_branch_layout import (
         taskledger_paths_for_layout6_ref,
     )
@@ -1080,7 +1086,11 @@ def _validate_receipt_alias_owners(
 def inspect_completed_migration_provenance(
     paths: TaskledgerStoragePaths, journal: dict[str, object]
 ) -> tuple[dict[str, object], ...]:
-    """Validate historical receipt owners while identifying reappeared sources."""
+    """Validate receipt owners while classifying reappeared physical sources.
+
+    Effects:
+    filesystem-read
+    """
     _validate_completed_receipt_header(journal)
     candidates = []
     receipt_aliases: set[str] = set()

@@ -126,6 +126,12 @@ ArchiveScope = Literal["project", "tasks"]
 
 @dataclass(frozen=True)
 class ExportSelection:
+    """Select the project or ordered task IDs included in an export.
+
+    Effects:
+    pure
+    """
+
     scope: ArchiveScope
     task_ids: tuple[str, ...] = ()
 
@@ -137,6 +143,12 @@ def export_project_payload(
     include_run_artifacts: bool = False,
     selected_task_ids: Sequence[str] = (),
 ) -> dict[str, object]:
+    """Serialize selected project state into the versioned export payload.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     selected_ids = tuple(selected_task_ids)
     v2_payload = _export_v2_payload(
         workspace_root,
@@ -168,6 +180,11 @@ def export_project_payload(
 def resolve_export_selection(
     workspace_root: Path, task_refs: Sequence[str]
 ) -> ExportSelection:
+    """Resolve task references and preserve their first-seen order.
+
+    Effects:
+    filesystem-read
+    """
     if not task_refs:
         return ExportSelection(scope="project")
     ordered: list[str] = []
@@ -184,6 +201,11 @@ def resolve_export_selection(
 
 
 def parse_project_import_payload(text: str, *, format_name: str) -> dict[str, object]:
+    """Parse and unwrap a supported JSON project import payload.
+
+    Effects:
+    pure
+    """
     if format_name != "json":
         raise LaunchError(f"Unsupported project import format: {format_name}")
     try:
@@ -216,6 +238,14 @@ def import_project_payload(
     id_policy: ImportIdPolicy | str = "preserve",
     archive_scope: ArchiveScope = "project",
 ) -> dict[str, object]:
+    """Validate and import a project payload, optionally without mutation.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    system-random
+    """
     normalized_lock_policy = normalize_import_lock_policy(lock_policy)
     normalized_id_policy = normalize_import_id_policy(id_policy)
     _assert_payload_project_uuid(workspace_root, payload)
@@ -330,6 +360,13 @@ def write_project_snapshot(
     include_bodies: bool,
     include_run_artifacts: bool,
 ) -> dict[str, object]:
+    """Write a timestamped project snapshot and its JSON export.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     payload = export_project_payload(
         workspace_root,
         include_bodies=include_bodies,
@@ -941,7 +978,13 @@ def write_project_archive(
     task_refs: Sequence[str] = (),
     overwrite: bool = False,
 ) -> dict[str, object]:
-    """Export current-ledger state into a gzip-compressed tar archive."""
+    """Export selected project state as a gzip-compressed tar archive.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     paths = require_taskledger_layout(workspace_root)
     context = load_project_context(workspace_root)
     artifact_limit = context.config.artifact_max_bytes
@@ -1043,10 +1086,12 @@ def read_project_archive(
     *,
     max_artifact_bytes: int | None = None,
 ) -> dict[str, object]:
-    """Read and validate a taskledger archive in-memory.
+    """Read and validate a taskledger archive in memory without extraction.
 
-    Never extracts tar members to disk. Returns dict with keys
-    ``manifest`` and ``payload``.
+    Returns a mapping with the manifest, payload, and artifact member names.
+
+    Effects:
+    filesystem-read
     """
     if not source_path.exists():
         raise LaunchError(f"Archive not found: {source_path}")
@@ -1123,7 +1168,14 @@ def import_project_archive(
     lock_policy: ImportLockPolicy | str = "quarantine",
     id_policy: ImportIdPolicy | str = "preserve",
 ) -> dict[str, object]:
-    """Import a taskledger archive into the current project."""
+    """Import a taskledger archive into the current project.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    system-random
+    """
     normalized_lock_policy = normalize_import_lock_policy(lock_policy)
     artifact_limit = load_project_context(
         workspace_root, require_initialized=False
@@ -1251,6 +1303,11 @@ def import_project_archive(
 
 
 def normalize_import_lock_policy(value: ImportLockPolicy | str) -> ImportLockPolicy:
+    """Normalize a lock policy or reject unsupported policy values.
+
+    Effects:
+    pure
+    """
     if value == "drop":
         return "drop"
     if value == "keep":
@@ -1264,6 +1321,11 @@ def normalize_import_lock_policy(value: ImportLockPolicy | str) -> ImportLockPol
 
 
 def normalize_import_id_policy(value: ImportIdPolicy | str) -> ImportIdPolicy:
+    """Normalize an ID policy or reject unsupported policy values.
+
+    Effects:
+    pure
+    """
     if value == "preserve":
         return "preserve"
     if value == "renumber-on-conflict":

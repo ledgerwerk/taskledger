@@ -14,7 +14,11 @@ def scan_migration_state(
     warnings: list[str],
     repair_hints: list[str],
 ) -> None:
-    """Scan for legacy sidecars and orphan slug directories."""
+    """Scan stored paths for legacy sidecars and orphan slug directories.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.task_store import task_dir
 
     # Detect orphan slug directories (empty dirs matching task slugs)

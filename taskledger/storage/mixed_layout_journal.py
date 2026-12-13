@@ -1457,6 +1457,13 @@ def apply_mixed_layout_recovery(
     active_task: str | None = None,
     active_task_rebind_uuid: str | None = None,
 ) -> dict[str, object]:
+    """Apply a reviewed mixed-layout recovery plan and journal its progress.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.task_directory_journal import _read_journal, _write_journal
 
     if not reason.strip():
@@ -1519,6 +1526,13 @@ def apply_mixed_layout_recovery(
 def resume_mixed_layout_recovery(
     paths: TaskledgerStoragePaths, *, plan_id: str, reason: str
 ) -> dict[str, object]:
+    """Resume a prepared recovery after verifying its backup and plan identity.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.task_directory_journal import _write_journal
 
     if not reason.strip():
@@ -1545,6 +1559,12 @@ def resume_mixed_layout_recovery(
 def rollback_mixed_layout_recovery(
     paths: TaskledgerStoragePaths, *, plan_id: str, reason: str
 ) -> dict[str, object]:
+    """Roll back an incomplete mixed-layout recovery transaction.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.task_directory_journal import _write_journal
 
     if not reason.strip():
@@ -1625,6 +1645,11 @@ def _verify_completed_reallocations(
 def validate_completed_mixed_recovery(
     paths: TaskledgerStoragePaths, journal: dict[str, object]
 ) -> None:
+    """Validate persisted state after a completed mixed-layout recovery.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.task_directory_journal import _journal_list
     from taskledger.storage.task_directory_migration import _validate_migrated_storage
 

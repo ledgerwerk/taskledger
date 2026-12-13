@@ -237,7 +237,11 @@ def _protection_state(
 
 
 def inspect_active_task_reference(paths: TaskledgerStoragePaths) -> dict[str, object]:
-    """Inspect active-task YAML independently of strict task resolution."""
+    """Classify the active-task pointer using validated physical task sources.
+
+    Effects:
+    filesystem-read
+    """
     try:
         state = read_active_task_state_raw(paths)
     except LaunchError as exc:
@@ -322,6 +326,11 @@ def _target_task(
 def plan_active_task_repair(
     workspace_root: Path, *, action: str = "clear", target_uuid: str | None = None
 ) -> dict[str, object]:
+    """Build a dry-run plan for clearing or rebinding the active-task pointer.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     inspection = inspect_active_task_reference(paths)
     raw_bytes: bytes | None = None
@@ -477,6 +486,14 @@ def repair_active_task(
     plan_id: str | None = None,
     reason: str = "",
 ) -> dict[str, object]:
+    """Apply a reviewed active-task repair with backup and audit journal.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    system-random
+    """
     paths = resolve_taskledger_paths(workspace_root)
     planned = plan_active_task_repair(
         workspace_root, action=action, target_uuid=target_uuid

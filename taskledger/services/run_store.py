@@ -59,6 +59,13 @@ def show_lock(
     current_actor: ActorRef | None = None,
     current_harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Show a task lock and its current-execution diagnostics.
+
+    Effects:
+    filesystem-read
+    process-identity
+    system-time
+    """
     from taskledger.services.lock_diagnostics import diagnose_lock
     from taskledger.services.storage_locations import _is_within
 
@@ -96,6 +103,14 @@ def break_lock(
     *,
     reason: str,
 ) -> dict[str, object]:
+    """Break a task lock and record audit and task events.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     paths = resolve_taskledger_paths(workspace_root)
     lock_path = task_lock_path(paths, task.id)
@@ -190,6 +205,14 @@ def break_orphan_lock(
     *,
     reason: str,
 ) -> dict[str, object]:
+    """Break a lock whose task record is missing and write recovery audit.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     try:
         task_id_parts = TASK_ID_FORMAT.parse_parts(task_id)
     except ValueError as exc:
@@ -251,6 +274,13 @@ def break_orphan_lock(
 
 
 def list_locks(workspace_root: Path) -> dict[str, object]:
+    """List persisted task locks with classification and diagnostics.
+
+    Effects:
+    filesystem-read
+    process-identity
+    system-time
+    """
     from taskledger.services.lock_inventory import build_lock_inventory
     from taskledger.storage.task_store import resolve_taskledger_paths
 
@@ -646,6 +676,14 @@ def renew_lock_lease(
     current_harness: HarnessRef | None,
     now: datetime | None = None,
 ) -> TaskLock:
+    """Extend an active implementation lock lease owned by this execution.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     from taskledger.services.lock_diagnostics import (
         lock_owned_by_current_execution,
     )

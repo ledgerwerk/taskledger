@@ -7,6 +7,10 @@ from typing import Protocol
 
 
 class CommandRuntime(Protocol):
-    """Minimal runtime context passed through command service entrypoints."""
+    """Minimal runtime context passed through command service entrypoints.
+
+    Effects:
+    pure
+    """
 
     workspace_root: Path

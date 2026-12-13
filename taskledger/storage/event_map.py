@@ -28,11 +28,22 @@ _MAPPING_KEYS = {"event_id", "source_path", "source_fingerprint"}
 
 @dataclass(frozen=True, slots=True)
 class EventMapDecision:
+    """Describe one reviewed source-to-event mapping.
+
+    Effects:
+    pure
+    """
+
     event_id: str
     source_path: str
     source_fingerprint: str
 
     def to_dict(self) -> dict[str, str]:
+        """Serialize the mapping's stable fields.
+
+        Effects:
+        pure
+        """
         return {
             "event_id": self.event_id,
             "source_path": self.source_path,
@@ -42,6 +53,12 @@ class EventMapDecision:
 
 @dataclass(frozen=True, slots=True)
 class EventMapBatchDecision:
+    """Describe a reviewed group of source events.
+
+    Effects:
+    pure
+    """
+
     group_id: str
     source_path: str
     source_fingerprint: str
@@ -51,6 +68,12 @@ class EventMapBatchDecision:
 
 @dataclass(frozen=True, slots=True)
 class ReviewedEventMap:
+    """Validated reviewed mappings and their source-content digest.
+
+    Effects:
+    pure
+    """
+
     schema_version: int
     ledger_ref: str
     content_sha256: str
@@ -70,10 +93,20 @@ def _valid_source_path(value: str) -> bool:
 
 
 def event_map_error(message: str) -> LaunchError:
+    """Construct the stable invalid-event-map error.
+
+    Effects:
+    pure
+    """
     return LaunchError(message, code="TASKLEDGER_EVENT_MAP_INVALID")
 
 
 def load_reviewed_event_map(path: Path, *, ledger_ref: str) -> ReviewedEventMap:
+    """Load and validate a reviewed event map for one ledger reference.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.yaml_store import load_yaml_object_bytes
 
     if path.is_symlink() or not path.is_file():
@@ -198,6 +231,11 @@ def render_event_map_template(
     unresolved_events: Sequence[dict[str, object]],
     unresolved_groups: Sequence[dict[str, object]] | None = None,
 ) -> str:
+    """Render a review template for unresolved event mappings.
+
+    Effects:
+    pure
+    """
     if unresolved_groups is None:
         return _render_v1_event_map_template(ledger_ref, unresolved_events)
     lines = [
@@ -294,6 +332,12 @@ def _comment_value(value: object) -> str:
 
 
 def write_event_map_template(path: Path, contents: str) -> None:
+    """Create a reviewed event-map template without overwriting a file.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.atomic import atomic_create_text
 
     if path.exists() or path.is_symlink():

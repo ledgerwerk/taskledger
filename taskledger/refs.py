@@ -30,11 +30,22 @@ TASKLEDGER_RESOURCE_KINDS = frozenset(
 
 @dataclass(frozen=True)
 class RefContext:
+    """Capture the local ledger identity and reference allowlist.
+
+    Effects:
+    pure
+    """
+
     ledger_code: str
     allowed_ledgers: frozenset[str]
 
 
 def ref_context_for_workspace(workspace_root: Path) -> RefContext:
+    """Load the local ledger reference context for a workspace.
+
+    Effects:
+    filesystem-read
+    """
     context = load_project_context(workspace_root)
     identity = load_ledger_identity(context.config_path)
     return RefContext(
@@ -49,6 +60,11 @@ def parse_taskledger_ref(
     *,
     allowed_kinds: set[str] | None = None,
 ) -> LedgerResourceRef:
+    """Parse a taskledger reference using the workspace's local ledger identity.
+
+    Effects:
+    filesystem-read
+    """
     ctx = ref_context_for_workspace(workspace_root)
     try:
         return parse_resource_ref(
@@ -62,12 +78,22 @@ def parse_taskledger_ref(
 
 
 def local_id_from_ref(workspace_root: Path, value: str, *, kind: str) -> str:
+    """Return the local ID after validating the requested resource kind.
+
+    Effects:
+    filesystem-read
+    """
     return parse_taskledger_ref(workspace_root, value, allowed_kinds={kind}).local_id
 
 
 def global_ref_for_local_id(
     workspace_root: Path, local_id: str, *, context: RefContext | None = None
 ) -> str:
+    """Format a validated local ID as its ledger-qualified reference.
+
+    Effects:
+    filesystem-read
+    """
     ctx = context or ref_context_for_workspace(workspace_root)
     try:
         return parse_resource_ref(local_id, default_ledger=ctx.ledger_code).global_ref
@@ -78,6 +104,11 @@ def global_ref_for_local_id(
 def file_ref_for_local_id(
     workspace_root: Path, local_id: str, *, context: RefContext | None = None
 ) -> str:
+    """Format a validated local ID as its file reference.
+
+    Effects:
+    filesystem-read
+    """
     ctx = context or ref_context_for_workspace(workspace_root)
     try:
         return parse_resource_ref(local_id, default_ledger=ctx.ledger_code).file_ref

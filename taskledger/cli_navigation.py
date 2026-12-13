@@ -31,6 +31,14 @@ def emit_next_action_command(
     ctx: typer.Context,
     task_ref: str | None,
 ) -> None:
+    """Resolve next action for a task and render human or JSON output.
+
+    Effects:
+    filesystem-read
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -188,6 +196,14 @@ def _append_planning_hint_lines(
 
 
 def emit_can_command(ctx: typer.Context, task_ref: str | None, action: str) -> None:
+    """Check whether the current actor may perform a task action.
+
+    Effects:
+    filesystem-read
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -255,6 +271,13 @@ def context_command(
     ] = None,
     format_name: Annotated[str, typer.Option("--format")] = "markdown",
 ) -> None:
+    """Render a task handoff context with the requested role and scope.
+
+    Effects:
+    filesystem-read
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -291,6 +314,13 @@ def usage_command(
     ] = None,
     quiet: Annotated[bool, typer.Option("-q", "--quiet")] = False,
 ) -> None:
+    """Show estimated token and context usage for a task.
+
+    Effects:
+    filesystem-read
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -309,6 +339,14 @@ def next_action_command(
     ctx: typer.Context,
     task_ref: TaskOption = None,
 ) -> None:
+    """Emit the task's next action recommendation.
+
+    Effects:
+    filesystem-read
+    process-identity
+    process-io
+    system-time
+    """
     emit_next_action_command(ctx, task_ref)
 
 
@@ -317,10 +355,23 @@ def can_command(
     action_or_task: Annotated[str, typer.Argument(..., help="Action name.")],
     task_ref: TaskOption = None,
 ) -> None:
+    """Emit a task action capability decision.
+
+    Effects:
+    filesystem-read
+    process-identity
+    process-io
+    system-time
+    """
     emit_can_command(ctx, task_ref, action_or_task)
 
 
 def register_navigation_commands(app: typer.Typer) -> None:
+    """Register navigation, context, and capability commands.
+
+    Effects:
+    process-state
+    """
     app.command("context")(context_command)
     app.command("usage")(usage_command)
     app.command("next-action")(next_action_command)

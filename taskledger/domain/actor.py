@@ -22,6 +22,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class ActorRef:
+    """Immutable actor identity and role metadata.
+
+    Effects:
+    pure
+    """
+
     actor_type: Literal["agent", "user", "system"] = "agent"
     actor_name: str = "taskledger"
     tool: str | None = None
@@ -37,6 +43,14 @@ class ActorRef:
     pid_scope: Literal["owner", "command", "unverifiable_harness"] | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize actor metadata without changing its identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["actor_type"] == self.actor_type
+        post[]: __return__["actor_name"] == self.actor_name
+        """
         return {
             "actor_type": self.actor_type,
             "actor_name": self.actor_name,
@@ -53,6 +67,13 @@ class ActorRef:
 
     @classmethod
     def from_dict(cls, data: object) -> ActorRef:
+        """Parse actor metadata and normalize its canonical role fields.
+
+        Effects:
+        pure
+
+        post[]: __return__.actor_type in {"agent", "user", "system"}
+        """
         if not isinstance(data, dict):
             return cls()
         raw_actor_type = _optional_string(data.get("actor_type")) or "agent"
@@ -82,6 +103,12 @@ class ActorRef:
 
 @dataclass(slots=True, frozen=True)
 class HarnessRef:
+    """Immutable harness identity and capability metadata.
+
+    Effects:
+    system-time
+    """
+
     harness_id: str
     name: str
     kind: Literal["agent_harness", "manual", "ci", "unknown"] = "unknown"
@@ -95,6 +122,13 @@ class HarnessRef:
     object_type: str = "harness"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the harness identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["harness_id"] == self.harness_id
+        """
         return {
             "harness_id": self.harness_id,
             "name": self.name,
@@ -111,6 +145,13 @@ class HarnessRef:
 
     @classmethod
     def from_dict(cls, data: object) -> HarnessRef:
+        """Parse a harness record, defaulting its creation time when absent.
+
+        Effects:
+        system-time
+
+        post[]: __return__.harness_id == data["harness_id"]
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid harness data: expected mapping")
         _require_contract(data, expected_object_type="harness")

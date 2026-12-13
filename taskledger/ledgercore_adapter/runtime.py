@@ -16,7 +16,11 @@ _LEDGERCORE_SPECIFIER = SpecifierSet(LEDGERCORE_REQUIREMENT)
 
 
 class LedgercoreCapabilityError(RuntimeError):
-    """The installed Ledgercore lacks a supported public API required by Taskledger."""
+    """The installed Ledgercore lacks a required supported public API.
+
+    Effects:
+    pure
+    """
 
 
 try:
@@ -63,7 +67,11 @@ __all__ = [
 
 @dataclass(frozen=True, slots=True)
 class LedgercoreVersionInfo:
-    """Version and provenance information for the imported Ledgercore."""
+    """Version and provenance information for imported Ledgercore.
+
+    Effects:
+    pure
+    """
 
     module_version: str | None
     distribution_version: str | None
@@ -79,6 +87,12 @@ def _parse_version(version_str: str) -> Version:
 
 
 def inspect_ledgercore_version() -> LedgercoreVersionInfo:
+    """Read module and distribution version provenance.
+
+    Effects:
+    filesystem-read
+
+    """
     module_version = ledgercore.__version__
     module_file = ledgercore.__file__
     try:
@@ -98,6 +112,11 @@ def inspect_ledgercore_version() -> LedgercoreVersionInfo:
 
 
 def ledgercore_is_compatible(info: LedgercoreVersionInfo | None = None) -> bool:
+    """Check version metadata against Taskledger's supported range.
+
+    Effects:
+    filesystem-read
+    """
     inspected = info or inspect_ledgercore_version()
     if (
         inspected.module_version is None
@@ -113,6 +132,11 @@ def ledgercore_is_compatible(info: LedgercoreVersionInfo | None = None) -> bool:
 
 
 def require_supported_ledgercore() -> None:
+    """Require a consistent supported Ledgercore installation.
+
+    Effects:
+    filesystem-read
+    """
     info = inspect_ledgercore_version()
     if info.distribution_version is None:
         raise RuntimeError(
@@ -170,6 +194,13 @@ def make_cli_success_envelope(
     events: tuple[Mapping[str, object], ...] = (),
     warnings: tuple[CLIWarningInput, ...] = (),
 ) -> SuccessEnvelope:
+    """Build the stable success envelope for Taskledger commands.
+
+    Effects:
+    pure
+
+    post[]: __return__.ok
+    """
     return SuccessEnvelope(
         schema="ledgerwerk.cli.v1",
         ok=True,
@@ -188,6 +219,13 @@ def make_cli_error_envelope(
     events: tuple[Mapping[str, object], ...] = (),
     warnings: tuple[CLIWarningInput, ...] = (),
 ) -> ErrorEnvelope:
+    """Build the stable error envelope for Taskledger commands.
+
+    Effects:
+    pure
+
+    post[]: not __return__.ok
+    """
     return ErrorEnvelope(
         schema="ledgerwerk.cli.v1",
         ok=False,
@@ -201,7 +239,11 @@ def make_cli_error_envelope(
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerCLIState:
-    """Taskledger CLI metadata around Ledgercore's immutable common state."""
+    """Taskledger metadata around Ledgercore's immutable common state.
+
+    Effects:
+    pure
+    """
 
     common: CommonCLIState
     requested_root: Path
@@ -210,10 +252,24 @@ class TaskledgerCLIState:
 
     @property
     def cwd(self) -> Path:
+        """Return the resolved working directory when available.
+
+        Effects:
+        pure
+
+        post[]: __return__ == (self.resolved_root or self.requested_root)
+        """
         return self.resolved_root or self.requested_root
 
     @property
     def json_output(self) -> bool:
+        """Expose the JSON output setting from common CLI state.
+
+        Effects:
+        pure
+
+        post[]: __return__ == self.common.json_output
+        """
         return self.common.json_output
 
 
@@ -224,6 +280,11 @@ def make_cli_state(
     quiet: bool = False,
     verbose: bool = False,
 ) -> TaskledgerCLIState:
+    """Create common CLI state after checking Ledgercore compatibility.
+
+    Effects:
+    filesystem-read
+    """
     require_supported_ledgercore()
     common = CommonCLIState(
         tool="taskledger",

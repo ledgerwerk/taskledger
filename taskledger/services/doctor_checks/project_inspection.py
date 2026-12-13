@@ -33,7 +33,11 @@ from taskledger.storage.task_store import (
 
 @dataclass(frozen=True)
 class DoctorScanContext:
-    """Immutable scan context built once per doctor invocation."""
+    """Immutable scan context built once per doctor invocation.
+
+    Effects:
+    pure
+    """
 
     workspace_root: Path
     resolved_paths: ProjectPaths
@@ -1069,7 +1073,11 @@ def _inspect_project_phases(workspace_root: Path) -> dict[str, object]:
 
 
 def inspect_project(workspace_root: Path) -> dict[str, object]:
-    """Run doctor checks through the phase-based scan implementation."""
+    """Run doctor checks through the phase-based scan implementation.
+
+    Effects:
+    filesystem-read
+    """
     return _inspect_project_with_boundary(workspace_root)
 
 

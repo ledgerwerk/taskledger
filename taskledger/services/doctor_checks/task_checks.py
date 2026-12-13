@@ -539,7 +539,12 @@ def scan_task_integrity(
     run_lock_mismatches: list[dict[str, object]],
     diagnostics: list[dict[str, object]],
 ) -> None:
-    """Run the phase-based per-task integrity scan."""
+    """Run the phase-based per-task integrity scan.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     _scan_task_integrity_phases(
         workspace_root=workspace_root,
         paths=paths,

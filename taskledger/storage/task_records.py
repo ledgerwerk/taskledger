@@ -74,11 +74,12 @@ def _ensure_task_bundle(
 def rewrite_task_refs(task_dir: Path, old_task_id: str, new_task_id: str) -> None:
     """Rewrite old_task_id -> new_task_id in all .md files under task_dir.
 
-    Parses front matter, updates:
-    - ``id`` when its current value equals old_task_id
-    - ``task_id`` always set to new_task_id (adds it if missing)
+    Parses front matter and updates ``id`` when it matches the old ID, then sets
+    ``task_id`` to the new ID. Unparseable files use plain string replacement.
 
-    Falls back to plain string replacement for files that cannot be parsed.
+    Effects:
+    filesystem-read
+    filesystem-write
     """
     if old_task_id == new_task_id:
         return

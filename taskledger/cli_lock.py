@@ -115,6 +115,12 @@ def _render_lock_show(payload: dict[str, object]) -> str:
 
 
 def register_lock_commands(app: typer.Typer) -> None:
+    """Register lock inspection and repair commands on the supplied app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("show")
     def show_command(
         ctx: typer.Context,

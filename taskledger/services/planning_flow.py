@@ -117,6 +117,14 @@ def start_planning(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Start a planning run and acquire its lifecycle lock.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     with _timing.stage_timer():
         with _timing.stage("resolve_task"):
             task = resolve_task(workspace_root, task_ref)
@@ -169,6 +177,14 @@ def propose_plan(
     runtime: CommandRuntime | None = None,
     parsed_input: ParsedPlanInput | None = None,
 ) -> dict[str, object]:
+    """Persist a proposed plan and complete its planning run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="propose plan for")
     run = _require_run(workspace_root, task, task.latest_planning_run)
@@ -278,6 +294,14 @@ def upsert_plan(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Create or regenerate a plan while applying question and revision gates.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="upsert plan for")
     questions = list_questions(workspace_root, task.id)
@@ -410,6 +434,11 @@ def export_plan(
     *,
     version: int | None = None,
 ) -> dict[str, object]:
+    """Render a stored plan in the editable exchange format.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     plan = resolve_plan(workspace_root, task.id, version=version)
     return {
@@ -432,6 +461,14 @@ def amend_plan(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Amend accepted plan content through the plan-revision lifecycle gate.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     if not reason.strip():
         raise _cli_error("--reason is required.", EXIT_CODE_BAD_INPUT)
 
@@ -543,6 +580,13 @@ def approve_plan(
     approval_source: str | None = None,
     runtime: CommandRuntime | None = None,
 ) -> dict[str, object]:
+    """Apply the user-controlled approval decision to a stored plan version.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="approve plan for")
     _enforce_decision(
@@ -733,6 +777,13 @@ def reject_plan(
     *,
     reason: str | None = None,
 ) -> dict[str, object]:
+    """Reject the latest plan and return the task to plan review.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="reject plan for")
     _enforce_decision(
@@ -765,6 +816,14 @@ def revise_plan(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Start a new planning run to revise the current plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="revise plan for")
     _enforce_decision(
@@ -801,6 +860,13 @@ def mark_planning_guidance_viewed(
     workspace_root: Path,
     task_ref: str,
 ) -> dict[str, object]:
+    """Record that planning guidance was viewed during the active run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="mark planning guidance viewed on")
     run = _optional_run(workspace_root, task, task.latest_planning_run)

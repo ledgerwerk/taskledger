@@ -126,6 +126,11 @@ def validate_event_attribution_rows(
     final_task_ids: dict[str, str],
     aliases: set[str],
 ) -> None:
+    """Validate event attribution rows against final task identities.
+
+    Effects:
+    pure
+    """
     if not isinstance(rows, list):
         raise _history_error("Mixed-recovery event attributions are invalid.")
     seen_event_ids: set[str] = set()
@@ -296,6 +301,11 @@ def _validate_history_payload(
 def event_attribution_history_path(
     paths: _EventHistoryPaths, transaction_id: str
 ) -> Path:
+    """Return the durable history path for a recovery transaction.
+
+    Effects:
+    pure
+    """
     return (
         paths.ledger_dir / "_recovery" / _HISTORY_DIRECTORY / f"{transaction_id}.json"
     )
@@ -377,6 +387,12 @@ def _safe_history_directory(paths: _EventHistoryPaths, *, create: bool) -> Path:
 def persist_event_attribution_history(
     paths: TaskledgerStoragePaths, journal: dict[str, object]
 ) -> Path | None:
+    """Persist and verify a completed transaction's event attribution history.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     payload = _history_payload(journal)
     if payload is None:
         return None
@@ -399,6 +415,12 @@ def persist_event_attribution_history(
 def remove_event_attribution_history(
     paths: TaskledgerStoragePaths, journal: dict[str, object]
 ) -> None:
+    """Remove verified event history as part of transaction rollback.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     rows = journal.get("event_attributions")
     if not isinstance(rows, list) or not rows:
         return
@@ -426,6 +448,11 @@ def remove_event_attribution_history(
 def validate_completed_event_attribution_history(
     paths: TaskledgerStoragePaths, journal: dict[str, object]
 ) -> None:
+    """Verify that persisted history matches a completed journal.
+
+    Effects:
+    filesystem-read
+    """
     payload = _history_payload(journal)
     if payload is None:
         return
@@ -479,6 +506,11 @@ def _transaction_status(paths: _EventHistoryPaths, transaction_id: str) -> str:
 def load_event_identity_attributions(
     paths: _EventHistoryPaths,
 ) -> dict[str, dict[str, object]]:
+    """Load validated event attributions from completed recovery histories.
+
+    Effects:
+    filesystem-read
+    """
     directory = _safe_history_directory(paths, create=False)
     if not directory.exists():
         return {}

@@ -581,6 +581,11 @@ def _resolve_answer_source(
 
 
 def register_question_commands(app: typer.Typer) -> None:
+    """Register planning question commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
     app.command("add")(_add_command)
     app.command("add-many")(_add_many_command)
     app.command("list")(_list_command)

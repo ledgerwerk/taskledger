@@ -73,6 +73,11 @@ MAX_EXTRA_GUIDANCE_CHARS = 4000
 
 
 def load_project_config_overrides(paths: _ProjectConfigPaths) -> dict[str, object]:
+    """Load supported workflow overrides from the project config.
+
+    Effects:
+    filesystem-read
+    """
     data = load_project_config_document(paths.config_path)
     if data.get("config_version") == 3:
         _load_canonical_document(paths.config_path)
@@ -80,6 +85,11 @@ def load_project_config_overrides(paths: _ProjectConfigPaths) -> dict[str, objec
 
 
 def load_project_config_document(path: Path) -> dict[str, object]:
+    """Read and validate a project TOML document.
+
+    Effects:
+    filesystem-read
+    """
     if not path.exists():
         return {}
     try:
@@ -101,6 +111,11 @@ def load_project_config_document(path: Path) -> dict[str, object]:
 def merge_project_config(
     overrides: dict[str, object], *, base: ProjectConfig | None = None
 ) -> ProjectConfig:
+    """Merge validated overrides with the default or supplied config.
+
+    Effects:
+    pure
+    """
     if base is None:
         base = _DEFAULT_CONFIG
     artifact_max_bytes = validate_artifact_limit(
@@ -551,7 +566,11 @@ def _parse_event_logging(
 
 
 def load_canonical_project_config(path: Path) -> ProjectConfig:
-    """Load version-3 config without accepting legacy topology or state keys."""
+    """Load version-3 config without accepting legacy topology or state keys.
+
+    Effects:
+    filesystem-read
+    """
     document = _load_canonical_document(path)
     stable = {
         key: value
@@ -566,6 +585,11 @@ def render_canonical_taskledger_config(
     *,
     config_version: int = 3,
 ) -> str:
+    """Render the canonical minimal Taskledger TOML configuration.
+
+    Effects:
+    pure
+    """
     del config
     if config_version != 3:
         raise LaunchError("Canonical Taskledger config version must be 3.")

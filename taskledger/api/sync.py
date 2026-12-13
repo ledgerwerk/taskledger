@@ -50,6 +50,13 @@ def sync_git_commit(
     message: str | None = None,
     allow_active_locks: bool = False,
 ) -> dict[str, object]:
+    """Commit selected Taskledger state to the configured sync repository.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    """
     return _git_sync_commit(
         workspace_root,
         repo=repo,

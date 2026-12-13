@@ -30,6 +30,12 @@ LEDGER_CONFIG_KEYS = frozenset(
 
 @dataclass(slots=True, frozen=True)
 class LedgerConfig:
+    """Validated branch-scoped ledger configuration.
+
+    Effects:
+    pure
+    """
+
     ref: str = "main"
     parent_ref: str | None = None
     branch_guard: Literal["off", "warn", "error"] = "off"
@@ -37,7 +43,11 @@ class LedgerConfig:
 
 @dataclass(slots=True, frozen=True)
 class LedgerConfigPatch:
-    """Partial update to apply to branch state keys."""
+    """Partial update to apply to branch state keys.
+
+    Effects:
+    pure
+    """
 
     ref: str | None = None
     parent_ref: str | None = None
@@ -45,10 +55,12 @@ class LedgerConfigPatch:
 
 
 def validate_ledger_ref(value: str) -> str:
-    """Validate and normalise a ledger ref string.
+    """Validate and normalize a ledger reference string.
 
-    Returns the validated string.
-    Raises LaunchError on invalid input.
+    Returns the validated string and raises ``LaunchError`` on invalid input.
+
+    Effects:
+    pure
     """
     if not value:
         raise LaunchError("ledger_ref must be a non-empty string.")
@@ -66,7 +78,11 @@ def validate_ledger_ref(value: str) -> str:
 
 
 def load_ledger_config(config_path: Path) -> LedgerConfig:
-    """Load branch state from canonical data/state.toml or legacy config."""
+    """Load branch state from canonical data/state.toml or legacy config.
+
+    Effects:
+    filesystem-read
+    """
     canonical = _canonical_context_for_config(config_path)
     if canonical is not None:
         return _load_canonical_ledger_state(canonical)
@@ -123,7 +139,12 @@ def _ledger_config_from_dict(data: dict[object, object]) -> LedgerConfig:
 
 
 def update_ledger_config(config_path: Path, patch: LedgerConfigPatch) -> LedgerConfig:
-    """Atomically update canonical state.toml or legacy config keys."""
+    """Atomically update canonical state.toml or legacy config keys.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     canonical = _canonical_context_for_config(config_path)
     if canonical is not None:
         return _update_canonical_ledger_state(canonical, patch)

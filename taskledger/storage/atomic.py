@@ -14,6 +14,11 @@ _FAST_TEST_IO_ENV = "TASKLEDGER_TEST_FAST_IO"
 
 
 def atomic_write_text(path: Path, contents: str) -> None:
+    """Atomically replace a text file and synchronize the write.
+
+    Effects:
+    filesystem-write
+    """
     try:
         _atomic_write_text(
             path,
@@ -27,6 +32,13 @@ def atomic_write_text(path: Path, contents: str) -> None:
 
 
 def atomic_create_text(path: Path, contents: str) -> None:
+    """Create a file only if it does not already exist.
+
+    Effects:
+    filesystem-write
+
+    post[]: path.exists()
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
     try:

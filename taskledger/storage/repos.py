@@ -21,6 +21,12 @@ ProjectRepoKind = Literal["odoo", "enterprise", "custom", "shared", "generic"]
 
 @dataclass(slots=True, frozen=True)
 class ProjectRepo:
+    """Registered repository path and execution capability metadata.
+
+    Effects:
+    pure
+    """
+
     name: str
     slug: str
     path: str
@@ -33,6 +39,11 @@ class ProjectRepo:
     preferred_for_execution: bool = False
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable repository registry fields.
+
+        Effects:
+        pure
+        """
         return {
             "name": self.name,
             "slug": self.slug,
@@ -48,6 +59,11 @@ class ProjectRepo:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> ProjectRepo:
+        """Decode one repository registry entry.
+
+        Effects:
+        pure
+        """
         kind = _string_value(data, "kind")
         if kind not in {"odoo", "enterprise", "custom", "shared", "generic"}:
             raise ValueError(f"Unsupported project repo kind: {kind}")
@@ -69,6 +85,11 @@ class ProjectRepo:
 
 
 def load_repos(paths: ProjectPaths) -> list[ProjectRepo]:
+    """Load repository entries from the workspace registry.
+
+    Effects:
+    filesystem-read
+    """
     return [
         ProjectRepo.from_dict(item)
         for item in _load_json_array(paths.repo_index_path, "project repo index")
@@ -76,6 +97,11 @@ def load_repos(paths: ProjectPaths) -> list[ProjectRepo]:
 
 
 def save_repos(paths: ProjectPaths, repos: list[ProjectRepo]) -> None:
+    """Persist the repository registry as a derived JSON index.
+
+    Effects:
+    filesystem-write
+    """
     _write_json(paths.repo_index_path, [item.to_dict() for item in repos])
 
 
@@ -90,6 +116,13 @@ def add_repo(
     role: str = "read",
     preferred_for_execution: bool = False,
 ) -> ProjectRepo:
+    """Register a repository after validating its path and capability.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     if kind not in {"odoo", "enterprise", "custom", "shared", "generic"}:
         raise LaunchError(f"Unsupported project repo kind: {kind}")
     if role not in {"read", "write", "both"}:
@@ -132,6 +165,11 @@ def add_repo(
 
 
 def resolve_repo(paths: ProjectPaths, ref: str) -> ProjectRepo:
+    """Resolve one repository by name or normalized slug.
+
+    Effects:
+    filesystem-read
+    """
     repos = load_repos(paths)
     normalized_ref = _slugify(ref)
     candidates = [
@@ -147,6 +185,11 @@ def resolve_repo(paths: ProjectPaths, ref: str) -> ProjectRepo:
 
 
 def resolve_repo_root(paths: ProjectPaths, ref: str) -> Path:
+    """Resolve a registered repository root and verify it exists.
+
+    Effects:
+    filesystem-read
+    """
     repo = resolve_repo(paths, ref)
     candidate = Path(repo.path)
     if not candidate.is_absolute():
@@ -158,6 +201,12 @@ def resolve_repo_root(paths: ProjectPaths, ref: str) -> Path:
 
 
 def remove_repo(paths: ProjectPaths, ref: str) -> ProjectRepo:
+    """Remove a repository from the workspace registry.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     repos = load_repos(paths)
     repo = resolve_repo(paths, ref)
     remaining = [item for item in repos if item.slug != repo.slug]
@@ -166,6 +215,13 @@ def remove_repo(paths: ProjectPaths, ref: str) -> ProjectRepo:
 
 
 def set_repo_role(paths: ProjectPaths, ref: str, *, role: str) -> ProjectRepo:
+    """Change repository access role and refresh its timestamp.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     if role not in {"read", "write", "both"}:
         raise LaunchError(f"Unsupported project repo role: {role}")
     repos = load_repos(paths)
@@ -189,6 +245,13 @@ def set_repo_role(paths: ProjectPaths, ref: str, *, role: str) -> ProjectRepo:
 
 
 def set_default_execution_repo(paths: ProjectPaths, ref: str) -> ProjectRepo:
+    """Set the repository allowed for default execution.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     repos = load_repos(paths)
     repo = resolve_repo(paths, ref)
     if repo.role == "read":
@@ -202,6 +265,13 @@ def set_default_execution_repo(paths: ProjectPaths, ref: str) -> ProjectRepo:
 
 
 def clear_default_execution_repo(paths: ProjectPaths) -> list[ProjectRepo]:
+    """Clear the default execution repository and persist the registry.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     repos = load_repos(paths)
     updated_repos = _preferred_repo_state(repos, preferred_slug=None)
     save_repos(paths, updated_repos)

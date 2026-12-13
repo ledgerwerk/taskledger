@@ -27,6 +27,12 @@ _HOOK_MARKER = "# taskledger-managed-hook v1"
 
 @dataclass(frozen=True, slots=True)
 class GitSyncConfig:
+    """Resolved Git repository and path settings for canonical Taskledger sync.
+
+    Effects:
+    pure
+    """
+
     repo_path: Path
     project_path: str
     remote: str = "origin"
@@ -44,6 +50,12 @@ def build_git_sync_config(
     branch: str | None = None,
     allow_uninitialized: bool = False,
 ) -> GitSyncConfig:
+    """Resolve sync settings against the canonical data mount.
+
+    Effects:
+    filesystem-read
+    process_exec
+    """
     context = load_project_context(workspace_root, require_initialized=False)
     assert context.layout is not None
     data_path = context.layout.mounts["data"].path.resolve()
@@ -96,6 +108,12 @@ def git_sync_paths(
     remote: str | None = None,
     branch: str | None = None,
 ) -> dict[str, object]:
+    """Report the resolved repository and data-mount paths.
+
+    Effects:
+    filesystem-read
+    process_exec
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -122,6 +140,14 @@ def git_sync_status(
     remote: str | None = None,
     branch: str | None = None,
 ) -> dict[str, object]:
+    """Inspect Git status, remote state, doctor health, and active locks.
+
+    Effects:
+    filesystem-read
+    process_exec
+    process-identity
+    system-time
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -187,6 +213,15 @@ def init_git_sync_repo(
     install_hooks: bool = False,
     force_hooks: bool = False,
 ) -> dict[str, object]:
+    """Initialize a Git repository and optional remote or hooks for sync.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    process-identity
+    system-time
+    """
     if mode not in {"move", "copy"}:
         raise LaunchError("mode must be one of: move, copy.")
     if adopt_existing or mode != "move":
@@ -262,6 +297,11 @@ def git_sync_import_local(
     branch: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, object]:
+    """Reject legacy local import and direct callers to explicit migration.
+
+    Effects:
+    pure
+    """
     raise LaunchError(
         "TASKLEDGER_MIGRATION_REQUIRED: Legacy Git storage transitions are no "
         "longer supported by normal runtime. Use `taskledger migrate plan` and "
@@ -396,6 +436,15 @@ def git_sync_commit(
     require_clean_repo: bool = False,
     include_outside_project: bool = False,
 ) -> dict[str, object]:
+    """Stage and commit canonical Taskledger data-mount changes.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    process-identity
+    system-time
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -424,6 +473,11 @@ def git_sync_export_local(
     allow_dirty: bool = False,
     allow_active_locks: bool = False,
 ) -> dict[str, object]:
+    """Reject legacy local export and direct callers to explicit migration.
+
+    Effects:
+    pure
+    """
     raise LaunchError(
         "TASKLEDGER_MIGRATION_REQUIRED: Legacy Git storage transitions are no "
         "longer supported by normal runtime. Use `taskledger migrate plan` and "
@@ -445,6 +499,15 @@ def git_sync_pull(
     branch: str | None = None,
     allow_dirty: bool = False,
 ) -> dict[str, object]:
+    """Pull canonical sync data with fast-forward-only Git semantics.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    process-identity
+    system-time
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -491,6 +554,15 @@ def git_sync_push(
     allow_dirty: bool = False,
     allow_active_locks: bool = False,
 ) -> dict[str, object]:
+    """Commit and push canonical Taskledger data-mount changes.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    process-identity
+    system-time
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -530,6 +602,15 @@ def git_sync(
     allow_dirty: bool = False,
     allow_active_locks: bool = False,
 ) -> dict[str, object]:
+    """Pull then commit and push canonical Taskledger sync data.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    process-identity
+    system-time
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -571,6 +652,13 @@ def install_git_hooks(
     force: bool = False,
     quiet: bool = False,
 ) -> dict[str, object]:
+    """Install or update Taskledger-managed repository hooks.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -639,6 +727,12 @@ def git_hooks_status(
     remote: str | None = None,
     branch: str | None = None,
 ) -> dict[str, object]:
+    """Report whether each managed Git hook is installed.
+
+    Effects:
+    filesystem-read
+    process_exec
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,
@@ -677,6 +771,13 @@ def uninstall_git_hooks(
     remote: str | None = None,
     branch: str | None = None,
 ) -> dict[str, object]:
+    """Remove Taskledger-managed hooks without deleting foreign hooks.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    """
     config = build_git_sync_config(
         workspace_root,
         repo=repo,

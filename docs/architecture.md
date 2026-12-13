@@ -1,7 +1,7 @@
 ---
 title: "Architecture Documentation"
-version: 13
-generator: "archledger 0.4.0"
+version: 15
+generator: "archledger 0.4.1.dev1+g67b8cac44.d19800101"
 arc42_template_version: "9.0-EN"
 ---
 
@@ -66,8 +66,8 @@ Taskledger operates under several fixed constraints that shape its architecture:
 - **Source-first architecture records**: Arc42 architecture records are stored in `.ledger/archledger/data` and are the source of truth for `docs/architecture.md`. `docs/architecture_taskledger_split.md` is a concise human-maintained summary. Skills stay outside both the Python package and the archledger build output.
 
 - **Python 3.10+ with minimal ledgercore-backed dependencies**
-  - Impact: Limits runtime to Python 3.10+ with three dependencies; no database or native extensions.
-  - Notes: Runtime dependencies are limited to `typer`, `click`, `PyYAML`, `tomli` (Python <3.11 only), and `ledgercore` (for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). This constraint supports installation in CI, containers, and other constrained environments while avoiding dependency conflicts with host projects. Taskledger manages task state without a database or native extensions; source-search functionality is outside the current product boundary.
+  - Impact: Runtime stays independent of repository verification tools; dev and CI validate contracts without changing runtime dependencies or user-only workflow gates.
+  - Notes: Runtime support remains Python 3.10+ with minimal Ledgercore-backed runtime dependencies. ContractLedger is repository-development tooling, supplied through the optional `dev` extra; production Taskledger modules do not import or depend on it. Public behavioral contracts live in Python docstrings and are checked with a package-scoped managed baseline. Intentional contract changes within an approved Taskledger task may synchronize this repository's baseline without a second human approval. CI runs scan, check, and baseline-diff commands without synchronizing. `Effects:` declarations are descriptive metadata, and CrossHair remains optional for pure, trusted targets only. Managed baseline synchronization does not change Taskledger's user-only plan approval gate.
 - **File-system canonical storage with sidecar summary index**
   - Impact: State is file-based; query performance depends on index rebuilds.
   - Notes: Canonical task state is stored as Markdown records with YAML front matter in the Ledgercore-resolved Taskledger `data` mount, organized by the Taskledger ledger and task-bundle layout. This keeps state human-readable and diffable without tying the architecture to a checkout-local storage path. Rebuildable task and sidecar indexes live in the resolved cache `indexes` mount and can be reconstructed from canonical records. Query performance therefore depends on file scanning and derived-index rebuilding rather than a database engine.
@@ -244,8 +244,8 @@ Taskledger decomposes into core layers with downward dependency flow. This isola
 #### CLI Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** Typer command groups and stable human/JSON output envelopes
+**Location:** taskledger/cli\*.py, taskledger/cli_common.py, taskledger/command_inventory.py
 
 Handles command parsing via Typer, task reference resolution (`--task` option, active task default), and output rendering (human text or JSON envelope via `cli_common.py`). Command families include the canonical lifecycle plus `review`, `config`, task archive operations, transfer and sync, diagnostics, the `monitor` observer, the `pipeline` overlay, and `ref` cross-ledger helpers.
 
@@ -254,32 +254,32 @@ Source refs: `taskledger/cli.py`, `taskledger/cli_common.py`, `taskledger/comman
 #### API Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** Explicit Python function wrappers returning structured values
+**Location:** taskledger/api/
 
 Stable Python function wrappers under `taskledger/api/` expose the explicitly supported public API for programmatic task management. API modules provide task, planning, question, run, review, lock, handoff, introduction, release-boundary, storage, configuration, sync, repair, and maintenance operations. Their functions accept workspace paths and return structured Python values corresponding to the public API contracts. The API layer calls Services directly; removed source-intelligence operations are not part of the current API.
 
 #### Services Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** Typed lifecycle, coordination, recovery, and read-model functions
+**Location:** taskledger/services/
 
 The service layer coordinates domain policies and canonical records through focused lifecycle, recovery, read-model, and diagnostic owners. Planning uses `planning_flow.py` with dedicated plan input, review, lint, and materialization modules; implementation and validation use `implementation_flow.py`, `validation_flow.py`, and `workspace_snapshot.py`. Task lifecycle operations are split across `task_lifecycle.py`, `task_collections.py`, `task_queries.py`, `task_views.py`, and `run_store.py`; the former `services/tasks.py` facade has been removed. Handoffs, navigation, task capability checks, report rendering, worker-pipeline overlays, event logging, archive/export, and dashboards have dedicated service modules. `doctor.py` is a thin facade over focused `doctor_checks/` modules. `taskledger.api.*` defines the supported Python API boundary, while CLI modules register command groups and translate arguments into API or service calls.
 
 #### Domain Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** Domain records, state transitions, and permission-policy decisions
+**Location:** taskledger/domain/
 
 Data models, state enums, normalization, and policy decisions without storage I/O. Besides lifecycle and sidecar records, the domain defines append-only code-review records. State transitions remain in `states.py`; policy decisions in `policies.py` return structured `Decision` objects. The canonical storage layout version is `TASKLEDGER_STORAGE_LAYOUT_VERSION` in `taskledger/domain/states.py`.
 
 #### Storage Layer
 
 **Parent:** block-0029
-**Interfaces:**
-**Location:**
+**Interfaces:** Canonical record persistence and Ledgercore-backed storage operations
+**Location:** taskledger/storage/, taskledger/ledgercore_adapter/
 
 File system persistence for canonical records. Each task lives in the current Ledgercore data mount at `ledgers/<ledger_ref>/tasks/<uuidv7>/`, with `task.md` and independently addressable sidecars including plans, runs, locks, todos, questions, changes, checks, handoffs, links, and code reviews. UUIDv7 is the stable storage identity; `task-####` is a derived user-facing alias resolved through the identity inventory. Layout-5 numeric bundles migrate deterministically to layout 6 before mutation; read-only access does not migrate. Ledger-level collections hold events, introductions, releases, and other shared records. Task and sidecar indexes are derived caches in the configured rebuildable indexes mount. Atomic write primitives, YAML I/O, front matter parsing, and ref parsing are delegated to `ledgercore`. Project configuration edits use structured TOML handling rather than ad hoc text replacement.
 
@@ -520,7 +520,7 @@ Key architecture decisions documented as ADR records:
 
 ## Markdown/YAML front matter as canonical format
 
-**Document version:** 13
+**Document version:** 15
 
 ## Context
 
@@ -545,7 +545,7 @@ Store all records as Markdown files with YAML front matter (`---` delimited). Me
 
 ## Sidecar summary index as derived rebuildable cache
 
-**Document version:** 13
+**Document version:** 15
 
 ## Context
 
@@ -570,7 +570,7 @@ Maintain JSON index files in the Ledgercore-resolved Taskledger `indexes` mount 
 
 ## Explicit lifecycle gates with policy decisions
 
-**Document version:** 13
+**Document version:** 15
 
 ## Context
 
@@ -594,7 +594,7 @@ Implement lifecycle gates as pure policy functions in `taskledger/domain/policie
 
 ## Typer CLI framework
 
-**Document version:** 13
+**Document version:** 15
 
 ## Context
 
@@ -618,7 +618,7 @@ Use Typer (built on Click) for the CLI. Typer provides type-annotated parameters
 
 ## Task bundle directory layout
 
-**Document version:** 13
+**Document version:** 15
 
 ## Context
 
@@ -648,7 +648,7 @@ Storage layout 6 migrates layout-5 numeric task bundles to deterministic UUIDv7 
 
 ## External skill packaging
 
-**Document version:** 13
+**Document version:** 15
 
 ## Context
 

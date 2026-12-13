@@ -22,6 +22,11 @@ HANDOFF_COMPLETION_STEP_KINDS = frozenset({"review", "custom", "check"})
 
 
 def worker_pipeline_status(workspace_root: Path) -> dict[str, object]:
+    """Report whether a worker pipeline is configured and enabled.
+
+    Effects:
+    filesystem-read
+    """
     pipeline = load_worker_pipeline_config(workspace_root)
     if pipeline is None:
         return {
@@ -49,12 +54,22 @@ def worker_pipeline_status(workspace_root: Path) -> dict[str, object]:
 
 
 def worker_pipeline_show(workspace_root: Path) -> dict[str, object]:
+    """Return the configured worker pipeline details.
+
+    Effects:
+    filesystem-read
+    """
     payload = worker_pipeline_status(workspace_root)
     payload["kind"] = "worker_pipeline_show"
     return payload
 
 
 def worker_pipeline_list(workspace_root: Path) -> dict[str, object]:
+    """List configured worker steps.
+
+    Effects:
+    filesystem-read
+    """
     payload = worker_pipeline_status(workspace_root)
     payload["kind"] = "worker_pipeline_list"
     pipeline = load_worker_pipeline_config(workspace_root)
@@ -63,6 +78,11 @@ def worker_pipeline_list(workspace_root: Path) -> dict[str, object]:
 
 
 def worker_pipeline_next(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    """Determine the next configured worker step for a task.
+
+    Effects:
+    filesystem-read
+    """
     status = worker_pipeline_status(workspace_root)
     if not bool(status["configured"]) or not bool(status["enabled"]):
         return {
@@ -90,6 +110,11 @@ def resolve_worker_pipeline_step(
     workspace_root: Path,
     step_id: str,
 ) -> tuple[WorkerPipelineConfig, WorkerStepConfig]:
+    """Resolve one enabled worker step by its configured ID.
+
+    Effects:
+    filesystem-read
+    """
     pipeline = _require_enabled_pipeline(workspace_root)
     return pipeline, pipeline.resolve_step(step_id)
 
@@ -99,6 +124,11 @@ def determine_next_worker_step(
     task: TaskRecord,
     pipeline: WorkerPipelineConfig,
 ) -> WorkerStepConfig | None:
+    """Select the next worker step from task state and pipeline rules.
+
+    Effects:
+    filesystem-read
+    """
     if task.accepted_plan_version is None:
         return _first_step_for_stage(pipeline, "planning")
     open_worker_step_ids = _open_worker_todo_step_ids(workspace_root, task.id)
@@ -121,10 +151,20 @@ def determine_next_worker_step(
 
 
 def worker_step_handoff_mode(step: WorkerStepConfig) -> str:
+    """Return the lifecycle handoff mode configured for a worker step.
+
+    Effects:
+    pure
+    """
     return step.lifecycle_stage
 
 
 def worker_step_context_for(step: WorkerStepConfig) -> str:
+    """Return the context role configured for a worker step.
+
+    Effects:
+    pure
+    """
     return step.base_context
 
 

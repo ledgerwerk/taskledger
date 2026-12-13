@@ -81,6 +81,11 @@ from taskledger.storage.yaml_store import load_yaml_object, write_yaml_object
 
 
 def list_tasks(workspace_root: Path) -> list[TaskRecord]:
+    """List canonical tasks from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     return list_tasks_from_paths(resolve_taskledger_paths(workspace_root))
 
 
@@ -89,6 +94,11 @@ def list_tasks_by_visibility(
     *,
     visibility: TaskVisibility = "visible",
 ) -> list[TaskRecord]:
+    """List tasks filtered by their visibility state.
+
+    Effects:
+    filesystem-read
+    """
     return list_tasks_by_visibility_from_paths(
         resolve_taskledger_paths(workspace_root), visibility=visibility
     )
@@ -99,6 +109,11 @@ def list_tasks_by_visibility_from_paths(
     *,
     visibility: TaskVisibility = "visible",
 ) -> list[TaskRecord]:
+    """Filter task records already resolved from storage paths.
+
+    Effects:
+    filesystem-read
+    """
     tasks = list_tasks_from_paths(paths)
     if visibility == "all":
         return tasks
@@ -110,7 +125,11 @@ def list_tasks_by_visibility_from_paths(
 def load_task_bundle_by_uuid(
     paths: TaskledgerStoragePaths, task_uuid: str
 ) -> TaskRecord:
-    """Load one UUID bundle without resolving aliases or scanning other tasks."""
+    """Load one UUID bundle without resolving aliases or scanning other tasks.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.ids import parse_uuid7
 
     try:
@@ -137,7 +156,11 @@ def load_task_bundle_details_by_uuid(
     list[TaskRunRecord],
     list[CodeChangeRecord],
 ]:
-    """Load one bundle and its display sidecars without identity resolution."""
+    """Load one bundle and its display sidecars without identity resolution.
+
+    Effects:
+    filesystem-read
+    """
     task = load_task_bundle_by_uuid(paths, task_uuid)
     bundle_dir = paths.tasks_dir / task_uuid
     todos = _list_records(
@@ -197,6 +220,11 @@ def resolve_task(
     *,
     include_archived: bool = False,
 ) -> TaskRecord:
+    """Resolve a task reference while honoring archived-task visibility.
+
+    Effects:
+    filesystem-read
+    """
     normalized_ref = ref.strip().lower()
     normalized_id = (
         normalized_ref
@@ -257,12 +285,22 @@ def resolve_task(
 
 
 def load_active_task_state(workspace_root: Path) -> ActiveTaskState | None:
+    """Load the active task snapshot from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     return load_active_task_state_from_paths(resolve_taskledger_paths(workspace_root))
 
 
 def load_active_task_state_from_paths(
     paths: TaskledgerStoragePaths,
 ) -> ActiveTaskState | None:
+    """Load the active task snapshot from resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     if not paths.active_task_path.exists():
         return None
     payload = load_yaml_object(
@@ -310,6 +348,11 @@ def save_active_task_state(
     workspace_root: Path,
     state: ActiveTaskState,
 ) -> ActiveTaskState:
+    """Persist the active task snapshot.
+
+    Effects:
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     from taskledger.storage.task_identity import identity_mutation_lock
 
@@ -360,6 +403,12 @@ def _save_active_task_state_unlocked(
 
 
 def clear_active_task_state(workspace_root: Path) -> ActiveTaskState | None:
+    """Clear the active task snapshot and return its prior value.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     from taskledger.storage.task_identity import identity_mutation_lock
 
@@ -371,6 +420,11 @@ def clear_active_task_state(workspace_root: Path) -> ActiveTaskState | None:
 
 
 def load_actor_state(workspace_root: Path) -> ActiveActorState | None:
+    """Load the active actor snapshot from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     if not paths.actor_path.exists():
         return None
@@ -382,12 +436,23 @@ def save_actor_state(
     workspace_root: Path,
     state: ActiveActorState,
 ) -> ActiveActorState:
+    """Persist the active actor snapshot.
+
+    Effects:
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     write_yaml_object(paths.actor_path, state.to_dict())
     return state
 
 
 def clear_actor_state(workspace_root: Path) -> ActiveActorState | None:
+    """Clear the active actor snapshot and return its prior value.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     state = load_actor_state(workspace_root)
     if paths.actor_path.exists():
@@ -396,6 +461,11 @@ def clear_actor_state(workspace_root: Path) -> ActiveActorState | None:
 
 
 def load_harness_state(workspace_root: Path) -> ActiveHarnessState | None:
+    """Load the active harness snapshot from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     if not paths.harness_path.exists():
         return None
@@ -407,12 +477,23 @@ def save_harness_state(
     workspace_root: Path,
     state: ActiveHarnessState,
 ) -> ActiveHarnessState:
+    """Persist the active harness snapshot.
+
+    Effects:
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     write_yaml_object(paths.harness_path, state.to_dict())
     return state
 
 
 def clear_harness_state(workspace_root: Path) -> ActiveHarnessState | None:
+    """Clear the active harness snapshot and return its prior value.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     state = load_harness_state(workspace_root)
     if paths.harness_path.exists():
@@ -421,6 +502,11 @@ def clear_harness_state(workspace_root: Path) -> ActiveHarnessState | None:
 
 
 def resolve_active_task(workspace_root: Path) -> TaskRecord:
+    """Resolve the active task or report that none is available.
+
+    Effects:
+    filesystem-read
+    """
     state = load_active_task_state(workspace_root)
     if state is None:
         raise NoActiveTask()
@@ -440,6 +526,11 @@ def resolve_task_or_active(
     *,
     include_archived: bool = False,
 ) -> TaskRecord:
+    """Resolve an explicit task reference or fall back to the active task.
+
+    Effects:
+    filesystem-read
+    """
     if ref is not None and ref.strip():
         return resolve_task(
             workspace_root,
@@ -450,10 +541,22 @@ def resolve_task_or_active(
 
 
 def save_task(workspace_root: Path, task: TaskRecord) -> TaskRecord:
+    """Persist a task record through the workspace storage boundary.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     return save_task_from_paths(require_mutable_taskledger_layout(workspace_root), task)
 
 
 def save_task_from_paths(paths: TaskledgerStoragePaths, task: TaskRecord) -> TaskRecord:
+    """Persist a task record using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     if task.task_uuid is None:
         from taskledger.storage.task_identity import (
             allocate_task_identity,
@@ -506,6 +609,11 @@ def save_task_from_paths(paths: TaskledgerStoragePaths, task: TaskRecord) -> Tas
 
 
 def list_introductions(workspace_root: Path) -> list[IntroductionRecord]:
+    """List task introductions from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     return list_introductions_from_paths(resolve_taskledger_paths(workspace_root))
 
 
@@ -535,10 +643,20 @@ def _normalize_release(
 
 
 def list_releases(workspace_root: Path) -> list[ReleaseRecord]:
+    """List release records from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     return list_releases_from_paths(resolve_taskledger_paths(workspace_root))
 
 
 def list_releases_from_paths(paths: TaskledgerStoragePaths) -> list[ReleaseRecord]:
+    """List release records from resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     return sorted(
         [
             _normalize_release(paths, _load_release(path))
@@ -549,6 +667,11 @@ def list_releases_from_paths(paths: TaskledgerStoragePaths) -> list[ReleaseRecor
 
 
 def resolve_release(workspace_root: Path, version: str) -> ReleaseRecord:
+    """Resolve a release by version.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     path = release_markdown_path(paths, version)
     if not path.exists():
@@ -557,6 +680,12 @@ def resolve_release(workspace_root: Path, version: str) -> ReleaseRecord:
 
 
 def save_release(workspace_root: Path, release: ReleaseRecord) -> ReleaseRecord:
+    """Persist a release record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     release = _normalize_release(paths, release)
     path = release_markdown_path(paths, release.version)
@@ -567,6 +696,11 @@ def save_release(workspace_root: Path, release: ReleaseRecord) -> ReleaseRecord:
 
 
 def resolve_introduction(workspace_root: Path, ref: str) -> IntroductionRecord:
+    """Resolve an introduction by its canonical reference.
+
+    Effects:
+    filesystem-read
+    """
     return resolve_introduction_from_paths(
         resolve_taskledger_paths(workspace_root), ref
     )
@@ -575,6 +709,11 @@ def resolve_introduction(workspace_root: Path, ref: str) -> IntroductionRecord:
 def resolve_introduction_from_paths(
     paths: TaskledgerStoragePaths, ref: str
 ) -> IntroductionRecord:
+    """Resolve an introduction using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     normalized_ref = ref.strip().lower()
     for intro in list_introductions_from_paths(paths):
         if intro.id == ref or intro.slug == normalized_ref:
@@ -585,6 +724,12 @@ def resolve_introduction_from_paths(
 def save_introduction(
     workspace_root: Path, introduction: IntroductionRecord
 ) -> IntroductionRecord:
+    """Persist an introduction record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     return save_introduction_from_paths(
         require_mutable_taskledger_layout(workspace_root), introduction
     )
@@ -593,6 +738,12 @@ def save_introduction(
 def save_introduction_from_paths(
     paths: TaskledgerStoragePaths, introduction: IntroductionRecord
 ) -> IntroductionRecord:
+    """Persist an introduction using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     path = paths.introductions_dir / f"{introduction.id}.md"
     _write_markdown_record(path, introduction.to_dict(), introduction.body)
     from taskledger.storage.indexes import (
@@ -613,6 +764,11 @@ def save_introduction_from_paths(
 
 
 def list_plans(workspace_root: Path, task_id: str) -> list[PlanRecord]:
+    """List plan versions for a task.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     return list_plans_from_paths(paths, task_id)
 
@@ -620,6 +776,11 @@ def list_plans(workspace_root: Path, task_id: str) -> list[PlanRecord]:
 def list_plans_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> list[PlanRecord]:
+    """List plan versions using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_plans_dir(paths, task_id)
     return _list_records(
         directory,
@@ -630,6 +791,12 @@ def list_plans_from_paths(
 
 
 def save_plan(workspace_root: Path, plan: PlanRecord) -> PlanRecord:
+    """Persist a plan version.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     path = plan_markdown_path(paths, plan.task_id, plan.plan_version)
     if path.exists():
@@ -641,6 +808,12 @@ def save_plan(workspace_root: Path, plan: PlanRecord) -> PlanRecord:
 
 
 def overwrite_plan(workspace_root: Path, plan: PlanRecord) -> PlanRecord:
+    """Replace a stored plan version and update its derived records.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     path = plan_markdown_path(paths, plan.task_id, plan.plan_version)
     _write_markdown_record(path, plan.to_dict(), plan.body)
@@ -653,6 +826,11 @@ def resolve_plan(
     *,
     version: int | None = None,
 ) -> PlanRecord:
+    """Resolve one plan version from a task's records.
+
+    Effects:
+    filesystem-read
+    """
     plans = list_plans(workspace_root, task_id)
     if not plans:
         raise LaunchError(f"No plans found for task {task_id}")
@@ -665,6 +843,11 @@ def resolve_plan(
 
 
 def list_questions(workspace_root: Path, task_id: str) -> list[QuestionRecord]:
+    """List questions for a task.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     return list_questions_from_paths(paths, task_id)
 
@@ -672,6 +855,11 @@ def list_questions(workspace_root: Path, task_id: str) -> list[QuestionRecord]:
 def resolve_question(
     workspace_root: Path, task_id: str, question_id: str
 ) -> QuestionRecord:
+    """Resolve one question by its canonical identifier.
+
+    Effects:
+    filesystem-read
+    """
     normalized_id = _normalize_resource_ref(workspace_root, question_id, "q")
     for question in list_questions(workspace_root, task_id):
         if question.id == question_id or question.id == normalized_id:
@@ -680,6 +868,12 @@ def resolve_question(
 
 
 def save_question(workspace_root: Path, question: QuestionRecord) -> QuestionRecord:
+    """Persist a question record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     path = question_markdown_path(paths, question.task_id, question.id)
     _write_markdown_record(path, question.to_dict(), _render_question_body(question))
@@ -702,6 +896,11 @@ def save_question(workspace_root: Path, question: QuestionRecord) -> QuestionRec
 
 
 def list_runs(workspace_root: Path, task_id: str) -> list[TaskRunRecord]:
+    """List runs for a task.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     return list_runs_from_paths(paths, task_id)
 
@@ -709,11 +908,20 @@ def list_runs(workspace_root: Path, task_id: str) -> list[TaskRunRecord]:
 def list_physical_runs_from_paths(
     paths: TaskledgerStoragePaths, task_directory: Path
 ) -> list[TaskRunRecord]:
-    """Read runs from one physical task bundle without resolving its identity."""
+    """Read runs from one physical task bundle without resolving its identity.
+
+    Effects:
+    filesystem-read
+    """
     return _list_physical_runs_from_paths(paths, task_directory)
 
 
 def resolve_run(workspace_root: Path, task_id: str, run_id: str) -> TaskRunRecord:
+    """Resolve a run by task and run identifiers.
+
+    Effects:
+    filesystem-read
+    """
     normalized_id = _normalize_resource_ref(workspace_root, run_id, "run")
     for run in list_runs(workspace_root, task_id):
         if run.run_id == run_id or run.run_id == normalized_id:
@@ -722,6 +930,12 @@ def resolve_run(workspace_root: Path, task_id: str, run_id: str) -> TaskRunRecor
 
 
 def save_run(workspace_root: Path, run: TaskRunRecord) -> TaskRunRecord:
+    """Persist a task run record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     path = run_markdown_path(paths, run.task_id, run.run_id)
     _write_markdown_record(path, run.to_dict(), _render_run_body(run))
@@ -744,6 +958,11 @@ def save_run(workspace_root: Path, run: TaskRunRecord) -> TaskRunRecord:
 
 
 def list_changes(workspace_root: Path, task_id: str) -> list[CodeChangeRecord]:
+    """List implementation changes for a task.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     return list_changes_from_paths(paths, task_id)
 
@@ -751,6 +970,11 @@ def list_changes(workspace_root: Path, task_id: str) -> list[CodeChangeRecord]:
 def list_changes_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> list[CodeChangeRecord]:
+    """List change records using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_changes_dir(paths, task_id)
     return _list_records(
         directory,
@@ -761,6 +985,12 @@ def list_changes_from_paths(
 
 
 def save_change(workspace_root: Path, change: CodeChangeRecord) -> CodeChangeRecord:
+    """Persist one implementation change record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     path = change_markdown_path(paths, change.task_id, change.change_id)
     _write_markdown_record(path, change.to_dict(), change.summary)
@@ -768,12 +998,22 @@ def save_change(workspace_root: Path, change: CodeChangeRecord) -> CodeChangeRec
 
 
 def list_checks(workspace_root: Path, task_id: str) -> list[ImplementationCheckRecord]:
+    """List implementation checks for a task.
+
+    Effects:
+    filesystem-read
+    """
     return list_checks_from_paths(resolve_taskledger_paths(workspace_root), task_id)
 
 
 def list_checks_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> list[ImplementationCheckRecord]:
+    """List check records using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_checks_dir(paths, task_id)
     return sorted(
         [_load_check(path) for path in directory.glob("check-*.md")],
@@ -785,6 +1025,12 @@ def save_check(
     workspace_root: Path,
     check: ImplementationCheckRecord,
 ) -> ImplementationCheckRecord:
+    """Persist an implementation check record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     path = check_markdown_path(paths, check.task_id, check.check_id)
     _write_markdown_record(path, check.to_dict(), "")
@@ -794,6 +1040,11 @@ def save_check(
 def resolve_check(
     workspace_root: Path, task_id: str, check_id: str
 ) -> ImplementationCheckRecord:
+    """Resolve a check record by its canonical reference.
+
+    Effects:
+    filesystem-read
+    """
     normalized_id = _normalize_resource_ref(workspace_root, check_id, "check")
     for check in list_checks(workspace_root, task_id):
         if check.check_id == check_id or check.check_id == normalized_id:
@@ -802,6 +1053,11 @@ def resolve_check(
 
 
 def list_code_reviews(workspace_root: Path, task_id: str) -> list[CodeReviewRecord]:
+    """List code reviews for a task.
+
+    Effects:
+    filesystem-read
+    """
     return list_code_reviews_from_paths(
         resolve_taskledger_paths(workspace_root), task_id
     )
@@ -811,6 +1067,12 @@ def save_code_review(
     workspace_root: Path,
     review: CodeReviewRecord,
 ) -> CodeReviewRecord:
+    """Persist a code review record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_taskledger_layout(workspace_root)
     path = code_review_markdown_path(paths, review.task_id, review.review_id)
     _write_markdown_record(path, review.to_dict(), review.body)
@@ -843,6 +1105,11 @@ def resolve_code_review(
     task_id: str,
     review_ref: str,
 ) -> CodeReviewRecord:
+    """Resolve a code review by its canonical reference.
+
+    Effects:
+    filesystem-read
+    """
     normalized_id = _normalize_resource_ref(workspace_root, review_ref, "review")
     for review in list_code_reviews(workspace_root, task_id):
         if review.review_id == review_ref or review.review_id == normalized_id:
@@ -851,13 +1118,22 @@ def resolve_code_review(
 
 
 def load_lock_records(workspace_root: Path) -> list[TaskLock]:
-    """Load all readable lock files (no expiry filter)."""
+    """Load all readable lock files without filtering expired records.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     return load_lock_records_from_paths(paths)
 
 
 def load_active_locks(workspace_root: Path) -> list[TaskLock]:
-    """Load non-expired locks only (compatibility wrapper)."""
+    """Load non-expired locks through the compatibility wrapper.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     from taskledger.storage.locks import lock_is_expired
 
     return [
@@ -905,6 +1181,11 @@ def _normalize_numeric_ref(ref: str, prefix: str) -> str:
 
 
 def task_numeric_sort_key(task_id: str) -> tuple[int, str]:
+    """Return a deterministic sort key for a numeric task identifier.
+
+    Effects:
+    pure
+    """
     from taskledger.ids import numeric_id_sort_key
 
     return numeric_id_sort_key(task_id, prefix="task")
@@ -953,6 +1234,11 @@ def _render_run_body(run: TaskRunRecord) -> str:
 
 
 def list_handoffs(workspace_root: Path, task_id: str) -> list[TaskHandoffRecord]:
+    """List handoffs for a task.
+
+    Effects:
+    filesystem-read
+    """
     handoffs, errors = list_handoffs_with_errors(workspace_root, task_id)
     if errors:
         raise LaunchError(errors[0])
@@ -963,6 +1249,11 @@ def list_handoffs_with_errors(
     workspace_root: Path,
     task_id: str,
 ) -> tuple[list[TaskHandoffRecord], list[str]]:
+    """List readable handoffs and report malformed record errors.
+
+    Effects:
+    filesystem-read
+    """
     return list_handoffs_with_errors_from_paths(
         resolve_taskledger_paths(workspace_root), task_id
     )
@@ -971,6 +1262,11 @@ def list_handoffs_with_errors(
 def resolve_handoff(
     workspace_root: Path, task_id: str, handoff_ref: str
 ) -> TaskHandoffRecord:
+    """Resolve a handoff by its canonical identifier.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     normalized_id = _normalize_resource_ref(workspace_root, handoff_ref, "handoff")
     path = handoff_markdown_path(paths, task_id, normalized_id)
@@ -983,6 +1279,12 @@ def resolve_handoff(
 
 
 def save_handoff(workspace_root: Path, handoff: TaskHandoffRecord) -> Path:
+    """Persist a task handoff record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = resolve_taskledger_paths(workspace_root)
     handoffs_dir = task_handoffs_dir(paths, handoff.task_id)
     handoffs_dir.mkdir(parents=True, exist_ok=True)
@@ -1010,7 +1312,11 @@ def save_handoff(workspace_root: Path, handoff: TaskHandoffRecord) -> Path:
 
 
 def resolve_lock(workspace_root: Path, task_id: str) -> TaskLock | None:
-    """Resolve a lock by task ID."""
+    """Resolve a lock by task ID.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     lock_path = task_lock_path(paths, task_id)
     lock = read_lock(lock_path)
@@ -1033,7 +1339,12 @@ def resolve_lock(workspace_root: Path, task_id: str) -> TaskLock | None:
 
 
 def save_lock(workspace_root: Path, task_id: str, lock: TaskLock) -> Path:
-    """Save a lock record and update its derived index entries."""
+    """Save a lock record and update its derived index entries.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     return save_lock_from_paths(resolve_taskledger_paths(workspace_root), task_id, lock)
 
 
@@ -1044,6 +1355,12 @@ def save_lock_from_paths(
     *,
     create_only: bool = False,
 ) -> Path:
+    """Persist a lock using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     try:
         from taskledger.storage.task_identity import task_identity_for_ref
 
@@ -1089,6 +1406,12 @@ def save_lock_from_paths(
 
 
 def remove_lock_from_paths(paths: TaskledgerStoragePaths, task_id: str) -> None:
+    """Remove a task lock and update its derived index entry.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     lock_path = task_lock_path(paths, task_id)
     remove_lock(lock_path)
 

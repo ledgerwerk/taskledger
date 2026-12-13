@@ -14,6 +14,12 @@ runtime_app = typer.Typer(
 
 @runtime_app.callback(invoke_without_command=True)
 def runtime_callback(ctx: typer.Context) -> None:
+    """Render runtime provenance when the runtime group has no subcommand.
+
+    Effects:
+    process-identity
+    process-io
+    """
     if ctx.invoked_subcommand is not None:
         return
     state = ctx.obj

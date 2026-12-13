@@ -8,6 +8,12 @@ from taskledger.storage.workspace_paths import taskledger_paths_from_context
 
 
 def require_no_active_taskledger_locks(project_root: Path) -> None:
+    """Require that migration is not racing active Taskledger operations.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     probe = probe_taskledger_project(project_root)
     if probe.source == "canonical" and not probe.registration_present:
         return

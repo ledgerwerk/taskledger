@@ -47,7 +47,15 @@ def create_handoff(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
-    """Create and save a handoff record."""
+    """Create and persist a handoff with a frozen context snapshot.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process_exec
+    system-time
+    """
     from taskledger.ids import next_project_id
     from taskledger.services.actors import resolve_effective_identity
     from taskledger.timeutils import utc_now_iso
@@ -140,7 +148,11 @@ def create_handoff(
 
 
 def list_all_handoffs(workspace_root: Path, task_ref: str) -> list[dict[str, object]]:
-    """List all handoffs for a task."""
+    """List saved handoffs for a task.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     handoffs = list_handoffs(workspace_root, task.id)
     return [h.to_dict() for h in handoffs]
@@ -153,7 +165,12 @@ def show_handoff(
     *,
     format_name: str = "text",
 ) -> str | dict[str, object]:
-    """Get a specific handoff."""
+    """Show a saved handoff in text, JSON, or Markdown form.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     handoff = resolve_handoff(workspace_root, task.id, handoff_ref)
     path = handoff_markdown_path(
@@ -215,7 +232,14 @@ def claim_handoff_api(
     harness: HarnessRef | None = None,
     new_run_id: str | None = None,
 ) -> dict[str, object]:
-    """Claim a handoff, transitioning from 'open' to 'claimed'."""
+    """Claim a task handoff and return its serialized state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     from taskledger.services.handoff_lifecycle import claim_handoff
 
     task = resolve_task(workspace_root, task_ref)
@@ -238,7 +262,13 @@ def close_handoff_api(
     actor: ActorRef | None = None,
     reason: str | None = None,
 ) -> dict[str, object]:
-    """Close a handoff, transitioning from 'claimed' to 'closed'."""
+    """Close a task handoff and return its serialized state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    """
     from taskledger.services.handoff_lifecycle import close_handoff
 
     task = resolve_task(workspace_root, task_ref)
@@ -260,7 +290,13 @@ def cancel_handoff_api(
     actor: ActorRef | None = None,
     reason: str | None = None,
 ) -> dict[str, object]:
-    """Cancel a handoff, transitioning from 'open' to 'cancelled'."""
+    """Cancel a task handoff and return its serialized state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    """
     from taskledger.services.handoff_lifecycle import cancel_handoff
 
     task = resolve_task(workspace_root, task_ref)
@@ -283,6 +319,14 @@ def release_handoff_api(
     harness: HarnessRef | None = None,
     reason: str,
 ) -> dict[str, object]:
+    """Release a claimed task handoff with actor and harness metadata.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     from taskledger.services.handoff_lifecycle import release_handoff
 
     task = resolve_task(workspace_root, task_ref)
@@ -306,6 +350,14 @@ def retarget_handoff_api(
     harness: HarnessRef | None = None,
     reason: str,
 ) -> dict[str, object]:
+    """Retarget an open handoff to a different harness.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     from taskledger.services.handoff_lifecycle import retarget_handoff
 
     task = resolve_task(workspace_root, task_ref)
@@ -333,6 +385,15 @@ def create_review_handoff(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Create a review handoff for a selected implementation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process_exec
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     from taskledger.storage.task_store import list_runs
 

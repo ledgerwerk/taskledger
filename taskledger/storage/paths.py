@@ -18,6 +18,12 @@ LEGACY_PROJECT_CONFIG_FILENAME = "project.toml"
 
 @dataclass(slots=True, frozen=True)
 class ProjectLocator:
+    """Located Taskledger project roots and configuration paths.
+
+    Effects:
+    pure
+    """
+
     workspace_root: Path
     config_path: Path
     taskledger_dir: Path
@@ -26,7 +32,11 @@ class ProjectLocator:
 
 @dataclass(slots=True, frozen=True)
 class TaskledgerProjectProbe:
-    """Project-boundary discovery independent of Taskledger mount resolution."""
+    """Probe a project boundary without resolving storage mounts.
+
+    Effects:
+    pure
+    """
 
     project_root: Path
     source: Literal["canonical", "legacy", "none"]
@@ -38,6 +48,12 @@ class TaskledgerProjectProbe:
 
 @dataclass(slots=True, frozen=True)
 class ProjectPaths:
+    """Resolved project paths for Taskledger-owned project files.
+
+    Effects:
+    pure
+    """
+
     workspace_root: Path
     project_dir: Path
     taskledger_dir: Path
@@ -49,6 +65,12 @@ class ProjectPaths:
 
 @dataclass(slots=True, frozen=True)
 class TaskledgerStoragePaths:
+    """Resolved Ledgercore mounts and Taskledger path roots.
+
+    Effects:
+    pure
+    """
+
     workspace_root: Path
     taskledger_root: Path
     runtime_root: Path
@@ -76,20 +98,45 @@ class TaskledgerStoragePaths:
 
 
 def resolve_taskledger_root(workspace_root: Path) -> Path:
+    """Resolve the configured Taskledger data root.
+
+    Effects:
+    filesystem-read
+
+    post[]: __return__.is_absolute()
+    """
     return load_project_locator(workspace_root).taskledger_dir
 
 
 def discover_workspace_root(start: Path) -> Path:
+    """Find the enclosing project root from a starting path.
+
+    Effects:
+    filesystem-read
+
+    post[]: __return__.is_absolute()
+    """
     return probe_taskledger_project(start).project_root
 
 
 def find_project_config(start: Path) -> Path | None:
+    """Find a recognized project configuration above the start path.
+
+    Effects:
+    filesystem-read
+    """
     start_path = start if start.is_dir() else start.parent
     return find_config_upwards(start_path, PROJECT_CONFIG_FILENAMES)
 
 
 def probe_taskledger_project(start: Path) -> TaskledgerProjectProbe:
-    """Find the project boundary without resolving Taskledger storage mounts."""
+    """Probe canonical and legacy project markers from a start path.
+
+    Effects:
+    filesystem-read
+
+    post[]: __return__.project_root.is_absolute()
+    """
     start_path = start if start.is_dir() else start.parent
     for current in _search_roots(start_path):
         manifest_path = current / ".ledger" / "ledger.toml"
@@ -155,6 +202,13 @@ def load_project_locator(
     taskledger_dir_override: Path | None = None,
     config_filename: str = CANONICAL_PROJECT_CONFIG_FILENAME,
 ) -> ProjectLocator:
+    """Resolve project configuration and Taskledger storage locations.
+
+    Effects:
+    filesystem-read
+
+    post[]: __return__.workspace_root.is_absolute()
+    """
     start_path = start.expanduser().resolve()
     if taskledger_dir_override is None:
         from ledgercore import locate_ledger_project
@@ -258,6 +312,11 @@ def project_paths_for_root(
     *,
     config_path: Path | None = None,
 ) -> ProjectPaths:
+    """Construct project paths from explicit roots without creating files.
+
+    Effects:
+    pure
+    """
     return ProjectPaths(
         workspace_root=workspace_root,
         project_dir=project_dir,

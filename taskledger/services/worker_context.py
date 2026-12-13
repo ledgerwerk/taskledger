@@ -2,6 +2,11 @@ from __future__ import annotations
 
 
 def append_worker_role(lines: list[str], payload: dict[str, object]) -> None:
+    """Append the worker's role, lifecycle mode, and focused scope.
+
+    Effects:
+    pure
+    """
     focus = payload.get("focus")
     focused_todo = "none"
     focused_run = "none"
@@ -23,6 +28,11 @@ def append_worker_role(lines: list[str], payload: dict[str, object]) -> None:
 
 
 def append_worker_contract(lines: list[str], payload: dict[str, object]) -> None:
+    """Append role-specific obligations and prohibitions.
+
+    Effects:
+    pure
+    """
     context_for = str(payload.get("context_for") or "full")
     must_items, must_not_items = worker_contract(context_for)
     policy = _worker_step_test_command_policy(payload.get("worker_step"))
@@ -56,6 +66,11 @@ def append_worker_contract(lines: list[str], payload: dict[str, object]) -> None
 
 
 def append_worker_step(lines: list[str], worker_step: object) -> None:
+    """Append the configured worker-step details when present.
+
+    Effects:
+    pure
+    """
     if not isinstance(worker_step, dict):
         return
     lines.extend(["## Worker step", ""])
@@ -86,6 +101,11 @@ def append_worker_step(lines: list[str], worker_step: object) -> None:
 
 
 def guardrails_for_context_for(context_for: str) -> list[str]:
+    """Return general guardrails for a handoff context role.
+
+    Effects:
+    pure
+    """
     if context_for == "planner":
         return [
             "Produce a reviewable plan.",
@@ -135,6 +155,11 @@ def guardrails_for_context_for(context_for: str) -> list[str]:
 
 
 def worker_contract(context_for: str) -> tuple[list[str], list[str]]:
+    """Return required and prohibited actions for a worker role.
+
+    Effects:
+    pure
+    """
     if context_for == "implementer":
         return (
             [

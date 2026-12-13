@@ -141,6 +141,12 @@ def usage_payload(
     quiet: bool = False,
     include_closed: bool = False,
 ) -> dict[str, object]:
+    """Build session, active-task, inbox, and ready-work usage data.
+
+    Effects:
+    filesystem-read
+    process-identity
+    """
     del quiet
     from taskledger.storage.paths import probe_taskledger_project
 
@@ -352,6 +358,11 @@ def usage_payload(
 def render_usage_text(  # noqa: C901
     payload: dict[str, object], *, quiet: bool = False
 ) -> str:
+    """Render usage data as human-readable terminal text.
+
+    Effects:
+    pure
+    """
     project = payload.get("project")
     if isinstance(project, dict):
         lines = [

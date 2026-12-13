@@ -152,6 +152,13 @@ _CLICK_EXCEPTION_TYPES: tuple[type[Exception], ...] = (
 
 
 def cli_main(app: typer.Typer) -> None:
+    """Execute the CLI app and normalize usage, exit, and JSON errors.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     argv = tuple(sys.argv[1:])
     json_requested = "--json" in argv
     completion_detection_env = "_TYPER_COMPLETE_TEST_DISABLE_SHELL_DETECTION"

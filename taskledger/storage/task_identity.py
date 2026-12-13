@@ -40,6 +40,12 @@ LEGACY_GAP_REASON = "unrecorded legacy allocation slot preserved during migratio
 
 @dataclass(frozen=True, slots=True)
 class TaskIdentity:
+    """Immutable canonical identity and physical task path.
+
+    Effects:
+    pure
+    """
+
     task_uuid: UUID
     task_id: str
     number: int
@@ -52,12 +58,25 @@ class TaskIdentity:
 def relation_identity_complete(
     task_id: object, task_uuid: object, target: TaskIdentity
 ) -> bool:
-    """Return whether persisted relation fields match the target's canonical pair."""
+    """Compare persisted relation fields with the target's canonical identity.
+
+    Effects:
+    pure
+
+    post[]: not __return__ or task_id == target.task_id
+    post[]: not __return__ or task_uuid == str(target.task_uuid)
+    """
     return task_id == target.task_id and task_uuid == str(target.task_uuid)
 
 
 @dataclass(frozen=True, slots=True)
 class TaskIdentityInventory:
+    """Immutable indexes for the discovered task identity set.
+
+    Effects:
+    pure
+    """
+
     entries: tuple[TaskIdentity, ...]
     by_uuid: Mapping[UUID, TaskIdentity]
     by_task_id: Mapping[str, TaskIdentity]
@@ -66,6 +85,12 @@ class TaskIdentityInventory:
 
 @dataclass(frozen=True, slots=True)
 class TaskAllocation:
+    """Immutable identity reserved for a task allocation.
+
+    Effects:
+    pure
+    """
+
     task_uuid: UUID
     task_id: str
     path: Path
@@ -111,14 +136,22 @@ def _identity_conflict_error(
 def inspect_task_identity_sources(
     paths: TaskledgerStoragePaths,
 ) -> tuple[_IdentitySource, ...]:
-    """Inspect validated physical identity sources without enforcing uniqueness."""
+    """Inspect validated physical identity sources without enforcing uniqueness.
+
+    Effects:
+    filesystem-read
+    """
     return (*_scan_task_directories(paths), *_scan_identity_tombstones(paths))
 
 
 def inspect_legacy_identity_claims(
     paths: TaskledgerStoragePaths, legacy_task_id: str
 ) -> tuple[_IdentitySource, ...]:
-    """Inspect physical claimants for one legacy ID without enforcing uniqueness."""
+    """Inspect physical claimants for one legacy ID without enforcing uniqueness.
+
+    Effects:
+    filesystem-read
+    """
     try:
         parts = TASK_ID_FORMAT.parse_parts(legacy_task_id)
     except ValueError as exc:
@@ -134,6 +167,12 @@ def inspect_legacy_identity_claims(
 
 @dataclass(frozen=True, slots=True)
 class PhysicalRelationTarget:
+    """Resolved physical target for a persisted task relation.
+
+    Effects:
+    pure
+    """
+
     task_uuid: UUID
     task_id: str
     path: Path
@@ -146,7 +185,11 @@ class PhysicalRelationTarget:
 def resolve_physical_relation_target(
     paths: TaskledgerStoragePaths, *, task_id: str, task_uuid: str | None
 ) -> PhysicalRelationTarget:
-    """Resolve only the persisted relation identity, without global alias inference."""
+    """Resolve only the persisted relation identity, without global alias inference.
+
+    Effects:
+    filesystem-read
+    """
     basis = (
         "explicit_uuid_physical_claim"
         if task_uuid
@@ -219,7 +262,11 @@ def _cached_identity_mutation_lock(lock_path: str) -> FileLock:
 
 
 def identity_mutation_lock(paths: TaskledgerStoragePaths) -> FileLock:
-    """Return the shared process lock for task identity mutations."""
+    """Return the shared process lock for task identity mutations.
+
+    Effects:
+    filesystem-write
+    """
     lock_path = paths.ledger_dir / ".task-identity-allocation.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     return _cached_identity_mutation_lock(str(lock_path))
@@ -228,7 +275,11 @@ def identity_mutation_lock(paths: TaskledgerStoragePaths) -> FileLock:
 def inspect_task_identity_conflicts(
     paths: TaskledgerStoragePaths,
 ) -> tuple[dict[str, object], ...]:
-    """Return every physical identity collision without enforcing uniqueness."""
+    """Return every physical identity collision without enforcing uniqueness.
+
+    Effects:
+    filesystem-read
+    """
     sources = inspect_task_identity_sources(paths)
     groups: dict[tuple[str, str], list[_IdentitySource]] = {}
     for source in sources:
@@ -352,6 +403,9 @@ def simulate_task_identity_inventory(
     """Simulate recovery using reviewed exclusions, reallocations, and receipt claims.
 
     Recovery-only inputs preserve claims missing from physical task bundles.
+
+    Effects:
+    filesystem-read
     """
     excluded = set(excluded_paths)
     sources = list(inspect_task_identity_sources(paths))
@@ -366,7 +420,14 @@ def simulate_task_identity_inventory(
             include_completed_receipt_claims,
         )
 
-        include_completed_receipt_claims(paths, sources, receipt_claims)
+        include_completed_receipt_claims(
+            paths,
+            sources,
+            receipt_claims,
+            source_factory=_IdentitySource,
+            parse_uuid=_parse_uuid,
+            parse_legacy_task_id=_parse_legacy_task_id,
+        )
     for task_uuid, path in reallocated:
         sources.append(
             _IdentitySource(
@@ -382,7 +443,11 @@ def simulate_task_identity_inventory(
 def scan_task_identity_inventory(
     paths: TaskledgerStoragePaths,
 ) -> TaskIdentityInventory:
-    """Scan canonical task bundles and identity tombstones once."""
+    """Scan canonical task bundles and identity tombstones once.
+
+    Effects:
+    filesystem-read
+    """
     return _inventory_from_sources(paths, inspect_task_identity_sources(paths))
 
 
@@ -611,7 +676,11 @@ def _cached_task_identity_inventory(
 
 
 def task_identity_inventory(paths: TaskledgerStoragePaths) -> TaskIdentityInventory:
-    """Return a cached identity inventory invalidated by canonical changes."""
+    """Return a cached identity inventory invalidated by canonical changes.
+
+    Effects:
+    filesystem-read
+    """
     tasks_fingerprint = _directory_children_fingerprint(paths.tasks_dir)
     tombstones_fingerprint = _directory_children_fingerprint(
         paths.ledger_dir / "tombstones"
@@ -622,15 +691,29 @@ def task_identity_inventory(paths: TaskledgerStoragePaths) -> TaskIdentityInvent
 
 
 def invalidate_task_identity_inventory() -> None:
-    """Clear command-process identity caches after an identity-changing write."""
+    """Clear command-process identity caches after an identity-changing write.
+
+    Effects:
+    cache
+    """
     _cached_task_identity_inventory.cache_clear()
 
 
 def task_uuid_from_ref(paths: TaskledgerStoragePaths, ref: str) -> UUID:
+    """Resolve a reference to its canonical task UUID.
+
+    Effects:
+    filesystem-read
+    """
     return task_identity_for_ref(paths, ref).task_uuid
 
 
 def task_id_for_uuid(paths: TaskledgerStoragePaths, task_uuid: UUID | str) -> str:
+    """Resolve a task UUID to its current numeric task ID.
+
+    Effects:
+    filesystem-read
+    """
     parsed = _parse_uuid(task_uuid)
     identity = task_identity_inventory(paths).by_uuid.get(parsed)
     if identity is None:
@@ -639,12 +722,22 @@ def task_id_for_uuid(paths: TaskledgerStoragePaths, task_uuid: UUID | str) -> st
 
 
 def task_path_for_uuid(paths: TaskledgerStoragePaths, task_uuid: UUID | str) -> Path:
+    """Resolve a task UUID to its stored or canonical directory path.
+
+    Effects:
+    filesystem-read
+    """
     parsed = _parse_uuid(task_uuid)
     identity = task_identity_inventory(paths).by_uuid.get(parsed)
     return identity.path if identity is not None else paths.tasks_dir / str(parsed)
 
 
 def task_identity_for_ref(paths: TaskledgerStoragePaths, ref: str) -> TaskIdentity:
+    """Resolve a UUID or canonical task ID to its identity record.
+
+    Effects:
+    filesystem-read
+    """
     inventory = task_identity_inventory(paths)
     try:
         parsed_uuid = parse_uuid7(ref)
@@ -662,7 +755,11 @@ def task_identity_for_ref(paths: TaskledgerStoragePaths, ref: str) -> TaskIdenti
 def legacy_task_identity_for_ref(
     paths: TaskledgerStoragePaths, ref: str
 ) -> TaskIdentity:
-    """Resolve a stored numeric reference using deterministic migration identity."""
+    """Resolve a stored numeric reference using deterministic migration identity.
+
+    Effects:
+    filesystem-read
+    """
     try:
         parts = TASK_ID_FORMAT.parse_parts(ref)
     except ValueError as exc:
@@ -718,7 +815,11 @@ def legacy_task_identity_for_ref(
 def task_identity_for_stored_ref(
     paths: TaskledgerStoragePaths, *, task_id: str, task_uuid: str | None
 ) -> TaskIdentity:
-    """Resolve a persisted task relationship, preferring its authoritative UUID."""
+    """Resolve a persisted task relationship, preferring its authoritative UUID.
+
+    Effects:
+    filesystem-read
+    """
     if task_uuid is not None:
         return task_identity_for_ref(paths, task_uuid)
     return legacy_task_identity_for_ref(paths, task_id)
@@ -727,7 +828,14 @@ def task_identity_for_stored_ref(
 def allocate_task_identity(
     paths: TaskledgerStoragePaths, *, max_attempts: int = 32
 ) -> TaskAllocation:
-    """Reserve a fresh UUIDv7 task directory and derive its current display ID."""
+    """Reserve a fresh UUIDv7 task directory and derive its current display ID.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    random
+    """
     if max_attempts < 1:
         raise ValueError("max_attempts must be positive")
     with identity_mutation_lock(paths):
@@ -817,7 +925,12 @@ def write_task_identity_tombstone(
     legacy_task_id: str | None = None,
     created_at: str | None = None,
 ) -> Path:
-    """Record a quarantined task identity as a durable reservation."""
+    """Record a quarantined task identity as a durable reservation.
+
+    Effects:
+    filesystem-write
+    system-time
+    """
     import json
 
     from taskledger.storage.atomic import atomic_create_text
@@ -965,13 +1078,22 @@ def _legacy_tombstone_conversion_plan(
 def inspect_legacy_tombstone_drift(
     paths: TaskledgerStoragePaths,
 ) -> tuple[dict[str, object], ...]:
-    """Return validated, collision-free conversions for legacy numeric tombstones."""
+    """Return validated, collision-free conversions for legacy numeric tombstones.
+
+    Effects:
+    filesystem-read
+    """
     return _legacy_tombstone_conversion_plan(paths)
 
 
 def plan_legacy_tombstone_canonicalization(
     paths: TaskledgerStoragePaths,
 ) -> dict[str, object]:
+    """Create a deterministic, read-only canonicalization plan.
+
+    Effects:
+    filesystem-read
+    """
     plans = inspect_legacy_tombstone_drift(paths)
     inventory_before = _identity_inventory_snapshot(paths)
     actions = [
@@ -1033,7 +1155,12 @@ def canonicalize_legacy_tombstones(
     apply: bool,
     plan_id: str | None = None,
 ) -> tuple[dict[str, object], ...]:
-    """Convert validated schema-1 numeric tombstones without changing identities."""
+    """Convert validated schema-1 numeric tombstones without changing identities.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.atomic import atomic_create_text
 
     if not apply:

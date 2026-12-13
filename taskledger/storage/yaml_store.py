@@ -25,6 +25,13 @@ def load_yaml_object(
     missing: Literal["error", "empty"] = "error",
     empty: Literal["error", "empty"] = "empty",
 ) -> dict[str, object]:
+    """Read and validate one YAML mapping from disk.
+
+    Effects:
+    filesystem-read
+
+    post[]: isinstance(__return__, dict)
+    """
     try:
         return _load_yaml_object(path, label=label, missing=missing, empty=empty)
     except YamlStoreError as exc:
@@ -34,7 +41,13 @@ def load_yaml_object(
 def load_yaml_object_bytes(
     contents: bytes, label: str, source: Path
 ) -> dict[str, object]:
-    """Parse UTF-8 YAML bytes with the same mapping contract as file reads."""
+    """Parse UTF-8 YAML bytes using the mapping contract of file reads.
+
+    Effects:
+    pure
+
+    post[]: isinstance(__return__, dict)
+    """
     import yaml
 
     try:
@@ -63,6 +76,11 @@ def write_yaml_object(
     *,
     sort_keys: bool = False,
 ) -> None:
+    """Atomically serialize a YAML mapping to disk.
+
+    Effects:
+    filesystem-write
+    """
     try:
         _write_yaml(path, payload, atomic=True, sort_keys=sort_keys)
     except YamlStoreError as exc:
@@ -72,6 +90,11 @@ def write_yaml_object(
 def dump_yaml_object_text(
     payload: Mapping[str, object], *, sort_keys: bool = False
 ) -> str:
+    """Serialize a mapping to YAML text without writing a file.
+
+    Effects:
+    pure
+    """
     import yaml
 
     return yaml.safe_dump(payload, sort_keys=sort_keys, allow_unicode=True)

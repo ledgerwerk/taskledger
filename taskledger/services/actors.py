@@ -70,7 +70,11 @@ def _resolve_pids(
 
 @dataclass(frozen=True, slots=True)
 class DetectedHarness:
-    """Live harness identity detected from the current process environment."""
+    """Live harness identity detected from the current process environment.
+
+    Effects:
+    pure
+    """
 
     name: str
     kind: Literal["agent_harness", "manual", "ci", "unknown"]
@@ -78,7 +82,11 @@ class DetectedHarness:
 
 
 def detect_live_harness() -> DetectedHarness | None:
-    """Detect a provider harness without consulting persisted project state."""
+    """Detect a provider harness without consulting persisted project state.
+
+    Effects:
+    environment-read
+    """
     taskledger_harness = os.getenv("TASKLEDGER_HARNESS")
     if taskledger_harness:
         return DetectedHarness(
@@ -141,7 +149,12 @@ def resolve_effective_identity(
     cwd: Path | None = None,
     role: str | None = None,
 ) -> tuple[ActorRef, HarnessRef]:
-    """Resolve actor and harness together for a workspace-scoped mutation."""
+    """Resolve actor and harness together for a workspace-scoped operation.
+
+    Effects:
+    environment-read
+    filesystem-read
+    """
     resolved_harness = harness or resolve_harness(
         session_id=actor.session_id if actor else None,
         cwd=cwd or workspace_root,
@@ -166,13 +179,15 @@ def resolve_actor(
     harness_id: str | None = None,
     workspace_root: Path | None = None,
 ) -> ActorRef:
-    """
-    Resolve actor identity with fallback order:
-    1. Explicit parameters
-    2. Environment variables
-    3. Stored state (actor.yaml)
-    4. Auto-detect from environment
-    5. Safe default
+    """Resolve actor identity using explicit, environment, stored, and detected values.
+
+    The fallback order is explicit parameters, environment variables, stored
+    actor state, provider detection, then the safe default.
+
+    Effects:
+    environment-read
+    filesystem-read
+    process-identity
     """
 
     # 1. Use explicit params if provided
@@ -381,13 +396,15 @@ def resolve_harness(
     cwd: Path | None = None,
     workspace_root: Path | None = None,
 ) -> HarnessRef:
-    """
-    Resolve harness identity with fallback order:
-    1. Explicit parameters
-    2. Environment variables
-    3. Stored state (harness.yaml)
-    4. Auto-detect from environment
-    5. Safe default
+    """Resolve harness identity from explicit, environment, stored, and detected values.
+
+    The fallback order is explicit parameters, environment variables, stored
+    harness state, provider detection, then the safe default.
+
+    Effects:
+    environment-read
+    filesystem-read
+    process-identity
     """
 
     # Use explicit params if provided

@@ -46,6 +46,14 @@ def add_question(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> QuestionRecord:
+    """Add a question to a task with actor and plan-required metadata.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="add question to")
     _enforce_decision(
@@ -86,6 +94,14 @@ def add_questions(
     harness: HarnessRef | None = None,
     allow_duplicates: bool = False,
 ) -> dict[str, object]:
+    """Add multiple questions to a task and return their created records.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="add questions to")
     _enforce_decision(
@@ -145,6 +161,14 @@ def answer_question(
     actor: ActorRef | None = None,
     answer_source: str = "user",
 ) -> QuestionRecord:
+    """Record an answer and its source for one task question.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="answer question on")
     _enforce_decision(
@@ -199,6 +223,14 @@ def answer_questions(
     actor: ActorRef | None = None,
     answer_source: str = "harness",
 ) -> dict[str, object]:
+    """Record answers for multiple task questions.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="answer questions on")
     if not answers:
@@ -251,6 +283,11 @@ def answer_questions(
 
 
 def question_status(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    """Summarize question status and plan regeneration requirements.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     questions = list_questions(workspace_root, task.id)
     required_open = _required_open_question_ids(questions)
@@ -296,6 +333,13 @@ def dismiss_question(
     task_ref: str,
     question_id: str,
 ) -> QuestionRecord:
+    """Dismiss an open question under the active planning policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="dismiss question on")
     _enforce_decision(
@@ -318,6 +362,11 @@ def dismiss_question(
 
 
 def list_open_questions(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    """List open questions for a task.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     questions = [
         item.to_dict()

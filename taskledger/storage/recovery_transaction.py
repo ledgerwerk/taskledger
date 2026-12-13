@@ -14,6 +14,11 @@ from taskledger.storage.atomic import atomic_write_text
 def write_journal(
     path: Path, document: Mapping[str, object], *, compact: bool = False
 ) -> None:
+    """Atomically persist one recovery journal document.
+
+    Effects:
+    filesystem-write
+    """
     text = (
         json.dumps(document, sort_keys=True, separators=(",", ":"))
         if compact
@@ -23,6 +28,11 @@ def write_journal(
 
 
 def read_journal(path: Path, *, error_prefix: str) -> object:
+    """Read and decode a recovery journal document.
+
+    Effects:
+    filesystem-read
+    """
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -30,6 +40,11 @@ def read_journal(path: Path, *, error_prefix: str) -> object:
 
 
 def safe_relative_path(value: object) -> Path | None:
+    """Accept only normalized relative paths without traversal components.
+
+    Effects:
+    pure
+    """
     if not isinstance(value, str):
         return None
     path = Path(value)
@@ -39,12 +54,23 @@ def safe_relative_path(value: object) -> Path | None:
 
 
 def file_fingerprint(path: Path) -> str:
+    """Return the SHA-256 digest of a file's current bytes.
+
+    Effects:
+    filesystem-read
+    """
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def restore_text_if_unchanged(
     path: Path, *, original: bytes, written: bytes | None
 ) -> bool:
+    """Restore original bytes only if the file still matches the expected write.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     current = path.read_bytes() if path.exists() else None
     if current == written:
         atomic_write_text(path, original.decode("utf-8"))
@@ -59,6 +85,11 @@ def apply_with_rollback(
     failure_message: str,
     rollback_failed: Callable[[Exception], LaunchError],
 ) -> None:
+    """Run an operation and invoke rollback when it raises.
+
+    Effects:
+    callback
+    """
     try:
         apply()
     except Exception as exc:
@@ -79,6 +110,12 @@ def rollback_actions(
     identity_key: str,
     progress_error: str,
 ) -> list[str]:
+    """Restore actions in reverse order and persist rollback progress.
+
+    Effects:
+    in-memory-mutation
+    callback
+    """
     errors: list[str] = []
     for action in reversed(actions):
         if not isinstance(action, dict):

@@ -24,6 +24,11 @@ def plan_template(
     include_guidance: bool = False,
     with_worker_pipeline: bool = False,
 ) -> dict[str, object]:
+    """Render editable plan input with optional answers and guidance.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     guidance_text = ""
     if include_guidance:

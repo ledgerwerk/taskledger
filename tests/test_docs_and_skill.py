@@ -679,3 +679,35 @@ def test_release_checklist_uses_a_version_neutral_package_variable() -> None:
     checklist = (ROOT / "docs" / "release_checklist.md").read_text(encoding="utf-8")
     assert ': "${VERSION:?Set VERSION to the intended package version}"' in checklist
     assert not re.search(r"(?m)^\s*VERSION\s*=\s*(?:v)?\d+\.\d+", checklist)
+
+
+def test_contractledger_is_development_only_and_ci_checks_are_read_only() -> None:
+    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    runtime_config = pyproject.split("[project.optional-dependencies]", 1)[0]
+    dev_config = pyproject.split("[project.optional-dependencies]", 1)[1]
+    assert "contractledger" not in runtime_config.lower()
+    assert '"contractledger>=0.2,<0.3"' in dev_config
+
+    workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(
+        encoding="utf-8"
+    )
+    contract_checks = workflow.split("name: Check public contracts", 1)[1].split(
+        "name: Run tests", 1
+    )[0]
+    assert "contractledger scan --json" in contract_checks
+    assert "contractledger check --json" in contract_checks
+    assert "contractledger baseline diff --json" in contract_checks
+    assert "contractledger baseline sync" not in workflow
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    usage = (ROOT / "docs" / "usage.md").read_text(encoding="utf-8")
+    agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert "does not import" in readme
+    assert "does not depend on or import" in usage
+    assert "must not import or depend" in agents
+    assert "user-only plan approval gate" in readme
+    assert "Plan approval remains user-only." in usage
+    assert "Taskledger plan approval remains user-only." in agents
+
+    architecture = (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    assert "ContractLedger is repository-development tooling" in architecture

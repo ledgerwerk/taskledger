@@ -72,6 +72,12 @@ from taskledger.storage.worker_pipeline_config import WorkerStepConfig
 
 @dataclass(frozen=True)
 class ContextRequest:
+    """Normalized handoff and context rendering options.
+
+    Effects:
+    pure
+    """
+
     mode: HandoffMode
     context_for: ContextFor
     scope: ContextScope = "task"
@@ -92,6 +98,12 @@ def render_handoff(
     focus_run_id: str | None = None,
     format_name: str = "markdown",
 ) -> str | dict[str, object]:
+    """Build and render a task handoff context.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     worker_step = _resolve_worker_step(
         workspace_root,
         worker_step_id,
@@ -135,6 +147,11 @@ def build_context_request(
     focus_run_id: str | None = None,
     format_name: str = "markdown",
 ) -> ContextRequest:
+    """Normalize handoff mode, role, scope, and output format options.
+
+    Effects:
+    pure
+    """
     resolved_format = normalize_context_format(format_name)
     resolved_mode = normalize_handoff_mode(_canonical_mode(mode)) if mode else None
     resolved_for = normalize_context_for(context_for) if context_for else None
@@ -223,6 +240,12 @@ def build_handoff_payload(
     focus_run_id: str | None = None,
     format_name: str = "markdown",
 ) -> dict[str, object]:
+    """Collect task state and policy guidance into a handoff payload.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     worker_step = _resolve_worker_step(
         workspace_root,
         worker_step_id,
@@ -390,6 +413,11 @@ def build_handoff_payload(
 
 
 def render_markdown_handoff(payload: dict[str, object]) -> str:
+    """Render a handoff payload as Markdown context.
+
+    Effects:
+    pure
+    """
     mode = str(payload["mode"])
     context_for = str(payload.get("context_for") or mode)
     task = payload["task"]

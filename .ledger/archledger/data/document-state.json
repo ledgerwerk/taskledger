@@ -1,9 +1,9 @@
 {
   "documents": {
     "arc42:markdown:draft=false:superseded=false": {
-      "fingerprint": "sha256:f295db11e4a0eee029df88f118c92f68ca6924ecd5871fb1586d6e70d481a804",
+      "fingerprint": "sha256:b7d1eb1ec4102f1f423550f4388a2f471622a32c064dab2d62ed010672f11df4",
       "input_count": 84,
-      "version": 13
+      "version": 15
     }
   },
   "schema": "archledger.document-state.v1"

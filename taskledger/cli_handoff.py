@@ -28,6 +28,12 @@ from taskledger.errors import LaunchError
 
 
 def register_handoff_commands(app: typer.Typer) -> None:
+    """Register task handoff commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("create")
     def create_command(
         ctx: typer.Context,

@@ -63,6 +63,15 @@ def start_command(
         typer.Option("--session-id", help="Session identifier."),
     ] = None,
 ) -> None:
+    """Start implementation for the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         if task_arg:
@@ -117,6 +126,15 @@ def restart_command(
         typer.Option("--session-id", help="Session identifier."),
     ] = None,
 ) -> None:
+    """Restart implementation after a failed validation or changed plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -181,7 +199,15 @@ def resume_command(
         typer.Option("--session-id", help="Session identifier."),
     ] = None,
 ) -> None:
-    """Reacquire a lost implementation lock, not continue an active run."""
+    """Reacquire a lost implementation lock, not continue an active run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -229,6 +255,14 @@ def log_command(
     message: Annotated[str | None, typer.Option("--message")] = None,
     task_ref: TaskOption = None,
 ) -> None:
+    """Show or append implementation log entries for the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -312,6 +346,14 @@ def change_command(
     todo_id: Annotated[str | None, typer.Option("--todo")] = None,
     task_ref: TaskOption = None,
 ) -> None:
+    """Record an implementation change for the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     _emit_change_command(
         ctx, path, kind, summary, command, git_diff_stat, todo_id, task_ref
     )
@@ -323,6 +365,14 @@ def scan_changes_command(
     summary: Annotated[str, typer.Option("--summary")] = "",
     task_ref: TaskOption = None,
 ) -> None:
+    """Scan workspace or Git state and record implementation changes.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -344,6 +394,14 @@ def command_command(
     todo_id: Annotated[str | None, typer.Option("--todo")] = None,
     task_ref: TaskOption = None,
 ) -> None:
+    """Execute and record an implementation command.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     argv = tuple(ctx.args)
     payload = invoke(
@@ -388,6 +446,14 @@ def deviation_command(
     message: Annotated[str, typer.Option("--message")],
     task_ref: TaskOption = None,
 ) -> None:
+    """Record a deviation from the approved implementation plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -404,6 +470,14 @@ def artifact_command(
     summary: Annotated[str, typer.Option("--summary")],
     task_ref: TaskOption = None,
 ) -> None:
+    """Attach an artifact reference to the implementation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -424,6 +498,15 @@ def finish_command(
     summary: Annotated[str, typer.Option("--summary")],
     task_ref: TaskOption = None,
 ) -> None:
+    """Finish the implementation run when required todos are complete.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -459,6 +542,12 @@ def show_command(
     run_id: Annotated[str | None, typer.Option("--run")] = None,
     task_ref: TaskOption = None,
 ) -> None:
+    """Show the selected task's implementation run.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -480,6 +569,12 @@ def status_command(
     ctx: typer.Context,
     task_ref: TaskOption = None,
 ) -> None:
+    """Show implementation and todo status for the selected task.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -514,6 +609,12 @@ def checklist_command(
     ctx: typer.Context,
     task_ref: TaskOption = None,
 ) -> None:
+    """Show the todo checklist and recorded evidence for a task.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -568,6 +669,15 @@ def snapshot_refresh_command(
         typer.Option("--session-id", help="Session identifier."),
     ] = None,
 ) -> None:
+    """Refresh the implementation workspace snapshot with actor attribution.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -597,6 +707,11 @@ def snapshot_refresh_command(
 
 
 def register_implement_commands(app: typer.Typer) -> None:
+    """Register implementation and snapshot command handlers.
+
+    Effects:
+    process-state
+    """
     command_context_settings = {
         "allow_extra_args": True,
         "ignore_unknown_options": True,

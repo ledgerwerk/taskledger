@@ -55,6 +55,12 @@ from taskledger.timeutils import utc_now_iso
 
 
 class PlanTodoMaterializationPayload(TypedDict):
+    """Typed result returned by plan todo materialization.
+
+    Effects:
+    pure
+    """
+
     kind: str
     task_id: str
     plan_id: str
@@ -70,6 +76,13 @@ def materialize_plan_todos(
     version: int,
     dry_run: bool = False,
 ) -> PlanTodoMaterializationPayload:
+    """Materialize plan todos unless dry-run mode is selected.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     plan = resolve_plan(workspace_root, task.id, version=version)
     existing_keys = {
@@ -143,6 +156,14 @@ def regenerate_plan_from_answers(
     criteria: tuple[str, ...] = (),
     allow_open_questions: bool = False,
 ) -> dict[str, object]:
+    """Regenerate a proposed plan using recorded planning answers.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     questions = list_questions(workspace_root, task.id)
     open_required = [

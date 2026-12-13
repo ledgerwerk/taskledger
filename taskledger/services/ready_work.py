@@ -28,6 +28,11 @@ READY_NEXT: dict[str, tuple[str, str]] = {
 
 
 def priority_rank(priority: str | None) -> tuple[int, str]:
+    """Return a stable sort key for a task priority label.
+
+    Effects:
+    pure
+    """
     if isinstance(priority, str):
         normalized = priority.strip().upper()
         if normalized.startswith("P") and normalized[1:].isdigit():
@@ -44,6 +49,11 @@ def ready_work_items(
     max_items: int | None = None,
     include_next_action: bool = True,
 ) -> list[dict[str, object]]:
+    """Build ready-work rows and optionally include next-action details.
+
+    Effects:
+    filesystem-read
+    """
     wanted = statuses or READY_STATUSES
     items: list[dict[str, object]] = []
     for task in tasks:

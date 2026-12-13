@@ -25,6 +25,12 @@ from taskledger.services.worker_pipeline import (
 
 
 def register_pipeline_commands(app: typer.Typer) -> None:
+    """Register worker-pipeline inspection commands on the supplied app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("show")
     def show_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)

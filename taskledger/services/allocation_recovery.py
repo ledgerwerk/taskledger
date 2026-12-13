@@ -1026,7 +1026,14 @@ def apply_allocation_repair_batch(
     reason: str,
     scope: str,
 ) -> dict[str, object]:
-    """Apply the reviewed selection as one journaled filesystem transaction."""
+    """Apply the reviewed allocation selection as one journaled filesystem transaction.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    system-random
+    """
     from taskledger.services.task_events import default_actor, default_harness
     from taskledger.storage.task_identity import (
         identity_mutation_lock,
@@ -1217,6 +1224,11 @@ def apply_allocation_repair_batch(
 def list_allocation_repair_transactions(
     paths: TaskledgerStoragePaths,
 ) -> dict[str, object]:
+    """List journaled allocation repair transactions for a ledger.
+
+    Effects:
+    filesystem-read
+    """
     txn_root = paths.ledger_dir / "_recovery" / "allocation-repair-transactions"
     transactions: list[dict[str, object]] = []
     if txn_root.exists():
@@ -1321,6 +1333,11 @@ def _plan_identity_conflict_transaction_recovery(
 def plan_allocation_recovery(
     paths: TaskledgerStoragePaths, transaction_id: str
 ) -> dict[str, object]:
+    """Build a recovery plan from the transaction journal and current paths.
+
+    Effects:
+    filesystem-read
+    """
     from uuid import UUID
 
     try:
@@ -1411,6 +1428,13 @@ def recover_allocation_repair_transaction(
     plan_id: str | None,
     reason: str,
 ) -> dict[str, object]:
+    """Inspect or apply recovery for a journaled allocation transaction.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.task_identity import (
         identity_mutation_lock,
         invalidate_task_identity_inventory,

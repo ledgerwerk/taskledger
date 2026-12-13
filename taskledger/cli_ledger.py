@@ -22,7 +22,12 @@ ledger_app = typer.Typer(
 
 @ledger_app.command("status")
 def ledger_status_command(ctx: typer.Context) -> None:
-    """Show the current ledger ref, parent, next task, and storage path."""
+    """Show current ledger identity, task counts, and next task reference.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -81,7 +86,12 @@ def ledger_status_command(ctx: typer.Context) -> None:
 
 @ledger_app.command("list")
 def ledger_list_command(ctx: typer.Context) -> None:
-    """List local ledger namespaces."""
+    """List local ledger namespaces and their active task state.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -157,7 +167,13 @@ def ledger_fork_command(
         typer.Option("--copy-open", help="Copy open tasks to the new ledger."),
     ] = False,
 ) -> None:
-    """Create a new ledger namespace from the current ledger."""
+    """Create a local ledger namespace and switch to it.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -248,7 +264,13 @@ def ledger_switch_command(
         typer.Option("--create", help="Create the ledger if it does not exist."),
     ] = False,
 ) -> None:
-    """Switch to an existing local ledger namespace."""
+    """Switch the current project to an existing or newly created ledger.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -317,7 +339,13 @@ def ledger_adopt_command(
         typer.Option("--from", help="Source ledger ref to adopt from."),
     ],
 ) -> None:
-    """Adopt a task from another local ledger into the current ledger."""
+    """Copy a task bundle from another local ledger into the current ledger.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -405,7 +433,12 @@ def ledger_adopt_command(
 
 @ledger_app.command("doctor")
 def ledger_doctor_command(ctx: typer.Context) -> None:
-    """Check branch-scoped ledger consistency."""
+    """Check the current branch-scoped ledger for consistency issues.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:

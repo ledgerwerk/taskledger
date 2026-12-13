@@ -121,6 +121,13 @@ def create_verified_recovery_backup(
     path_for_fingerprint: Callable[[TaskledgerStoragePaths, str], Path],
     plan_changed: Callable[[str, str | None], LaunchError],
 ) -> dict[str, object]:
+    """Create, verify, and register a scoped recovery backup.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     transaction_id = journal.get("transaction_id")
     if not isinstance(transaction_id, str):
         raise LaunchError("Recovery transaction has no backup identity.")
@@ -208,6 +215,11 @@ def create_verified_recovery_backup(
 def verify_journal_recovery_backup(
     paths: TaskledgerStoragePaths, journal: dict[str, object]
 ) -> None:
+    """Verify a journal's required backup and its recorded digest.
+
+    Effects:
+    filesystem-read
+    """
     if journal.get("backup_required") is not True:
         return
     backup = journal.get("backup")

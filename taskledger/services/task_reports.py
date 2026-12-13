@@ -149,6 +149,11 @@ PRESET_SECTIONS: dict[str, tuple[str, ...]] = {
 
 
 def normalize_report_section(name: str) -> str:
+    """Normalize a report-section name for option matching.
+
+    Effects:
+    pure
+    """
     return name.strip().lower()
 
 
@@ -159,6 +164,11 @@ def resolve_report_sections(
     include_sections: tuple[str, ...],
     exclude_sections: tuple[str, ...],
 ) -> tuple[str, ...]:
+    """Resolve report sections from a preset and include/exclude options.
+
+    Effects:
+    pure
+    """
     if preset not in PRESET_SECTIONS:
         raise LaunchError(f"Unsupported task report preset: {preset}")
     for raw in sections + include_sections + exclude_sections:
@@ -189,6 +199,11 @@ def build_task_report_payload(
     *,
     options: TaskReportOptions | None = None,
 ) -> dict[str, object]:
+    """Load selected task data into a structured report payload.
+
+    Effects:
+    filesystem-read
+    """
     if options is None:
         options = TaskReportOptions()
     if options.events_limit < 0:
@@ -303,6 +318,11 @@ def build_task_report_payload(
 
 
 def render_task_report_markdown(payload: dict[str, object]) -> str:
+    """Render a structured task report payload as Markdown.
+
+    Effects:
+    pure
+    """
     from taskledger.domain.models import TaskRecord
 
     task = payload["task"]
@@ -366,6 +386,11 @@ def render_task_report(
     options: TaskReportOptions | None = None,
     format_name: str = "markdown",
 ) -> dict[str, object]:
+    """Build a task report in the requested human or JSON-compatible format.
+
+    Effects:
+    filesystem-read
+    """
     if options is None:
         options = TaskReportOptions()
     if format_name not in ("markdown", "json"):

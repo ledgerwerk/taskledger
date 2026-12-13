@@ -101,6 +101,12 @@ AGENT_GOLDEN_PATH_COMMANDS: tuple[str, ...] = (
 
 
 class CommandSpec(NamedTuple):
+    """Describe one registered command's agent-facing metadata.
+
+    Effects:
+    pure
+    """
+
     audience: str
     effect: str
     surface: str
@@ -118,5 +124,11 @@ class CommandSpec(NamedTuple):
 
 
 class CommandDisposition(NamedTuple):
+    """Describe how a legacy command name is handled.
+
+    Effects:
+    pure
+    """
+
     action: Literal["REMOVE", "MERGE", "MOVE"]
     target: str | None = None

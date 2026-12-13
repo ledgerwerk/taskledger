@@ -292,6 +292,13 @@ def main(
         ),
     ] = False,
 ) -> None:
+    """Initialize CLI state and start invocation logging when enabled.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    """
     # Detect help/introspection invocations early to avoid workspace
     # discovery, config loading, and agent-log recording overhead.
     argv = tuple(sys.argv[1:])
@@ -374,4 +381,11 @@ def main(
 
 
 def cli_main() -> None:
+    """Run the root Typer application with CLI error handling.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     _run_cli(app)

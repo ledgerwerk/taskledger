@@ -35,7 +35,11 @@ PROJECT_NAME_MAX_LENGTH = 120
 
 
 def new_project_uuid() -> str:
-    """Return a fresh canonical UUID4 string."""
+    """Return a fresh canonical UUID4 string.
+
+    Effects:
+    system-random
+    """
     return str(_uuid.uuid4())
 
 
@@ -43,6 +47,9 @@ def normalize_project_uuid(value: object) -> str:
     """Validate and return a canonical lowercase project UUID string.
 
     Raises ``LaunchError`` on invalid input.
+
+    Effects:
+    pure
     """
     if not isinstance(value, str):
         raise LaunchError(
@@ -56,7 +63,11 @@ def normalize_project_uuid(value: object) -> str:
 
 
 def normalize_project_name(value: object) -> str:
-    """Validate and return a normalized project display name."""
+    """Validate and return a normalized project display name.
+
+    Effects:
+    pure
+    """
     if not isinstance(value, str):
         raise LaunchError(
             f"project_name must be a string, got {type(value).__name__!r}."
@@ -76,7 +87,11 @@ def normalize_project_name(value: object) -> str:
 
 
 def load_project_uuid(config_path: Path) -> str | None:
-    """Read identity from the shared manifest or legacy Taskledger config."""
+    """Read identity from the shared manifest or legacy Taskledger config.
+
+    Effects:
+    filesystem-read
+    """
     canonical = _canonical_manifest_identity(config_path)
     if canonical is not None:
         raw = canonical.get("uuid")
@@ -91,7 +106,11 @@ def load_project_uuid(config_path: Path) -> str | None:
 
 
 def load_project_name(config_path: Path) -> str | None:
-    """Read display name from the shared manifest or legacy config."""
+    """Read display name from the shared manifest or legacy config.
+
+    Effects:
+    filesystem-read
+    """
     canonical = _canonical_manifest_identity(config_path)
     if canonical is not None:
         raw = canonical.get("name")
@@ -106,7 +125,11 @@ def load_project_name(config_path: Path) -> str | None:
 
 
 def project_name_or_default(config_path: Path, *, workspace_root: Path) -> str:
-    """Return configured project name or a normalized workspace fallback."""
+    """Return configured project name or a normalized workspace fallback.
+
+    Effects:
+    filesystem-read
+    """
     configured = load_project_name(config_path)
     if configured is not None:
         return configured
@@ -118,10 +141,15 @@ def project_name_or_default(config_path: Path, *, workspace_root: Path) -> str:
 
 
 def ensure_project_uuid(config_path: Path) -> str:
-    """Return the existing project UUID or generate, persist, and return a new one.
+    """Return the existing UUID or generate, persist, and return a new one.
 
     This is the primary backfill entrypoint: it reads the config TOML,
     returns the UUID if present, and otherwise atomically appends one.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-random
     """
     if _canonical_manifest_identity(config_path) is not None:
         raise LaunchError(
@@ -140,7 +168,11 @@ def ensure_project_uuid(config_path: Path) -> str:
 
 
 def assert_same_project_uuid(expected: str, actual: str) -> None:
-    """Raise ``LaunchError`` when two project UUIDs differ."""
+    """Raise ``LaunchError`` when two project UUIDs differ.
+
+    Effects:
+    pure
+    """
     if expected != actual:
         raise LaunchError(
             f"Project UUID mismatch. Refusing to import taskledger archive.\n"
@@ -155,13 +187,16 @@ def assert_same_project_uuid(expected: str, actual: str) -> None:
 
 
 def insert_or_append_project_uuid(text: str, value: str) -> str:
-    """Insert ``project_uuid = "..."`` into TOML text, preserving comments.
+    """Insert a project UUID assignment while preserving TOML text.
 
     Placement rules:
 
     * After the ``taskledger_dir = ...`` line if one exists.
     * Otherwise appended before the ledger block, or at end of file.
     * Preserves trailing newline.
+
+    Effects:
+    pure
     """
     lines = text.split("\n") if text else []
 

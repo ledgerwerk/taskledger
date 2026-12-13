@@ -56,6 +56,12 @@ ACTIVE_BLOCKING_CLASSIFICATIONS: frozenset[str] = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class LockInventoryEntry:
+    """One discovered lock file with identity and lifecycle diagnostics.
+
+    Effects:
+    pure
+    """
+
     task_id: str | None
     path: Path
     lock: TaskLock | None
@@ -68,14 +74,29 @@ class LockInventoryEntry:
 
     @property
     def is_malformed(self) -> bool:
+        """Whether the lock record could not be parsed.
+
+        Effects:
+        pure
+        """
         return self.parse_error is not None
 
     @property
     def identity_unresolved(self) -> bool:
+        """Whether task identity could not be resolved safely.
+
+        Effects:
+        pure
+        """
         return self.identity_error is not None
 
     @property
     def binding_status(self) -> str:
+        """Classify the lock's binding to a physical task identity.
+
+        Effects:
+        pure
+        """
         if self.identity_unresolved:
             return "unresolved"
         if self.orphan_missing_task:
@@ -84,6 +105,11 @@ class LockInventoryEntry:
 
     @property
     def is_expired(self) -> bool:
+        """Whether the lock lease has expired at the current time.
+
+        Effects:
+        system-time
+        """
         if self.lock is None:
             return False
         try:
@@ -93,12 +119,22 @@ class LockInventoryEntry:
 
     @property
     def is_active(self) -> bool:
+        """Whether the lock is present and not expired.
+
+        Effects:
+        system-time
+        """
         if self.lock is None:
             return False
         return not self.is_expired
 
     @property
     def classification(self) -> str:
+        """Return the normalized lock classification for this entry.
+
+        Effects:
+        system-time
+        """
         if self.is_malformed:
             return "malformed"
         if self.orphan_missing_task:
@@ -108,6 +144,11 @@ class LockInventoryEntry:
         return CLASSIFICATION_NONE
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize lock identity, parse state, and diagnostics.
+
+        Effects:
+        system-time
+        """
         result: dict[str, object] = {
             "task_id": self.task_id,
             "task_uuid": self.task_uuid,
@@ -134,23 +175,48 @@ class LockInventoryEntry:
 
 @dataclass(frozen=True, slots=True)
 class LockInventory:
+    """Aggregate lock entries and derived lifecycle counts.
+
+    Effects:
+    pure
+    """
+
     entries: tuple[LockInventoryEntry, ...]
 
     @property
     def lock_file_count(self) -> int:
+        """Count discovered lock files.
+
+        Effects:
+        pure
+        """
         return len(self.entries)
 
     @property
     def active_count(self) -> int:
+        """Count present, non-malformed locks that are still active.
+
+        Effects:
+        system-time
+        """
         return sum(1 for e in self.entries if e.is_active and not e.is_malformed)
 
     @property
     def expired_count(self) -> int:
+        """Count lock entries whose leases have expired.
+
+        Effects:
+        system-time
+        """
         return sum(1 for e in self.entries if e.is_expired)
 
     @property
     def stale_count(self) -> int:
-        """Expired or dead local owner."""
+        """Count expired locks and locks owned by dead local processes.
+
+        Effects:
+        system-time
+        """
         stale_classifications = {
             CLASSIFICATION_EXPIRED,
             CLASSIFICATION_ACTIVE_DEAD_LOCAL_PROCESS,
@@ -159,10 +225,20 @@ class LockInventory:
 
     @property
     def malformed_count(self) -> int:
+        """Count lock records that could not be parsed.
+
+        Effects:
+        pure
+        """
         return sum(1 for e in self.entries if e.is_malformed)
 
     @property
     def unverifiable_count(self) -> int:
+        """Count locks whose owning process cannot be verified.
+
+        Effects:
+        system-time
+        """
         return sum(
             1
             for e in self.entries
@@ -172,12 +248,22 @@ class LockInventory:
 
     @property
     def no_pid_count(self) -> int:
+        """Count active locks with no process ID.
+
+        Effects:
+        system-time
+        """
         return sum(
             1 for e in self.entries if e.classification == CLASSIFICATION_ACTIVE_NO_PID
         )
 
     @property
     def harness_session_count(self) -> int:
+        """Count locks owned by a harness session.
+
+        Effects:
+        system-time
+        """
         return sum(
             1
             for e in self.entries
@@ -186,6 +272,11 @@ class LockInventory:
 
     @property
     def other_actor_count(self) -> int:
+        """Count active locks owned by another actor.
+
+        Effects:
+        system-time
+        """
         return sum(
             1
             for e in self.entries
@@ -194,11 +285,20 @@ class LockInventory:
 
     @property
     def identity_unresolved_count(self) -> int:
+        """Count lock entries with unresolved task identity.
+
+        Effects:
+        pure
+        """
         return sum(1 for entry in self.entries if entry.identity_unresolved)
 
     @property
     def migration_blockers(self) -> tuple[LockInventoryEntry, ...]:
-        """Entries that block migration because state or ownership is unsafe."""
+        """Return entries that block migration due to unsafe lock state.
+
+        Effects:
+        system-time
+        """
         return tuple(
             entry
             for entry in self.entries
@@ -209,7 +309,11 @@ class LockInventory:
 
     @property
     def safe_repairable(self) -> tuple[LockInventoryEntry, ...]:
-        """Entries that can be safely repaired automatically."""
+        """Return stale entries that are safe to repair automatically.
+
+        Effects:
+        system-time
+        """
         return tuple(
             entry
             for entry in self.entries
@@ -219,7 +323,11 @@ class LockInventory:
 
     @property
     def identity_blocked_repairable(self) -> tuple[LockInventoryEntry, ...]:
-        """Stale locks that cannot be mutated until identity binding is resolved."""
+        """Return repairable stale locks with unresolved task identity.
+
+        Effects:
+        system-time
+        """
         return tuple(
             entry
             for entry in self.entries
@@ -228,6 +336,11 @@ class LockInventory:
         )
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize inventory counts and entry diagnostics.
+
+        Effects:
+        system-time
+        """
         return {
             "lock_file_count": self.lock_file_count,
             "active_count": self.active_count,
@@ -248,7 +361,13 @@ def build_lock_inventory(
     *,
     current_actor: ActorRef | None = None,
 ) -> LockInventory:
-    """Build a lock inventory across runtime and bundle-local lock files."""
+    """Build a lock inventory across runtime and bundle-local lock files.
+
+    Effects:
+    filesystem-read
+    process-identity
+    system-time
+    """
     from dataclasses import replace
 
     from taskledger.storage.task_identity import (
@@ -353,11 +472,13 @@ def require_migration_safe_locks(
     *,
     project_root: Path,
 ) -> None:
-    """Raise LaunchError if any locks block migration.
+    """Raise LaunchError if inventory entries block migration.
 
-    Blocks on:
-    - malformed lock files
-    - active locks in non-safe classifications
+    Blocks on malformed lock files, unresolved task identity, or active locks
+    outside the safe-repair classifications.
+
+    Effects:
+    pure
     """
     if inventory.lock_file_count == 0:
         return

@@ -36,6 +36,14 @@ def archive_task(
     reason: str,
     force: bool = False,
 ) -> dict[str, object]:
+    """Archive an eligible task after checking locks and lifecycle state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     archive_reason = reason.strip()
     if not archive_reason:
         raise _cli_error("task archive requires --reason.", EXIT_CODE_BAD_INPUT)
@@ -123,6 +131,14 @@ def unarchive_task(
     slug: str | None = None,
     reopen_for_work: bool = False,
 ) -> dict[str, object]:
+    """Restore an archived task with an explicit reason and recovery mode.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     unarchive_reason = reason.strip()
     if not unarchive_reason:
         raise _cli_error(
@@ -223,6 +239,11 @@ def list_archived_task_summaries(
     *,
     slug: str | None = None,
 ) -> list[dict[str, object]]:
+    """List archived task summaries, optionally filtered by slug.
+
+    Effects:
+    filesystem-read
+    """
     rows = []
     slug_filter = slug.strip().lower() if slug and slug.strip() else None
     for task in list_tasks_by_visibility(workspace_root, visibility="archived"):

@@ -20,6 +20,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(frozen=True)
 class FileSnapshot:
+    """Filesystem snapshot fields used as a file-link baseline.
+
+    Effects:
+    pure
+    """
+
     exists: bool
     target_type: str
     hash: str | None
@@ -27,6 +33,11 @@ class FileSnapshot:
     mtime: str | None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the snapshot using the file-link result keys.
+
+        Effects:
+        pure
+        """
         return {
             "exists": self.exists,
             "target_type": self.target_type,
@@ -57,6 +68,11 @@ def _mtime_iso(path: Path) -> str:
 
 
 def snapshot_path(path: Path) -> FileSnapshot:
+    """Capture existence, type, content hash, size, and mtime for a path.
+
+    Effects:
+    filesystem-read
+    """
     if not path.exists():
         return FileSnapshot(
             exists=False,
@@ -92,6 +108,12 @@ def snapshot_path(path: Path) -> FileSnapshot:
 
 
 def with_baseline(link: FileLink, workspace_root: Path) -> FileLink:
+    """Return a file link updated with the current filesystem baseline.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     snapshot = snapshot_path(_resolve_link_target(workspace_root, link.path))
     return replace(
         link,
@@ -139,6 +161,11 @@ def _status_and_reason(link: FileLink, current: FileSnapshot) -> tuple[str, str]
 
 
 def status_for_link(link: FileLink, workspace_root: Path) -> dict[str, object]:
+    """Compare a file link's baseline with its current target.
+
+    Effects:
+    filesystem-read
+    """
     current = snapshot_path(_resolve_link_target(workspace_root, link.path))
     status, reason = _status_and_reason(link, current)
     return {
@@ -155,6 +182,11 @@ def status_for_link(link: FileLink, workspace_root: Path) -> dict[str, object]:
 
 
 def file_status(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    """Return status and counts for a task's linked files.
+
+    Effects:
+    filesystem-read
+    """
     task = _task_with_sidecars(
         workspace_root,
         resolve_task(workspace_root, task_ref),
@@ -186,6 +218,13 @@ def refresh_file_baseline(
     *,
     reason: str,
 ) -> dict[str, object]:
+    """Refresh one file baseline and persist the change with its reason.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     if not reason.strip():
         raise LaunchError("file refresh requires --reason.")
     task = _task_with_sidecars(

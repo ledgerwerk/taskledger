@@ -68,7 +68,11 @@ COMMAND_DISPOSITIONS: dict[str, CommandDisposition] = {
 
 
 def top_level_command_names() -> frozenset[str]:
-    """Return top-level command names derived from the authoritative registry."""
+    """Return top-level command names from the authoritative registry.
+
+    Effects:
+    pure
+    """
     return frozenset(path.split(maxsplit=1)[0] for path in COMMAND_METADATA)
 
 
@@ -128,7 +132,11 @@ def _map_targeting(targeting: str) -> str:
 
 
 def get_command_family_metadata(path: str) -> dict[str, object]:
-    """Get family-schema metadata for a command path."""
+    """Return family-schema metadata for one registered command path.
+
+    Effects:
+    pure
+    """
     spec = COMMAND_METADATA.get(path)
     if spec is None:
         return {}
@@ -167,7 +175,11 @@ def get_command_family_metadata(path: str) -> dict[str, object]:
 
 
 def get_all_command_family_metadata() -> dict[str, dict[str, object]]:
-    """Get family-schema metadata for all registered commands."""
+    """Return family-schema metadata for every registered command.
+
+    Effects:
+    pure
+    """
     return {path: get_command_family_metadata(path) for path in COMMAND_METADATA}
 
 

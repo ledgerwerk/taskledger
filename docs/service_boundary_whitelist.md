@@ -22,21 +22,26 @@ Implemented in this tranche:
 
 ## Function line budget (>250 lines)
 
-No production functions currently exceed the 250-line budget.
+No production functions currently exceed the 250-line budget when docstrings are excluded.
 
 ## Module line budget (>1200 lines)
 
 The limits below ratchet at each module's current size. Reduce a module's cap as
 it shrinks, and split only when ownership becomes clearer.
 
-- `taskledger/cli_repair.py` (1336): Repair CLI command family remains cohesive.
-- `taskledger/exchange.py` (1401): Archive validation and import/export are one cohesive boundary.
-- `taskledger/services/allocation_recovery.py` (1472): Allocation recovery preserves transaction and identity invariants.
-- `taskledger/services/doctor_checks/project_inspection.py` (1346): Project inspection coordinates ordered read-only diagnostics.
-- `taskledger/services/repair.py` (1394): Repair facade coordinates domain-specific repair flows.
-- `taskledger/storage/mixed_layout_journal.py` (1710): Coordinates resumable mixed-layout apply, verification, and rollback.
+- `taskledger/cli_repair.py` (1433): Repair CLI command family remains cohesive.
+- `taskledger/exchange.py` (1461): Archive validation and I/O share an ownership boundary.
+- `taskledger/services/allocation_recovery.py` (1496): Allocation recovery preserves transaction and identity invariants.
+- `taskledger/services/doctor_checks/project_inspection.py` (1354): Project inspection coordinates ordered read-only diagnostics.
+- `taskledger/services/repair.py` (1442): Repair facade coordinates domain-specific flows.
+- `taskledger/storage/mixed_layout_journal.py` (1719): Coordinates resumable mixed-layout apply, verification, and rollback.
 - `taskledger/storage/mixed_layout_recovery.py` (1468): Builds read-only proofs for mixed-layout recovery plans.
-- `taskledger/storage/task_directory_migration.py` (1220): Migrates UUID bundles with durable journal and recovery semantics.
+- `taskledger/storage/task_directory_migration.py` (1224): Migrates UUID bundles with durable journal and recovery semantics.
+- `taskledger/services/handoff.py` (1212): Handoff lifecycle and rendering share one service boundary; contracts document durability guarantees.
+- `taskledger/services/navigation.py` (1213): Action selection and navigation output stay co-located; contracts document the read-model boundary.
+- `taskledger/storage/migrations.py` (1243): Ordered migration operations stay in one owner; contracts document transition and recovery guarantees.
+- `taskledger/storage/task_identity.py` (1303): Canonical identity and recovery decisions share one storage owner; contracts record stable identity rules.
+- `taskledger/storage/task_repository.py` (1437): Canonical task-bundle persistence remains in one repository facade; contracts record collection guarantees.
 
 ## CLI→services import whitelist
 

@@ -25,7 +25,11 @@ from taskledger.storage.task_store import resolve_task
 def load_workflow_guidance(
     workspace_root: Path,
 ) -> PromptProfile | None:
-    """Read project config and return the planning prompt profile, if any."""
+    """Read and merge the project-local prompt profile, if configured.
+
+    Effects:
+    filesystem-read
+    """
     if probe_taskledger_project(workspace_root).source == "none":
         return None
     paths = resolve_project_paths(workspace_root)
@@ -178,7 +182,11 @@ def render_validation_guidance(
     workspace_root: Path,
     task: TaskRecord,
 ) -> str:
-    """Render deterministic validation guidance for the given task."""
+    """Render deterministic validation guidance for a task.
+
+    Effects:
+    pure
+    """
     return _BUILTIN_VALIDATION_GUIDANCE
 
 
@@ -192,6 +200,10 @@ def render_planning_guidance(
 
     Always returns built-in plan-input guidance. When a project prompt
     profile exists, the project-local guidance is appended.
+
+
+    Effects:
+    filesystem-read
     """
     profile = load_workflow_guidance(workspace_root)
     if profile is None:
@@ -249,7 +261,11 @@ def planning_guidance_payload(
     workspace_root: Path,
     task_ref: str,
 ) -> dict[str, object]:
-    """Return a JSON-serializable planning guidance payload."""
+    """Return a JSON-serializable planning guidance payload.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     profile = load_workflow_guidance(workspace_root)
     guidance_text = render_planning_guidance(workspace_root, task)
@@ -264,5 +280,9 @@ def planning_guidance_payload(
 
 
 def has_planning_profile(workspace_root: Path) -> bool:
-    """Return True if the workspace has a configured prompt profile."""
+    """Return whether the workspace has a configured prompt profile.
+
+    Effects:
+    filesystem-read
+    """
     return load_workflow_guidance(workspace_root) is not None

@@ -21,6 +21,11 @@ def render_task_transcript(
     mode: str = "review",
     limit: int | None = None,
 ) -> dict[str, object]:
+    """Render command logs for a task in the selected transcript mode.
+
+    Effects:
+    filesystem-read
+    """
     if format_name not in {"markdown", "json"}:
         raise LaunchError(f"Unsupported transcript format: {format_name}")
     if mode not in {"raw", "table", "review", "failures"}:

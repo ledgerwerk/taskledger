@@ -27,6 +27,12 @@ from taskledger.errors import LaunchError
 
 
 def register_file_commands(app: typer.Typer) -> None:  # noqa: C901
+    """Register task file-link commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     def _resolve_snapshot_option(snapshot: bool, no_snapshot: bool) -> bool | None:
         if snapshot and no_snapshot:
             raise LaunchError(

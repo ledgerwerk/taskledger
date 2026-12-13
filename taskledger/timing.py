@@ -24,21 +24,39 @@ _ENV = "TASKLEDGER_TIMINGS"
 
 
 def timings_enabled() -> bool:
-    """Return True only when coarse stage timing was explicitly requested."""
+    """Return True only when coarse stage timing was explicitly requested.
+
+    Effects:
+    environment-read
+    """
     return os.environ.get(_ENV, "").strip().lower() not in ("", "0", "false", "no")
 
 
 @dataclass
 class StageTimer:
-    """Collects named coarse-stage durations for a single invocation."""
+    """Collect named coarse-stage durations for one invocation.
+
+    Effects:
+    system-time
+    """
 
     stages: list[tuple[str, int]] = field(default_factory=list)
     start: float = field(default_factory=time.perf_counter)
 
     def add(self, name: str, ms: int) -> None:
+        """Append one measured stage duration to this invocation.
+
+        Effects:
+        python-state
+        """
         self.stages.append((name, ms))
 
     def lines(self) -> list[str]:
+        """Render stage durations and the total elapsed time.
+
+        Effects:
+        system-time
+        """
         total = int((time.perf_counter() - self.start) * 1000)
         rows = [f"timing {name:<24} {ms} ms" for name, ms in self.stages]
         rows.append(f"timing {'total':<24} {total} ms")
@@ -55,8 +73,13 @@ def stage_timer() -> Iterator[StageTimer | None]:
     """Collect and emit coarse stage timings when explicitly enabled.
 
     Yields the active :class:`StageTimer` when enabled, otherwise ``None``. The
-    report is written to stderr on exit. The timer lives in a per-invocation
-    ``ContextVar`` and is cleared on exit, so no process-global state persists.
+    timer lives in a per-invocation ``ContextVar`` and is cleared on exit.
+
+    Effects:
+    environment-read
+    system-time
+    python-state
+    console-write
     """
     if not timings_enabled():
         yield None
@@ -73,7 +96,12 @@ def stage_timer() -> Iterator[StageTimer | None]:
 
 @contextmanager
 def stage(name: str) -> Iterator[None]:
-    """Record the wall-clock duration of a named coarse stage when active."""
+    """Record the wall-clock duration of a named coarse stage when active.
+
+    Effects:
+    system-time
+    python-state
+    """
     timer = _active.get()
     if timer is None:
         yield

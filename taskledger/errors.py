@@ -65,6 +65,11 @@ STORAGE_ERROR_CODES = frozenset(
 
 
 def error_exit_code_for_code(code: str) -> int | None:
+    """Map a stable error code to its CLI exit code when defined.
+
+    Effects:
+    pure
+    """
     if code == "TASKLEDGER_CANONICAL_SYNC_PATH_FIXED":
         return 2
     if code in STORAGE_ERROR_CODES:
@@ -75,7 +80,11 @@ def error_exit_code_for_code(code: str) -> int | None:
 
 
 class TaskledgerError(Exception):
-    """Base class for public taskledger errors."""
+    """Base class for public Taskledger errors.
+
+    Effects:
+    pure
+    """
 
     code = "TASKLEDGER_ERROR"
     exit_code = 1
@@ -125,6 +134,11 @@ class TaskledgerError(Exception):
         self.taskledger_data = self.to_error_payload()
 
     def to_error_payload(self) -> dict[str, object]:
+        """Return the stable machine-readable error payload.
+
+        Effects:
+        pure
+        """
         payload: dict[str, object] = {
             "code": self.code,
             "message": self.message,
@@ -139,31 +153,51 @@ class TaskledgerError(Exception):
 
 
 class UnsupportedAgentError(TaskledgerError):
-    """Raised when the requested agent is not supported."""
+    """Raised when the requested agent is not supported.
+
+    Effects:
+    pure
+    """
 
     code = "UNSUPPORTED_AGENT"
 
 
 class AgentNotInstalledError(TaskledgerError):
-    """Raised when the requested agent executable is not available."""
+    """Raised when the requested agent executable is not available.
+
+    Effects:
+    pure
+    """
 
     code = "AGENT_NOT_INSTALLED"
 
 
 class LaunchError(TaskledgerError):
-    """Raised when the child process cannot be prepared or started."""
+    """Raised when a child process cannot be prepared or started.
+
+    Effects:
+    pure
+    """
 
     code = "LAUNCH_ERROR"
     error_type = "LaunchError"
 
 
 def make_launch_error(message: str, exit_code: int) -> LaunchError:
-    """Create a launch error with a command-contract exit code."""
+    """Create a launch error with a command-contract exit code.
+
+    Effects:
+    pure
+    """
     return LaunchError(message, exit_code=exit_code)
 
 
 class TaskledgerRegistrationMissing(LaunchError):
-    """Raised when a canonical Ledger project has no Taskledger registration."""
+    """Raised when a canonical Ledger project has no Taskledger registration.
+
+    Effects:
+    pure
+    """
 
     code = "TASKLEDGER_REGISTRATION_MISSING"
     exit_code = 3  # UNAVAILABLE (registration missing)
@@ -207,11 +241,23 @@ class TaskledgerRegistrationMissing(LaunchError):
 
 
 class OptionalCommandGroupUnavailable(LaunchError):
+    """Report that an optional command group is not installed.
+
+    Effects:
+    pure
+    """
+
     code = "OPTIONAL_COMMAND_GROUP_UNAVAILABLE"
     error_type = "OptionalCommandGroupUnavailable"
 
 
 class NoActiveTask(LaunchError):
+    """Report that no active task is available for a scoped command.
+
+    Effects:
+    pure
+    """
+
     code = "NO_ACTIVE_TASK"
     exit_code = 3  # UNAVAILABLE (no active task)
     error_type = "NoActiveTask"
@@ -229,7 +275,11 @@ class NoActiveTask(LaunchError):
 
 
 class InvalidPromptError(TaskledgerError):
-    """Raised when prompt input is empty or invalid."""
+    """Raised when prompt input is empty or invalid.
+
+    Effects:
+    pure
+    """
 
     code = "INVALID_INPUT"
     exit_code = 2
@@ -237,65 +287,131 @@ class InvalidPromptError(TaskledgerError):
 
 
 class NotFound(TaskledgerError):
+    """Report that a requested Taskledger resource does not exist.
+
+    Effects:
+    pure
+    """
+
     code = "NOT_FOUND"
     exit_code = 3  # UNAVAILABLE (not found)
     error_type = "NotFound"
 
 
 class ValidationError(TaskledgerError):
+    """Report invalid user input or domain values.
+
+    Effects:
+    pure
+    """
+
     code = "VALIDATION_FAILED"
     exit_code = 1  # DOMAIN_FAILURE (validation failed)
     error_type = "ValidationError"
 
 
 class InvalidStageTransition(TaskledgerError):
+    """Report an operation that is invalid for the current lifecycle stage.
+
+    Effects:
+    pure
+    """
+
     code = "INVALID_STAGE_TRANSITION"
     exit_code = 3
     error_type = "InvalidStageTransition"
 
 
 class ApprovalRequired(TaskledgerError):
+    """Report that a user decision or approval is required.
+
+    Effects:
+    pure
+    """
+
     code = "APPROVAL_REQUIRED"
     exit_code = 3
     error_type = "ApprovalRequired"
 
 
 class DependencyIncomplete(TaskledgerError):
+    """Report an incomplete task dependency.
+
+    Effects:
+    pure
+    """
+
     code = "DEPENDENCY_INCOMPLETE"
     exit_code = 3
     error_type = "DependencyIncomplete"
 
 
 class LockConflict(LaunchError):
+    """Report a conflict with an active Taskledger lock.
+
+    Effects:
+    pure
+    """
+
     code = "LOCK_CONFLICT"
     exit_code = 4
     error_type = "LockConflict"
 
 
 class StaleLockRequiresBreak(TaskledgerError):
+    """Require explicit repair of a stale Taskledger lock.
+
+    Effects:
+    pure
+    """
+
     code = "STALE_LOCK_REQUIRES_BREAK"
     exit_code = 4
     error_type = "StaleLockRequiresBreak"
 
 
 class StorageCorruption(LaunchError):
+    """Report corrupt canonical Taskledger storage.
+
+    Effects:
+    pure
+    """
+
     code = "STORAGE_CORRUPTION"
     exit_code = 4  # CONFLICT (storage corruption)
     error_type = "StorageCorruption"
 
 
 class CacheRecoveryFailed(LaunchError):
+    """Report failure while rebuilding disposable indexes.
+
+    Effects:
+    pure
+    """
+
     code = "TASKLEDGER_CACHE_RECOVERY_FAILED"
     exit_code = 4
     error_type = "CacheRecoveryFailed"
 
 
 class ActiveTaskNotFound(StorageCorruption):
+    """Report an invalid active-task pointer in persisted state.
+
+    Effects:
+    pure
+    """
+
     code = "ACTIVE_TASK_NOT_FOUND"
     error_type = "StorageCorruption"
 
 
 class IndexRebuildFailed(TaskledgerError):
+    """Report failure while rebuilding disposable index state.
+
+    Effects:
+    pure
+    """
+
     code = "INDEX_REBUILD_FAILED"
     exit_code = 4  # CONFLICT (index rebuild failed)
     error_type = "IndexRebuildFailed"

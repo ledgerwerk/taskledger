@@ -28,6 +28,14 @@ def repair_change_runs_command(
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
+    """Review or apply change records missing implementation provenance.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -81,6 +89,14 @@ def repair_planning_command_changes_command(
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
+    """Move planning command records to their run worklog when requested.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:

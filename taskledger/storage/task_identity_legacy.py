@@ -20,11 +20,14 @@ def deterministic_legacy_task_uuid(
     legacy_task_id: str,
     created_at: str,
 ) -> UUID:
-    """Build an order-preserving UUIDv7 for a legacy numeric task allocation.
+    """Build an order-preserving UUIDv7 for a legacy numeric allocation.
 
     This deterministic packing is migration-only. The synthetic timestamp keeps
     legacy task numbers ordered before normal UUIDv7 allocations; stable hash
     entropy distinguishes divergent tasks that reused the same legacy number.
+
+    Effects:
+    pure
     """
     try:
         project = str(UUID(project_uuid))
@@ -64,7 +67,11 @@ def deterministic_reallocated_task_uuid(
     source_fingerprint: str,
     timestamp_ms: int,
 ) -> UUID:
-    """Build a deterministic UUIDv7 after the existing identity inventory."""
+    """Build a deterministic UUIDv7 after the existing identity inventory.
+
+    Effects:
+    pure
+    """
     try:
         project = str(UUID(project_uuid))
         parts = TASK_ID_FORMAT.parse_parts(source_legacy_task_id)
@@ -100,7 +107,11 @@ def deterministic_reallocated_task_uuid(
 
 
 def missing_legacy_task_ids(existing_ids: Iterable[str]) -> tuple[str, ...]:
-    """Return unrepresented numeric slots below the highest legacy allocation."""
+    """Return unrepresented numeric slots below the highest legacy allocation.
+
+    Effects:
+    pure
+    """
     existing_numbers: set[int] = set()
     for task_id in existing_ids:
         try:

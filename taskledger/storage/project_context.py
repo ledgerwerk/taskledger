@@ -55,12 +55,24 @@ CANONICAL_INDEX_RELATIVE_PATH = Path("indexes")
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerInitializationState:
+    """Initialization state and user-facing diagnostic for the project.
+
+    Effects:
+    pure
+    """
+
     status: InitializationStatus
     message: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerPaths:
+    """Resolved filesystem paths for canonical Taskledger storage.
+
+    Effects:
+    pure
+    """
+
     workspace_root: Path
     config_path: Path
     data_root: Path
@@ -86,19 +98,40 @@ class TaskledgerPaths:
 
     @property
     def project_dir(self) -> Path:
+        """Return the data mount root as the project directory.
+
+        Effects:
+        pure
+        """
         return self.data_root
 
     @property
     def ledger_dir(self) -> Path:
+        """Return the canonical data mount as the ledger directory.
+
+        Effects:
+        pure
+        """
         return self.data_root
 
     @property
     def repo_index_path(self) -> Path:
+        """Return the repository registry index path.
+
+        Effects:
+        pure
+        """
         return self.repo_registry_path
 
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerProjectContext:
+    """Canonical project configuration, mounts, and initialization evidence.
+
+    Effects:
+    pure
+    """
+
     mode: ProjectMode
     project_root: Path
     project_uuid: str | None
@@ -279,7 +312,11 @@ def load_project_context(
     *,
     require_initialized: bool = True,
 ) -> TaskledgerProjectContext:
-    """Load canonical Taskledger context without creating or mutating files."""
+    """Load canonical Taskledger context without creating or mutating files.
+
+    Effects:
+    filesystem-read
+    """
     locator = locate_taskledger_project(start)
     if locator is not None and not locator.is_legacy:
         bundle = load_taskledger_ledger_layout(start)
@@ -316,7 +353,12 @@ def load_project_context(
 
 
 def require_mutable_project_context(start: Path) -> TaskledgerProjectContext:
-    """Require a valid canonical project before any command may write state."""
+    """Require a valid canonical project before any command may write state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     context = load_project_context(start, require_initialized=False)
     if context.paths.storage_meta_path.exists():
         from taskledger.storage.migrations import reconcile_storage_layout_for_mutation
@@ -346,6 +388,11 @@ def require_mutable_project_context(start: Path) -> TaskledgerProjectContext:
 
 
 def resolve_project_paths(workspace_root: Path) -> ProjectPaths:
+    """Resolve compatibility paths from the canonical project context.
+
+    Effects:
+    filesystem-read
+    """
     context = load_project_context(workspace_root, require_initialized=False)
     return ProjectPaths(
         workspace_root=context.project_root,

@@ -188,40 +188,89 @@ EXIT_CODE_INDEX_REBUILD_FAILED = EXIT_CODE_STORAGE_ERROR
 
 
 def can_transition(current: TaskStatusStage, target: TaskStatusStage) -> bool:
+    """Check whether a canonical task-stage transition is allowed.
+
+    Effects:
+    pure
+
+    post[]: __return__ == (target in ALLOWED_STAGE_TRANSITIONS[current])
+    """
     return target in ALLOWED_STAGE_TRANSITIONS[current]
 
 
 def require_transition(current: TaskStatusStage, target: TaskStatusStage) -> None:
+    """Require an allowed transition, raising for a denied transition.
+
+    Effects:
+    pure
+
+    post[]: __return__ is None
+    """
     if can_transition(current, target):
         return
     raise LaunchError(f"Invalid stage transition: {current} -> {target}")
 
 
 def normalize_task_status_stage(value: str) -> TaskStatusStage:
+    """Return a supported task status stage.
+
+    Effects:
+    pure
+
+    post[]: __return__ in ALLOWED_STAGE_TRANSITIONS
+    """
     if value not in ALLOWED_STAGE_TRANSITIONS:
         raise LaunchError(f"Unsupported task stage: {value}")
     return cast(TaskStatusStage, value)
 
 
 def normalize_run_type(value: str) -> RunType:
+    """Return a canonical run type.
+
+    Effects:
+    pure
+
+    post[]: __return__ in RUN_TYPES
+    """
     if value not in {"planning", "implementation", "validation"}:
         raise LaunchError(f"Unsupported run type: {value}")
     return cast(RunType, value)
 
 
 def normalize_plan_status(value: str) -> PlanStatus:
+    """Return a canonical plan status.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"draft", "proposed", "accepted", "superseded", "rejected"}
+    """
     if value not in {"draft", "proposed", "accepted", "superseded", "rejected"}:
         raise LaunchError(f"Unsupported plan status: {value}")
     return cast(PlanStatus, value)
 
 
 def normalize_question_status(value: str) -> QuestionStatus:
+    """Return a canonical question status.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"open", "answered", "dismissed"}
+    """
     if value not in {"open", "answered", "dismissed"}:
         raise LaunchError(f"Unsupported question status: {value}")
     return cast(QuestionStatus, value)
 
 
 def normalize_run_status(value: str) -> RunStatus:
+    """Return a canonical run status.
+
+    Effects:
+    pure
+
+    post[]: __return__ in RUN_STATUSES
+    """
     if value not in {
         "running",
         "paused",
@@ -236,12 +285,26 @@ def normalize_run_status(value: str) -> RunStatus:
 
 
 def normalize_validation_result(value: str) -> ValidationResult:
+    """Return a canonical validation result.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"passed", "failed", "blocked"}
+    """
     if value not in {"passed", "failed", "blocked"}:
         raise LaunchError(f"Unsupported validation result: {value}")
     return cast(ValidationResult, value)
 
 
 def normalize_validation_check_status(value: str) -> ValidationCheckStatus:
+    """Return a canonical validation-check status.
+
+    Effects:
+    pure
+
+    post[]: __return__ in VALIDATION_CHECK_STATUSES
+    """
     normalized = "not_run" if value == "skip" else value
     if normalized not in {"pass", "fail", "warn", "not_run"}:
         raise LaunchError(f"Unsupported validation check status: {value}")
@@ -249,6 +312,13 @@ def normalize_validation_check_status(value: str) -> ValidationCheckStatus:
 
 
 def normalize_file_link_kind(value: str) -> FileLinkKind:
+    """Return a canonical file-link kind, including the legacy directory alias.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"code", "test", "doc", "config", "dir", "other", "artifact"}
+    """
     normalized = "dir" if value == "directory" else value
     if normalized not in {"code", "test", "doc", "config", "dir", "other", "artifact"}:
         raise LaunchError(f"Unsupported file link kind: {value}")
@@ -256,6 +326,13 @@ def normalize_file_link_kind(value: str) -> FileLinkKind:
 
 
 def normalize_todo_status(value: str) -> TodoStatus:
+    """Return a canonical todo status.
+
+    Effects:
+    pure
+
+    post[]: __return__ in TODO_STATUSES
+    """
     if value not in {"open", "active", "done", "blocked", "skipped"}:
         raise LaunchError(f"Unsupported todo status: {value}")
     return cast(TodoStatus, value)
@@ -265,36 +342,76 @@ TODO_STATUSES = frozenset({"open", "active", "done", "blocked", "skipped"})
 
 
 def normalize_task_type(value: str) -> TaskType:
+    """Return a canonical task type.
+
+    Effects:
+    pure
+
+    post[]: __return__ in TASK_TYPES
+    """
     if value not in TASK_TYPES:
         raise LaunchError(f"Unsupported task type: {value}")
     return cast(TaskType, value)
 
 
 def normalize_actor_type(value: str) -> ActorType:
+    """Return a canonical actor type.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"agent", "user", "system"}
+    """
     if value not in {"agent", "user", "system"}:
         raise LaunchError(f"Unsupported actor type: {value!r}")
     return cast(ActorType, value)
 
 
 def normalize_actor_role(value: str) -> ActorRole:
+    """Return a canonical actor role.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"planner","implementer","validator","reviewer","operator"}
+    """
     if value not in {"planner", "implementer", "validator", "reviewer", "operator"}:
         raise LaunchError(f"Unsupported actor role: {value!r}")
     return cast(ActorRole, value)
 
 
 def normalize_harness_kind(value: str) -> HarnessKind:
+    """Return a canonical harness kind.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"agent_harness", "manual", "ci", "unknown"}
+    """
     if value not in {"agent_harness", "manual", "ci", "unknown"}:
         raise LaunchError(f"Unsupported harness kind: {value!r}")
     return cast(HarnessKind, value)
 
 
 def normalize_handoff_mode(value: str) -> HandoffMode:
+    """Return a canonical handoff mode.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"planning", "implementation", "validation", "review", "full"}
+    """
     if value not in {"planning", "implementation", "validation", "review", "full"}:
         raise LaunchError(f"Unsupported handoff mode: {value!r}")
     return cast(HandoffMode, value)
 
 
 def normalize_context_for(value: str) -> ContextFor:
+    """Return a canonical context role, mapping legacy aliases.
+
+    Effects:
+    pure
+    """
     normalized = {"spec": "spec-reviewer", "code": "code-reviewer"}.get(value, value)
     if normalized not in {
         "planner",
@@ -310,7 +427,11 @@ def normalize_context_for(value: str) -> ContextFor:
 
 
 def normalize_persisted_context_for(value: str) -> ContextFor:
-    """Read legacy lifecycle-noun context roles from existing records."""
+    """Normalize legacy context roles read from persisted records.
+
+    Effects:
+    pure
+    """
     normalized = {
         "planning": "planner",
         "implementation": "implementer",
@@ -323,24 +444,52 @@ def normalize_persisted_context_for(value: str) -> ContextFor:
 
 
 def normalize_context_scope(value: str) -> ContextScope:
+    """Return a supported context scope.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"task", "todo", "run"}
+    """
     if value not in {"task", "todo", "run"}:
         raise LaunchError(f"Unsupported context scope: {value!r}")
     return cast(ContextScope, value)
 
 
 def normalize_context_format(value: str) -> ContextFormat:
+    """Return a supported context format.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"markdown", "json", "text"}
+    """
     if value not in {"markdown", "json", "text"}:
         raise LaunchError(f"Unsupported context format: {value!r}")
     return cast(ContextFormat, value)
 
 
 def normalize_handoff_status(value: str) -> HandoffStatus:
+    """Return a canonical handoff status.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"open", "claimed", "closed", "cancelled"}
+    """
     if value not in {"open", "claimed", "closed", "cancelled"}:
         raise LaunchError(f"Unsupported handoff status: {value!r}")
     return cast(HandoffStatus, value)
 
 
 def normalize_lock_policy(value: str) -> LockPolicy:
+    """Return a canonical lock policy.
+
+    Effects:
+    pure
+
+    post[]: __return__ in {"none", "retain", "release", "transfer"}
+    """
     if value not in {"none", "retain", "release", "transfer"}:
         raise LaunchError(f"Unsupported lock policy: {value!r}")
     return cast(LockPolicy, value)

@@ -57,16 +57,36 @@ TASKLEDGER_MOUNTS = (DATA_MOUNT, RUNTIME_MOUNT, LOGS_MOUNT, INDEX_MOUNT)
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerLedgerLayout:
+    """Hold Ledgercore's loaded project, resolved layout, and validation.
+
+    Effects:
+    pure
+    """
+
     loaded_project: Any
     resolved_layout: Any
     validation_report: Any
 
     @property
     def layout(self) -> Any:
+        """Expose the resolved mount layout unchanged.
+
+        Effects:
+        pure
+
+        post[]: __return__ is self.resolved_layout
+        """
         return self.resolved_layout
 
     @property
     def validation(self) -> Any:
+        """Expose the storage validation report unchanged.
+
+        Effects:
+        pure
+
+        post[]: __return__ is self.validation_report
+        """
         return self.validation_report
 
 
@@ -130,6 +150,11 @@ def load_taskledger_ledger_layout(
     *,
     validate_storage: bool = True,
 ) -> TaskledgerLedgerLayout:
+    """Load resolved Ledgercore mounts and optionally validate their storage.
+
+    Effects:
+    filesystem-read
+    """
     locator = locate_taskledger_project(start)
     if locator is not None:
         manifest = _call(lambda: read_ledger_manifest(locator.manifest_path))
@@ -175,7 +200,11 @@ def load_taskledger_ledger_layout(
 
 
 def locate_taskledger_project(start: Path) -> Any:
-    """Discover a canonical or legacy Ledger project without parsing it."""
+    """Discover a canonical or legacy Ledger project without parsing it.
+
+    Effects:
+    filesystem-read
+    """
     return ledgercore.locate_ledger_project(
         start, legacy_tool_filenames=(".taskledger.toml", "taskledger.toml")
     )
@@ -193,7 +222,13 @@ def build_taskledger_manifest_with_registration(
     data_storage: str = "external",
     external_root: str | None = "../ledger",
 ) -> LedgerProjectManifest:
-    """Return a canonical manifest while preserving other ledger registrations."""
+    """Build a canonical manifest while preserving other ledger registrations.
+
+    Effects:
+    pure
+
+    post[]: __return__.project_uuid == str(uuid.UUID(project_uuid))
+    """
     normalized_uuid = str(uuid.UUID(project_uuid))
     if manifest is not None and manifest.project_uuid != normalized_uuid:
         raise ValueError("project UUID conflicts with the existing Ledger manifest")
@@ -245,7 +280,12 @@ def ensure_taskledger_ledger_registration(
     data_storage: str = "external",
     external_root: str | None = "../ledger",
 ) -> Any:
-    """Add or update only Taskledger's schema-3 registration."""
+    """Add or update only Taskledger's schema-3 registration.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     root = project_root.expanduser().resolve()
     external_root = _normalize_external_root(external_root)
     ledger_dir = root / ".ledger"
@@ -290,7 +330,11 @@ def ensure_taskledger_ledger_registration(
 
 
 def initialize_taskledger_config_binding(layout: Any) -> Any:
-    """Initialize Taskledger's project-local config binding."""
+    """Initialize Taskledger's project-local config binding.
+
+    Effects:
+    filesystem-write
+    """
     return _call(lambda: initialize_config_binding(layout))
 
 
@@ -299,7 +343,11 @@ def initialize_taskledger_mount_bindings(
     *,
     mounts: Iterable[str],
 ) -> dict[str, Any]:
-    """Initialize only the selected Taskledger storage bindings."""
+    """Initialize only the selected Taskledger storage bindings.
+
+    Effects:
+    filesystem-write
+    """
     results: dict[str, Any] = {}
     for mount_name in mounts:
         if mount_name not in layout.mounts:
@@ -322,7 +370,11 @@ def initialize_taskledger_bindings(
     initialize_data: bool,
     initialize_indexes: bool,
 ) -> Any:
-    """Compatibility wrapper for the historical grouped mount initializer."""
+    """Initialize Taskledger bindings selected by the compatibility flags.
+
+    Effects:
+    filesystem-write
+    """
     results: dict[str, Any] = {}
     if initialize_config:
         results["config"] = initialize_taskledger_config_binding(layout)
@@ -336,12 +388,20 @@ def initialize_taskledger_bindings(
 
 
 def validate_taskledger_mount(mount: Any, *, allow_missing: bool = False) -> Any:
-    """Validate one resolved mount through the Ledgercore adapter boundary."""
+    """Validate one resolved mount through the Ledgercore adapter boundary.
+
+    Effects:
+    filesystem-read
+    """
     return validate_storage_binding(mount, allow_missing=allow_missing)
 
 
 def initialize_taskledger_external_store(layout: Any) -> bool:
-    """Initialize an external root only during explicit Taskledger init."""
+    """Initialize an external root only during explicit Taskledger init.
+
+    Effects:
+    filesystem-write
+    """
     mount = layout.mounts[DATA_MOUNT]
     if mount.storage != "external" or mount.root is None:
         return False
@@ -358,6 +418,12 @@ def set_taskledger_mount_target(
     external_root: str | None,
     target: str,
 ) -> Any:
+    """Change the selected mount target and persist its manifest state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     if mount != DATA_MOUNT:
         raise ValueError("only the data mount is user-changeable")
     if target not in {"local", "project"}:
@@ -405,6 +471,12 @@ def migrate_taskledger_mount(
     mode: str,
     quiescence_check: Callable[[], None],
 ) -> StorageMigrationResult:
+    """Plan and execute a mount migration through Ledgercore.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     loaded = _call(lambda: load_ledger_project(start))
     if target == "local":
         overrides = _call(
@@ -449,6 +521,11 @@ def plan_taskledger_layout_migration(
     include_config: bool = False,
     cache_strategy: str = "rebuild",
 ) -> StorageMigrationPlan:
+    """Plan a Ledgercore layout migration without applying it.
+
+    Effects:
+    filesystem-read
+    """
     return _call(
         lambda: plan_storage_migration(
             current,
@@ -469,6 +546,11 @@ def execute_taskledger_layout_migration(
     quiescence_check: Callable[[], None],
     project_root: Path,
 ) -> StorageMigrationResult:
+    """Execute a reviewed Ledgercore storage migration.
+
+    Effects:
+    filesystem-write
+    """
     return _call(
         lambda: execute_storage_migration(
             plan,
@@ -480,10 +562,20 @@ def execute_taskledger_layout_migration(
 
 
 def inspect_taskledger_migration(journal_path: Path) -> Any:
+    """Inspect persisted Ledgercore migration state.
+
+    Effects:
+    filesystem-read
+    """
     return _call(lambda: inspect_storage_migration(journal_path))
 
 
 def recover_taskledger_migration(journal_path: Path) -> Any:
+    """Recover persisted Ledgercore migration state.
+
+    Effects:
+    filesystem-write
+    """
     return _call(lambda: recover_storage_migration(journal_path))
 
 

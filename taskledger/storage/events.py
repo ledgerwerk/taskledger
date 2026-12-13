@@ -12,6 +12,12 @@ from taskledger.errors import LaunchError
 
 @dataclass(frozen=True, slots=True)
 class EventLogRecord:
+    """Identify a decoded event by its source location and raw line digest.
+
+    Effects:
+    pure
+    """
+
     event: TaskEvent
     path: Path
     line_number: int
@@ -19,6 +25,11 @@ class EventLogRecord:
 
 
 def append_event(events_dir: Path, event: TaskEvent) -> Path:
+    """Append a serialized event to its timestamp-selected log file.
+
+    Effects:
+    filesystem-write
+    """
     path = event_log_path(events_dir, event.ts)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -30,6 +41,11 @@ def append_event(events_dir: Path, event: TaskEvent) -> Path:
 
 
 def iter_event_records(events_dir: Path) -> Iterator[EventLogRecord]:
+    """Iterate validated event records in chronological file order.
+
+    Effects:
+    filesystem-read
+    """
     if not events_dir.exists():
         return
     seen_ids: set[str] = set()
@@ -64,10 +80,20 @@ def iter_event_records(events_dir: Path) -> Iterator[EventLogRecord]:
 
 
 def load_event_records(events_dir: Path) -> list[EventLogRecord]:
+    """Materialize all validated event records from the event log.
+
+    Effects:
+    filesystem-read
+    """
     return list(iter_event_records(events_dir))
 
 
 def load_events(events_dir: Path) -> list[TaskEvent]:
+    """Load events ordered by timestamp and stable event ID.
+
+    Effects:
+    filesystem-read
+    """
     return sorted(
         (record.event for record in load_event_records(events_dir)),
         key=lambda item: (item.ts, item.event_id),
@@ -80,6 +106,11 @@ def load_recent_events(
     task_id: str | None = None,
     limit: int = 50,
 ) -> list[TaskEvent]:
+    """Read recent events, optionally limited to one task.
+
+    Effects:
+    filesystem-read
+    """
     if limit <= 0 or not events_dir.exists():
         return []
     matches: list[TaskEvent] = []
@@ -107,6 +138,11 @@ def load_recent_events(
 
 
 def next_event_id(events_dir: Path, timestamp: str) -> str:
+    """Create a timestamp-prefixed event ID with a random suffix.
+
+    Effects:
+    system-random
+    """
     from uuid import uuid4
 
     suffix = uuid4().hex[:12]
@@ -120,6 +156,11 @@ def next_event_id(events_dir: Path, timestamp: str) -> str:
 
 
 def event_log_path(events_dir: Path, timestamp: str) -> Path:
+    """Return the daily event-log path for a timestamp.
+
+    Effects:
+    pure
+    """
     return events_dir / f"{timestamp[:10]}.ndjson"
 
 

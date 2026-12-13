@@ -23,6 +23,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class ImplementationCheckRecord:
+    """Immutable implementation verification result.
+
+    Effects:
+    pure
+    """
+
     check_id: str
     task_id: str
     implementation_run: str
@@ -49,6 +55,13 @@ class ImplementationCheckRecord:
     object_type: str = "implementation_check"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize verification evidence with its stable identifier.
+
+        Effects:
+        pure
+
+        post[]: __return__["check_id"] == self.check_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -76,6 +89,13 @@ class ImplementationCheckRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> ImplementationCheckRecord:
+        """Parse verification evidence, supplying a timestamp when absent.
+
+        Effects:
+        system-time
+
+        post[]: __return__.check_id == data["check_id"]
+        """
         _require_contract(data, expected_object_type="implementation_check")
         status = _optional_string(data.get("status")) or "unknown"
         if status not in {"passed", "failed", "unknown"}:

@@ -20,6 +20,11 @@ from taskledger.command_inventory import COMMAND_METADATA, get_command_family_me
 
 
 def register_help_command(app: typer.Typer) -> None:
+    """Register the root help command on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
     """Register the help command on the main app."""
 
     @app.command("help", hidden=False)

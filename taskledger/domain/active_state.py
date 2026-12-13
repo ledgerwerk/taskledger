@@ -23,6 +23,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class ActiveTaskState:
+    """Immutable active-task snapshot with a default activation time.
+
+    Effects:
+    system-time
+    """
+
     task_id: str
     activated_at: str = field(default_factory=utc_now_iso)
     activated_by: ActorRef = field(default_factory=ActorRef)
@@ -36,6 +42,13 @@ class ActiveTaskState:
     previous_task_uuid: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the active task snapshot.
+
+        Effects:
+        pure
+
+        post[]: __return__["task_id"] == self.task_id
+        """
         payload: dict[str, object] = {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -54,6 +67,13 @@ class ActiveTaskState:
 
     @classmethod
     def from_dict(cls, data: object) -> ActiveTaskState:
+        """Parse an active task snapshot, supplying a time when omitted.
+
+        Effects:
+        system-time
+
+        post[]: __return__.task_id == data["task_id"]
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid active task state: expected mapping.")
         _require_contract(data, expected_object_type="active_task")
@@ -74,6 +94,12 @@ class ActiveTaskState:
 
 @dataclass(slots=True, frozen=True)
 class ActiveActorState:
+    """Immutable current-actor snapshot.
+
+    Effects:
+    pure
+    """
+
     actor_type: Literal["agent", "user", "system"] = "agent"
     actor_name: str = "taskledger"
     role: (
@@ -86,6 +112,13 @@ class ActiveActorState:
     file_version: str = TASKLEDGER_V2_FILE_VERSION
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the actor snapshot.
+
+        Effects:
+        pure
+
+        post[]: __return__["actor_name"] == self.actor_name
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -99,6 +132,13 @@ class ActiveActorState:
 
     @classmethod
     def from_dict(cls, data: object) -> ActiveActorState:
+        """Parse an actor snapshot with canonical actor values.
+
+        Effects:
+        pure
+
+        post[]: __return__.actor_type in {"agent", "user", "system"}
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid active actor state: expected mapping.")
         _require_contract(data, expected_object_type="active_actor")
@@ -120,6 +160,12 @@ class ActiveActorState:
 
 @dataclass(slots=True, frozen=True)
 class ActiveHarnessState:
+    """Immutable current-harness snapshot.
+
+    Effects:
+    pure
+    """
+
     name: str = "unknown"
     kind: Literal["agent_harness", "manual", "ci", "unknown"] = "unknown"
     session_id: str | None = None
@@ -128,6 +174,13 @@ class ActiveHarnessState:
     file_version: str = TASKLEDGER_V2_FILE_VERSION
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the harness snapshot.
+
+        Effects:
+        pure
+
+        post[]: __return__["kind"] == self.kind
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -139,6 +192,13 @@ class ActiveHarnessState:
 
     @classmethod
     def from_dict(cls, data: object) -> ActiveHarnessState:
+        """Parse a harness snapshot with a canonical kind.
+
+        Effects:
+        pure
+
+        post[]: __return__.kind in {"agent_harness", "manual", "ci", "unknown"}
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid active harness state: expected mapping.")
         _require_contract(data, expected_object_type="active_harness")

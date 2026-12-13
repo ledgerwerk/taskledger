@@ -684,7 +684,13 @@ def apply_migration(
     adopt_sibling_store: bool = False,
     retire_source: bool = False,
 ) -> dict[str, object]:
-    """Apply migration through the phase-based implementation."""
+    """Apply migration through the phase-based implementation.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     return _apply_migration_phases(
         inspection,
         backup=backup,
@@ -701,6 +707,11 @@ def build_layout_migration_plan(
     project_uuid: str | None = None,
     sibling_ledger_root: Path | None = None,
 ) -> TaskledgerMigrationInspection:
+    """Build a read-only migration plan for the selected project.
+
+    Effects:
+    filesystem-read
+    """
     return inspect_migration(
         start,
         project_uuid=project_uuid,
@@ -719,6 +730,13 @@ def apply_layout_migration(
     dry_run: bool = False,
     retire_legacy: bool = False,
 ) -> dict[str, object]:
+    """Plan or apply migration through the public compatibility entrypoint.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     inspection = inspect_migration(
         start,
         project_uuid=project_uuid,
@@ -747,6 +765,11 @@ def migration_status(
     project_uuid: str | None = None,
     sibling_ledger_root: Path | None = None,
 ) -> dict[str, object]:
+    """Return the current migration inspection for a project.
+
+    Effects:
+    filesystem-read
+    """
     return inspect_migration(
         start,
         project_uuid=project_uuid,

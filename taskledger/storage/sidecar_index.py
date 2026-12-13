@@ -34,12 +34,23 @@ _UNSET: object = object()
 
 @dataclass(frozen=True, slots=True)
 class TodoSummary:
+    """Summary counts for one task's todo collection.
+
+    Effects:
+    pure
+    """
+
     total: int = 0
     done: int = 0
     open: int = 0
     first_open_id: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable todo summary fields.
+
+        Effects:
+        pure
+        """
         return {
             "total": self.total,
             "done": self.done,
@@ -50,10 +61,21 @@ class TodoSummary:
 
 @dataclass(frozen=True, slots=True)
 class QuestionSummary:
+    """Summary counts for one task's question collection.
+
+    Effects:
+    pure
+    """
+
     open: int = 0
     required_open: int = 0
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable question summary fields.
+
+        Effects:
+        pure
+        """
         return {
             "open": self.open,
             "required_open": self.required_open,
@@ -62,9 +84,20 @@ class QuestionSummary:
 
 @dataclass(frozen=True, slots=True)
 class HandoffSummary:
+    """Summary counts for one task's handoff collection.
+
+    Effects:
+    pure
+    """
+
     open: int = 0
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable handoff summary fields.
+
+        Effects:
+        pure
+        """
         return {
             "open": self.open,
         }
@@ -72,10 +105,21 @@ class HandoffSummary:
 
 @dataclass(frozen=True, slots=True)
 class ReviewSummary:
+    """Summary of review coverage for the latest implementation run.
+
+    Effects:
+    pure
+    """
+
     latest_implementation_run: str | None = None
     has_review_for_latest_implementation_run: bool = False
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable review summary fields.
+
+        Effects:
+        pure
+        """
         return {
             "latest_implementation_run": (self.latest_implementation_run),
             "has_review_for_latest_implementation_run": (
@@ -86,11 +130,22 @@ class ReviewSummary:
 
 @dataclass(frozen=True, slots=True)
 class RunSummary:
+    """Summary of running and latest stage runs for a task.
+
+    Effects:
+    pure
+    """
+
     running: tuple[str, ...] = ()
     latest_implementation_status: str | None = None
     latest_validation_status: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable run summary fields.
+
+        Effects:
+        pure
+        """
         return {
             "running": list(self.running),
             "latest_implementation_status": (self.latest_implementation_status),
@@ -100,12 +155,23 @@ class RunSummary:
 
 @dataclass(frozen=True, slots=True)
 class LockSummary:
+    """Summary of a task's current lock state.
+
+    Effects:
+    pure
+    """
+
     has_lock: bool = False
     stage: str | None = None
     run_id: str | None = None
     expires_at: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable lock summary fields.
+
+        Effects:
+        pure
+        """
         return {
             "has_lock": self.has_lock,
             "stage": self.stage,
@@ -116,6 +182,12 @@ class LockSummary:
 
 @dataclass(frozen=True, slots=True)
 class TaskSidecarSummary:
+    """Aggregate sidecar summaries for one canonical task identity.
+
+    Effects:
+    pure
+    """
+
     task_uuid: str | None
     task_id: str
     todos: TodoSummary = field(default_factory=TodoSummary)
@@ -126,6 +198,11 @@ class TaskSidecarSummary:
     locks: LockSummary = field(default_factory=LockSummary)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize all sidecar summaries under stable field names.
+
+        Effects:
+        pure
+        """
         return {
             "task_id": self.task_id,
             "task_uuid": self.task_uuid,
@@ -239,6 +316,13 @@ def _compute_lock_summary(lock: TaskLock | None) -> LockSummary:
 
 
 def rebuild_sidecar_index(paths: TaskledgerStoragePaths) -> dict[str, int]:
+    """Rebuild the derived task-sidecar index from canonical records.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.bundle_reads import (
         list_code_reviews_from_paths,
         list_handoffs_from_paths,
@@ -301,7 +385,12 @@ def rebuild_sidecar_index(paths: TaskledgerStoragePaths) -> dict[str, int]:
 def load_sidecar_index(
     paths: TaskledgerStoragePaths,
 ) -> dict[str, dict[str, object]]:
-    """Load sidecar summaries, rebuilding a missing, malformed, or dirty index."""
+    """Load sidecar summaries, rebuilding a missing, malformed, or dirty index.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.common import try_load_json_object
     from taskledger.storage.indexes import index_is_dirty
 
@@ -338,7 +427,13 @@ def update_sidecar_summary(
     lock: object = _UNSET,
     latest_implementation_run: str | None = None,
 ) -> None:
-    """Write through one task's summary without triggering a project rebuild."""
+    """Write through one task's summary without triggering a project rebuild.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from filelock import FileLock
 
     from taskledger.errors import LaunchError

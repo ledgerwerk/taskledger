@@ -7,6 +7,11 @@ from taskledger.storage.common import content_hash as lc_content_hash
 
 
 def approved_plan_content_hash(plan: PlanRecord) -> str:
+    """Hash the approved plan content using canonical JSON encoding.
+
+    Effects:
+    pure
+    """
     payload = {
         "body": plan.body,
         "goal": plan.goal,

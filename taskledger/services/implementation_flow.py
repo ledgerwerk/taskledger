@@ -57,6 +57,14 @@ def start_implementation(
     harness: HarnessRef | None = None,
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
+    """Start an implementation run after plan and lifecycle checks pass.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="start implementation for")
     return _start_implementation_for_task(
@@ -122,6 +130,14 @@ def restart_implementation(
     harness: HarnessRef | None = None,
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
+    """Restart implementation with a new run under lifecycle policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="restart implementation for")
     if task.status_stage != "failed_validation":
@@ -231,6 +247,14 @@ def resume_implementation(
     harness: HarnessRef | None = None,
     repair_expired_lock: bool = False,
 ) -> dict[str, object]:
+    """Resume an existing implementation run and reacquire its lock.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="resume implementation for")
     resume_reason = reason.strip()
@@ -348,6 +372,13 @@ def log_implementation(
     *,
     message: str,
 ) -> TaskRunRecord:
+    """Append a progress message to the active implementation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task, run = _require_running_implementation_with_decision(
         workspace_root,
         task_ref,
@@ -370,6 +401,13 @@ def add_implementation_deviation(
     *,
     message: str,
 ) -> TaskRunRecord:
+    """Record an implementation deviation on the active run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task, run = _require_running_implementation_with_decision(
         workspace_root,
         task_ref,
@@ -396,6 +434,13 @@ def add_implementation_artifact(
     path: str,
     summary: str,
 ) -> TaskRunRecord:
+    """Attach an artifact reference to the active implementation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task, run = _require_running_implementation_with_decision(
         workspace_root,
         task_ref,
@@ -423,6 +468,14 @@ def run_implementation_command(
     command_cwd: Path | None = None,
     todo_id: str | None = None,
 ) -> dict[str, object]:
+    """Execute a managed command and record its output as implementation evidence.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     from taskledger.services.agent_logging import record_managed_shell_command
 
     if not argv:
@@ -526,6 +579,13 @@ def finish_implementation(
     *,
     summary: str,
 ) -> dict[str, object]:
+    """Finish the active implementation after checking its todo gate.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="finish implementation for")
     run = _require_running_run(

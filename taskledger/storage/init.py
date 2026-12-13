@@ -53,6 +53,11 @@ def _reject_legacy_json_indexes(data_root: Path) -> None:
 
 
 def ensure_project_exists(workspace_root: Path) -> ProjectPaths:
+    """Resolve initialized canonical project paths and reject legacy indexes.
+
+    Effects:
+    filesystem-read
+    """
     context = load_project_context(workspace_root)
     _reject_legacy_json_indexes(context.paths.data_root)
     return project_paths_for_root(
@@ -86,7 +91,14 @@ def init_canonical_project_state(
     external_root: str | None = "../ledger",
     local_storage_override: bool = False,
 ) -> tuple[TaskledgerProjectContext, list[str]]:
-    """Create a canonical schema-3 project through the Ledgercore adapter."""
+    """Create a canonical schema-3 project through the Ledgercore adapter.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    system-random
+    """
     del create_sibling_store
     root = workspace_root.expanduser().resolve()
     discovered = locate_taskledger_project(root)

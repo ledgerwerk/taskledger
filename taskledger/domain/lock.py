@@ -23,6 +23,12 @@ from taskledger.errors import LaunchError
 
 @dataclass(slots=True, frozen=True)
 class TaskLock:
+    """Immutable task lock with lifecycle and holder metadata.
+
+    Effects:
+    pure
+    """
+
     lock_id: str
     task_id: str
     stage: ActiveTaskStatusStage
@@ -47,6 +53,14 @@ class TaskLock:
     task_uuid: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize lock state while retaining its run identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["lock_id"] == self.lock_id
+        post[]: __return__["run_id"] == self.run_id
+        """
         payload: dict[str, object] = {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -78,6 +92,14 @@ class TaskLock:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> TaskLock:
+        """Parse a lock record and preserve its lock identity.
+
+        Effects:
+        pure
+
+        post[]: __return__.lock_id == data["lock_id"]
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="lock")
         stage = cast(ActiveTaskStatusStage, _lock_stage_from_data(data))
         if stage not in {"planning", "implementing", "validating"}:
@@ -124,6 +146,13 @@ class TaskLock:
 
     @property
     def run_type(self) -> RunType:
+        """Map the active lock stage to its canonical run type.
+
+        Effects:
+        pure
+
+        post[]: __return__ in {"planning", "implementation", "validation"}
+        """
         return cast(
             RunType,
             {

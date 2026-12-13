@@ -11,22 +11,51 @@ from taskledger.storage.paths import TaskledgerStoragePaths
 
 
 class LockPathSet(Protocol):
+    """Protocol for resolving lock files across legacy and canonical layouts.
+
+    Effects:
+    pure
+    """
+
     @property
-    def runtime_root(self) -> Path: ...
+    def runtime_root(self) -> Path:
+        """Return the runtime root containing canonical lock files.
+
+        Effects:
+        pure
+        """
+        ...
 
     @property
     @property
-    def tasks_dir(self) -> Path: ...
+    def tasks_dir(self) -> Path:
+        """Return the task directory root containing compatibility lock files.
+
+        Effects:
+        pure
+        """
+        ...
 
 
 @dataclass(frozen=True, slots=True)
 class LockRecordRead:
+    """A lock file together with its parsed value or diagnostic.
+
+    Effects:
+    pure
+    """
+
     path: Path
     lock: TaskLock | None
     parse_error: str | None
 
 
 def read_lock_records(paths: LockPathSet) -> tuple[LockRecordRead, ...]:
+    """Read lock files from runtime and task-local compatibility roots.
+
+    Effects:
+    filesystem-read
+    """
     lock_paths = list((paths.runtime_root / "locks").glob("*.yaml"))
     lock_paths.extend(paths.tasks_dir.glob("*/lock.yaml"))
     records: list[LockRecordRead] = []
@@ -47,6 +76,12 @@ def read_lock_records(paths: LockPathSet) -> tuple[LockRecordRead, ...]:
 
 
 def require_migration_safe_locks(paths: LockPathSet, *, project_root: Path) -> None:
+    """Reject migration when locks are active or malformed.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     records = read_lock_records(paths)
     active_locks: list[str] = []
     malformed_locks: list[str] = []
@@ -123,7 +158,11 @@ def require_migration_safe_locks(paths: LockPathSet, *, project_root: Path) -> N
 
 
 def load_lock_records_from_paths(paths: TaskledgerStoragePaths) -> list[TaskLock]:
-    """Load all readable lock files from resolved paths (no expiry filter)."""
+    """Load readable locks from resolved paths without filtering expiration.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.task_identity import (
         AMBIGUOUS_LEGACY_TASK_REF,
         task_identity_for_stored_ref,

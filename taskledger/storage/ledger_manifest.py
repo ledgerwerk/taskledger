@@ -10,6 +10,12 @@ from taskledger.ledgercore_adapter.storage import ensure_taskledger_ledger_regis
 
 @dataclass(frozen=True, slots=True)
 class ManifestMutationResult:
+    """Report the result of a canonical manifest mutation.
+
+    Effects:
+    pure
+    """
+
     manifest_path: Path
     project_uuid: str
     project_name: str | None
@@ -17,6 +23,11 @@ class ManifestMutationResult:
     created: bool
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable manifest mutation result fields.
+
+        Effects:
+        pure
+        """
         return {
             "manifest_path": str(self.manifest_path),
             "project_uuid": self.project_uuid,
@@ -32,6 +43,12 @@ def ensure_taskledger_registration(
     project_uuid: str,
     project_name: str,
 ) -> ManifestMutationResult:
+    """Ensure the canonical Taskledger registration in the Ledgercore manifest.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     manifest_path = project_root / ".ledger" / "ledger.toml"
     before = manifest_path.read_bytes() if manifest_path.exists() else None
     manifest = ensure_taskledger_ledger_registration(
@@ -56,6 +73,12 @@ def upgrade_taskledger_registration(
     project_name: str | None = None,
     expected_project_uuid: str | None = None,
 ) -> ManifestMutationResult:
+    """Upgrade the Taskledger registration through Ledgercore's writer.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     return ensure_taskledger_registration(
         project_root,
         project_uuid=project_uuid or expected_project_uuid or "",

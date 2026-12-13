@@ -22,6 +22,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class CodeChangeRecord:
+    """Immutable implementation change evidence.
+
+    Effects:
+    pure
+    """
+
     change_id: str
     task_id: str
     implementation_run: str
@@ -40,6 +46,13 @@ class CodeChangeRecord:
     object_type: str = "change"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the change record with its stable identifier.
+
+        Effects:
+        pure
+
+        post[]: __return__["change_id"] == self.change_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -61,6 +74,13 @@ class CodeChangeRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> CodeChangeRecord:
+        """Parse change evidence, supplying a timestamp when absent.
+
+        Effects:
+        system-time
+
+        post[]: __return__.change_id == data["change_id"]
+        """
         _require_contract(data, expected_object_type="change")
         return cls(
             change_id=_string_value(data, "change_id"),
@@ -85,6 +105,12 @@ class CodeChangeRecord:
 
 @dataclass(slots=True, frozen=True)
 class AgentCommandLogRecord:
+    """Immutable agent command execution record.
+
+    Effects:
+    pure
+    """
+
     log_id: str
     ledger_ref: str | None
     started_at: str
@@ -134,6 +160,13 @@ class AgentCommandLogRecord:
     object_type: str = "agent_command_log"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize command execution evidence.
+
+        Effects:
+        pure
+
+        post[]: __return__["log_id"] == self.log_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -176,6 +209,13 @@ class AgentCommandLogRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> AgentCommandLogRecord:
+        """Parse command evidence and validate its status fields.
+
+        Effects:
+        system-time
+
+        post[]: __return__.log_id == data["log_id"]
+        """
         _require_contract(data, expected_object_type="agent_command_log")
         command_kind = _string_value(data, "command_kind")
         if command_kind not in {"taskledger_cli", "managed_shell"}:

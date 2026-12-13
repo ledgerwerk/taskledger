@@ -22,11 +22,22 @@ _LEDGER_IDENTITY_KEYS = frozenset({"code", "name"})
 
 @dataclass(frozen=True, slots=True)
 class LedgerIdentity:
+    """Stable code and display name for a ledger reference namespace.
+
+    Effects:
+    pure
+    """
+
     code: str = DEFAULT_LEDGER_CODE
     name: str = DEFAULT_LEDGER_NAME
 
 
 def load_ledger_identity(config_path: Path) -> LedgerIdentity:
+    """Load validated ledger identity fields from a project TOML file.
+
+    Effects:
+    filesystem-read
+    """
     if not config_path.exists():
         return LedgerIdentity()
     try:

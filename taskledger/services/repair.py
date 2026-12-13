@@ -26,7 +26,11 @@ def repair_project_identity(
     apply: bool = False,
     project_uuid: str | None = None,
 ) -> dict[str, object]:
-    """Inspect the canonical Ledgercore project identity."""
+    """Inspect the canonical Ledgercore project identity without changing it.
+
+    Effects:
+    filesystem-read
+    """
     del apply
     context = load_project_context(workspace_root, require_initialized=False)
     config_path = (
@@ -60,9 +64,15 @@ def repair_locks(
     apply: bool = False,
     reason: str = "",
 ) -> dict[str, object]:
-    """Bulk-repair stale locks (expired and dead local process only).
+    """Inspect stale locks or apply explicitly requested lock repair.
 
-    Default mode is dry-run. Requires --apply and --reason for mutation.
+    Dry-run mode is read-only. Mutation requires ``apply`` and a reason.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
     """
     from taskledger.services.lock_inventory import build_lock_inventory
     from taskledger.services.run_store import break_lock, break_orphan_lock
@@ -642,7 +652,13 @@ def repair_allocations(
     all_allocations: bool = False,
     plan_id: str | None = None,
 ) -> dict[str, object]:
-    """Inspect or transactionally quarantine selected physical allocations."""
+    """Plan or apply transaction-backed repair of incomplete allocations.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from contextlib import nullcontext
 
     from taskledger.services.allocation_recovery import (
@@ -790,7 +806,13 @@ def repair_allocation_conflicts(
     allow_unverifiable: bool = False,
     tombstone_id: str | None = None,
 ) -> dict[str, object]:
-    """Plan or apply a reviewed batch repair for task identity conflicts."""
+    """Review or apply a batch repair for task identity conflicts.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.services.allocation_identity_conflicts import (
         apply_identity_conflict_repair_batch,
         plan_identity_conflict_recovery,
@@ -861,7 +883,13 @@ def repair_active_task(
     plan_id: str | None = None,
     reason: str = "",
 ) -> dict[str, object]:
-    """Diagnose or perform an explicitly reviewed active-task recovery."""
+    """Inspect or perform reviewed active-task recovery.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.services.active_task_recovery import repair_active_task as repair
 
     return repair(
@@ -877,7 +905,11 @@ def repair_active_task(
 def list_allocation_repair_transactions(
     workspace_root: Path,
 ) -> dict[str, object]:
-    """List durable allocation-repair transaction journals without mutation."""
+    """List allocation repair transaction journals without mutation.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.services.allocation_recovery import (
         list_allocation_repair_transactions as list_transactions,
     )
@@ -894,7 +926,13 @@ def recover_allocation_repair_transaction(
     plan_id: str | None = None,
     reason: str = "",
 ) -> dict[str, object]:
-    """Review or apply journal-backed allocation transaction recovery."""
+    """Review or apply journal-backed allocation recovery.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.services.allocation_recovery import (
         recover_allocation_repair_transaction as recover_transaction,
     )
@@ -1100,7 +1138,11 @@ def _allocation_tombstone_reconciliation_plan(
 
 
 def audit_allocation_repairs(workspace_root: Path) -> dict[str, object]:
-    """Report allocation tombstone provenance without mutating storage."""
+    """Audit allocation tombstone provenance without mutating storage.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.events import load_events
     from taskledger.storage.task_store import resolve_taskledger_paths
 
@@ -1210,7 +1252,13 @@ def reconcile_allocation_tombstone(
     plan_id: str | None = None,
     reason: str = "",
 ) -> dict[str, object]:
-    """Correct a misattributed tombstone without losing its recovery payload."""
+    """Reconcile a tombstone while preserving its prior recovery payload.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.services.task_events import append_task_event
     from taskledger.storage.task_identity import (
         inspect_legacy_identity_claims,

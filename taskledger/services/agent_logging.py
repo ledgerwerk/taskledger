@@ -145,25 +145,61 @@ def _should_skip_cli_recording(
 
 
 class TeeTextStream:
+    """Text stream adapter that captures writes while forwarding output.
+
+    Effects:
+    pure
+    """
+
     def __init__(self, wrapped: TextIO, sink: Callable[[str], None]) -> None:
+        """Wrap an output stream and a text-capture callback.
+
+        Effects:
+        pure
+        """
         self._wrapped = wrapped
         self._sink = sink
 
     def write(self, text: str) -> int:
+        """Capture text, then forward it to the wrapped stream.
+
+        Effects:
+        process-io
+        """
         self._sink(text)
         return self._wrapped.write(text)
 
     def flush(self) -> None:
+        """Flush the wrapped output stream.
+
+        Effects:
+        process-io
+        """
         self._wrapped.flush()
 
     @property
     def encoding(self) -> str | None:
+        """Return the wrapped stream's encoding.
+
+        Effects:
+        process-io
+        """
         return self._wrapped.encoding
 
     def isatty(self) -> bool:
+        """Return whether the wrapped stream is attached to a terminal.
+
+        Effects:
+        process-io
+        """
         return self._wrapped.isatty()
 
     def fileno(self) -> int:
+        """Return the wrapped stream's file descriptor.
+
+        Effects:
+        process-io
+        """
         return self._wrapped.fileno()
 
     def __getattr__(self, name: str) -> object:
@@ -177,6 +213,13 @@ class _CaptureBuffers:
 
 
 class AgentCommandRecorder:
+    """Capture and persist metadata for one Taskledger CLI invocation.
+
+    Effects:
+    process-io
+    system-time
+    """
+
     def __init__(
         self,
         *,
@@ -217,12 +260,22 @@ class AgentCommandRecorder:
         self.error_summary: str | None = None
 
     def install_streams(self) -> None:
+        """Replace stdout and stderr with capturing stream adapters.
+
+        Effects:
+        process-io
+        """
         self._stdout_tee = TeeTextStream(self._stdout_original, self._capture_stdout)
         self._stderr_tee = TeeTextStream(self._stderr_original, self._capture_stderr)
         sys.stdout = self._stdout_tee
         sys.stderr = self._stderr_tee
 
     def note_task(self, task_id: str) -> None:
+        """Associate the command with a task and its current lock context.
+
+        Effects:
+        filesystem-read
+        """
         self.task_id = task_id
         lock = resolve_lock(self.workspace_root, task_id)
         if lock is None:
@@ -239,6 +292,12 @@ class AgentCommandRecorder:
         *,
         operation_name: str | None = None,
     ) -> None:
+        """Capture result metadata and optional serialized payload artifact.
+
+        Effects:
+        filesystem-read
+        filesystem-write
+        """
         if operation_name:
             self.operation_name = operation_name
         self.payload_kind = _payload_kind(payload)
@@ -269,12 +328,25 @@ class AgentCommandRecorder:
         *,
         exit_code: int | None = None,
     ) -> None:
+        """Record the command's error status and summary.
+
+        Effects:
+        pure
+        """
         self.status = "failed"
         self.exit_code = exit_code if exit_code is not None else 1
         self.error_code = _error_code(error, explicit_exit_code=self.exit_code)
         self.error_summary = str(error)
 
     def finish(self) -> None:
+        """Restore streams and persist command logs and captured artifacts.
+
+        Effects:
+        filesystem-read
+        filesystem-write
+        process-io
+        system-time
+        """
         self._restore_streams()
         finished_at = utc_now_iso()
         duration_ms = max(0, int((time.monotonic() - self._started_monotonic) * 1000))
@@ -391,6 +463,14 @@ def start_cli_recorder(
     json_output: bool,
     no_log: bool = False,
 ) -> None:
+    """Install CLI logging when project configuration enables capture.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     try:
         config = _load_agent_logging_config(workspace_root)
     except LaunchError:
@@ -421,6 +501,11 @@ def start_cli_recorder(
 
 
 def note_task(task_id: str) -> None:
+    """Attach a task reference to the current CLI recorder when enabled.
+
+    Effects:
+    filesystem-read
+    """
     recorder = _current_recorder.get()
     if recorder is None:
         return
@@ -432,6 +517,12 @@ def note_task(task_id: str) -> None:
 
 
 def note_payload(payload: object, *, operation_name: str | None = None) -> None:
+    """Attach payload metadata and optional artifact to the current recorder.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     recorder = _current_recorder.get()
     if recorder is None:
         return
@@ -443,6 +534,11 @@ def note_payload(payload: object, *, operation_name: str | None = None) -> None:
 
 
 def note_error(error: Exception | str, *, exit_code: int | None = None) -> None:
+    """Attach an error and exit status to the current recorder.
+
+    Effects:
+    pure
+    """
     recorder = _current_recorder.get()
     if recorder is None:
         return
@@ -461,6 +557,13 @@ def record_managed_shell_command(
     stderr: str,
     command_cwd: Path | None = None,
 ) -> None:
+    """Record output and metadata for a managed shell command.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     config = _load_agent_logging_config(workspace_root)
     if not config.enabled or not config.capture_managed_shell:
         return

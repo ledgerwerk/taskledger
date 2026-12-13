@@ -109,6 +109,13 @@ def create_introduction(
     slug: str | None = None,
     labels: tuple[str, ...] = (),
 ) -> IntroductionRecord:
+    """Create and persist a reusable task introduction record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     intros = list_introductions(workspace_root)
     intro = IntroductionRecord(
         id=next_project_id("intro", [item.id for item in intros]),
@@ -124,6 +131,13 @@ def create_introduction(
 def link_introduction(
     workspace_root: Path, task_ref: str, introduction_ref: str
 ) -> TaskRecord:
+    """Link an existing introduction to a task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="link introduction on")
     intro = resolve_introduction(workspace_root, introduction_ref)
@@ -150,6 +164,13 @@ def link_introduction(
 def add_requirement(
     workspace_root: Path, task_ref: str, required_task_ref: str
 ) -> TaskRecord:
+    """Add a task dependency requirement when it is not already present.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     _ensure_not_archived(task, operation="add requirement to")
     required = resolve_task(workspace_root, required_task_ref)
@@ -191,6 +212,13 @@ def add_requirement(
 def remove_requirement(
     workspace_root: Path, task_ref: str, required_task_ref: str
 ) -> TaskRecord:
+    """Remove a dependency requirement from a task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     _ensure_not_archived(task, operation="remove requirement from")
     required = resolve_task(workspace_root, required_task_ref)
@@ -228,6 +256,14 @@ def waive_requirement(
     actor_type: str,
     reason: str,
 ) -> TaskRecord:
+    """Record a user-authorized waiver for a dependency requirement.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     if actor_type != "user":
         raise _cli_error(
             "Only user dependency waivers can unblock implementation.",
@@ -319,6 +355,13 @@ def add_file_link(
     required_for_validation: bool = False,
     snapshot: bool | None = None,
 ) -> TaskRecord:
+    """Add or update a task file link and optionally capture its baseline.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     _ensure_not_archived(task, operation="add file link to")
     links = list(task.file_links)
@@ -369,6 +412,13 @@ def add_file_link(
 
 
 def remove_file_link(workspace_root: Path, task_ref: str, *, path: str) -> TaskRecord:
+    """Remove a linked file from a task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     _ensure_not_archived(task, operation="remove file link from")
     remaining = tuple(item for item in task.file_links if item.path != path)
@@ -383,6 +433,11 @@ def remove_file_link(workspace_root: Path, task_ref: str, *, path: str) -> TaskR
 
 
 def list_file_links(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    """List file-link records attached to a task.
+
+    Effects:
+    filesystem-read
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     return {
         "kind": "task_file_links",
@@ -392,6 +447,11 @@ def list_file_links(workspace_root: Path, task_ref: str) -> dict[str, object]:
 
 
 def file_status(workspace_root: Path, task_ref: str) -> dict[str, object]:
+    """Compare a task's file links with their current filesystem state.
+
+    Effects:
+    filesystem-read
+    """
     return build_file_status(workspace_root, task_ref)
 
 
@@ -402,6 +462,13 @@ def refresh_file_baseline(
     path: str,
     reason: str,
 ) -> dict[str, object]:
+    """Refresh one linked file baseline with an explicit reason.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     return refresh_file_link_baseline(
         workspace_root,
         task_ref,
@@ -423,6 +490,13 @@ def add_todo(
     source: str | None = None,
     mandatory: bool = False,
 ) -> TaskRecord:
+    """Add a todo under the current lifecycle and actor-role policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     _ensure_not_archived(task, operation="add todo to")
     lock = _lock_for_mutation(workspace_root, task.id)
@@ -468,6 +542,11 @@ def add_todo(
 def resolve_evidence_todo(
     workspace_root: Path, task_ref: str, todo_id: str | None
 ) -> TaskTodo | None:
+    """Resolve an eligible open todo for implementation evidence.
+
+    Effects:
+    filesystem-read
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     active = next(
         (todo for todo in task.todos if todo.status == "active" and not todo.done), None
@@ -500,6 +579,13 @@ def append_todo_evidence_ref(
     change_id: str | None = None,
     check_id: str | None = None,
 ) -> None:
+    """Attach change or check evidence references to a todo.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     todos = tuple(
         replace(
@@ -520,6 +606,13 @@ def append_todo_evidence_ref(
 
 
 def start_todo(workspace_root: Path, task_ref: str, todo_id: str) -> TaskRecord:
+    """Start an open todo under the active implementation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     _ensure_not_archived(task, operation="start todo on")
     lock = _lock_for_mutation(workspace_root, task.id)
@@ -575,6 +668,14 @@ def set_todo_done(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> TaskRecord:
+    """Complete or reopen a todo and update its recorded evidence.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     _ensure_not_archived(task, operation="update todo on")
     normalized_todo_id = _normalize_local_id(workspace_root, todo_id, "todo")
@@ -673,6 +774,11 @@ def set_todo_done(
 
 
 def show_todo(workspace_root: Path, task_ref: str, todo_id: str) -> dict[str, object]:
+    """Show a todo with its linked evidence summary.
+
+    Effects:
+    filesystem-read
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     normalized_todo_id = _normalize_local_id(workspace_root, todo_id, "todo")
     for todo in task.todos:
@@ -706,13 +812,21 @@ def show_todo(workspace_root: Path, task_ref: str, todo_id: str) -> dict[str, ob
 
 
 def todo_status(workspace_root: Path, task_ref: str) -> dict[str, object]:
-    """Get todo status and progress for a task."""
+    """Get todo status and progress for a task.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     return _build_todo_gate_report(workspace_root, task)
 
 
 def next_todo(workspace_root: Path, task_ref: str) -> dict[str, object]:
-    """Get the next unfinished todo for a task."""
+    """Get the next unfinished todo for a task.
+
+    Effects:
+    filesystem-read
+    """
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     todos = task.todos
 

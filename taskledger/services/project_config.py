@@ -22,6 +22,11 @@ except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
 
 
 def config_list(workspace_root: Path) -> dict[str, object]:
+    """List canonical project configuration values.
+
+    Effects:
+    filesystem-read
+    """
     context = load_project_context(workspace_root, require_initialized=False)
     try:
         document = tomllib.loads(context.config_path.read_text(encoding="utf-8"))
@@ -38,6 +43,11 @@ def config_list(workspace_root: Path) -> dict[str, object]:
 
 
 def config_get(workspace_root: Path, *, key: str) -> dict[str, object]:
+    """Read one canonical project configuration value by dotted key.
+
+    Effects:
+    filesystem-read
+    """
     context = load_project_context(workspace_root, require_initialized=False)
     document = config_list(workspace_root)["config"]
     value: object = document
@@ -55,6 +65,11 @@ def config_get(workspace_root: Path, *, key: str) -> dict[str, object]:
 
 
 def config_keys(workspace_root: Path) -> dict[str, object]:
+    """List supported project configuration keys and descriptions.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_project_paths(workspace_root)
     keys = [
         entry.to_dict() for entry in sorted(_CONFIG_KEY_HELP, key=lambda item: item.key)
@@ -68,6 +83,11 @@ def config_keys(workspace_root: Path) -> dict[str, object]:
 
 
 def config_describe(workspace_root: Path, *, key: str) -> dict[str, object]:
+    """Describe a supported key and report its configured value when present.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_project_paths(workspace_root)
     matched = _match_config_help_entry(key)
     if matched is None:
@@ -100,6 +120,12 @@ def config_describe(workspace_root: Path, *, key: str) -> dict[str, object]:
 
 
 def config_set(workspace_root: Path, *, key: str, value_text: str) -> dict[str, object]:
+    """Validate and atomically set a mutable project configuration value.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     context = load_project_context(workspace_root)
     paths = resolve_project_paths(workspace_root)
     value = parse_config_value_text(value_text)
@@ -154,6 +180,12 @@ def config_set(workspace_root: Path, *, key: str, value_text: str) -> dict[str, 
 
 
 def config_unset(workspace_root: Path, *, key: str) -> dict[str, object]:
+    """Remove a project configuration value when it is mutable.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     context = load_project_context(workspace_root)
     paths = resolve_project_paths(workspace_root)
     before: object = None
@@ -213,6 +245,11 @@ def config_unset(workspace_root: Path, *, key: str) -> dict[str, object]:
 
 
 def parse_config_value_text(value_text: str) -> object:
+    """Parse one TOML value expression, preserving non-TOML text as a string.
+
+    Effects:
+    pure
+    """
     stripped = value_text.strip()
     if not stripped:
         return ""

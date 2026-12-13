@@ -30,6 +30,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class TaskRunRecord:
+    """Immutable task run state and accumulated evidence.
+
+    Effects:
+    system-time
+    """
+
     run_id: str
     task_id: str
     run_type: RunType
@@ -70,6 +76,14 @@ class TaskRunRecord:
     workspace_snapshot_ref: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the run while preserving its identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["run_id"] == self.run_id
+        post[]: __return__["task_id"] == self.task_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -113,6 +127,14 @@ class TaskRunRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> TaskRunRecord:
+        """Parse a run record, normalizing its lifecycle values.
+
+        Effects:
+        system-time
+
+        post[]: __return__.run_id == data["run_id"]
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="run")
         result = _optional_string(data.get("result"))
         return cls(
@@ -176,6 +198,13 @@ class TaskRunRecord:
 
     @property
     def plan_ref(self) -> str | None:
+        """Return the canonical reference for the linked plan version.
+
+        Effects:
+        pure
+
+        post[]: (__return__ is None) == (self.based_on_plan_version is None)
+        """
         if self.based_on_plan_version is None:
             return None
         return _plan_id(self.based_on_plan_version)

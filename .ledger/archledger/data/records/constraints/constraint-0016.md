@@ -8,11 +8,11 @@ section: architecture_constraints
 order: 10
 category: technical
 impact:
-  Limits runtime to Python 3.10+ with three dependencies; no database or native
-  extensions.
+  Runtime stays independent of repository verification tools; dev and CI validate
+  contracts without changing runtime dependencies or user-only workflow gates.
 body_format: markdown
 kind: constraint
-version: 4
+version: 6
 ---
 
-Runtime dependencies are limited to `typer`, `click`, `PyYAML`, `tomli` (Python <3.11 only), and `ledgercore` (for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). This constraint supports installation in CI, containers, and other constrained environments while avoiding dependency conflicts with host projects. Taskledger manages task state without a database or native extensions; source-search functionality is outside the current product boundary.
+Runtime support remains Python 3.10+ with minimal Ledgercore-backed runtime dependencies. ContractLedger is repository-development tooling, supplied through the optional `dev` extra; production Taskledger modules do not import or depend on it. Public behavioral contracts live in Python docstrings and are checked with a package-scoped managed baseline. Intentional contract changes within an approved Taskledger task may synchronize this repository's baseline without a second human approval. CI runs scan, check, and baseline-diff commands without synchronizing. `Effects:` declarations are descriptive metadata, and CrossHair remains optional for pure, trusted targets only. Managed baseline synchronization does not change Taskledger's user-only plan approval gate.

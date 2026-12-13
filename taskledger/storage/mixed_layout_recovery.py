@@ -43,6 +43,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class MixedLayoutRecoveryPlan:
+    """Evidence and decisions for a proposed mixed-layout recovery.
+
+    Effects:
+    pure
+    """
+
     ledger_ref: str
     apply_safe: bool
     blockers: tuple[dict[str, object], ...]
@@ -71,6 +77,11 @@ class MixedLayoutRecoveryPlan:
 
     @property
     def proof_status(self) -> str:
+        """Summarize whether the proof permits applying this plan.
+
+        Effects:
+        pure
+        """
         return "proven" if self.apply_safe else "blocked"
 
     def _plan_payload(self) -> dict[str, object]:
@@ -134,12 +145,22 @@ class MixedLayoutRecoveryPlan:
 
     @property
     def plan_id(self) -> str:
+        """Hash the normalized recovery plan for review binding.
+
+        Effects:
+        pure
+        """
         encoded = json.dumps(
             self._plan_payload(), sort_keys=True, separators=(",", ":")
         )
         return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the plan with its deterministic review identifier.
+
+        Effects:
+        pure
+        """
         return {**self._plan_payload(), "plan_id": self.plan_id}
 
 
@@ -1192,7 +1213,12 @@ def plan_mixed_layout_recovery(
     active_task: str | None = None,
     active_task_rebind_uuid: str | None = None,
 ) -> MixedLayoutRecoveryPlan:
-    """Prove whether an unjournaled mixed ledger can be renamed without collisions."""
+    """Prove whether a mixed ledger can be reconciled without identity collisions.
+
+    Effects:
+    filesystem-read
+    filesystem-read
+    """
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.task_directory_migration import (
         _JOURNAL_NAME,

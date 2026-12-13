@@ -77,6 +77,15 @@ def start_command(
         typer.Option("--session-id", help="Session identifier."),
     ] = None,
 ) -> None:
+    """Start planning for the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         if task_arg:
@@ -115,6 +124,14 @@ def propose_command(
     from_file: Annotated[Path | None, typer.Option("--file")] = None,
     criterion: Annotated[list[str] | None, typer.Option("--criterion")] = None,
 ) -> None:
+    """Propose a plan body and acceptance criteria for the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -149,6 +166,12 @@ def draft_command(
     task_ref: TaskOption = None,
     ask_questions: Annotated[bool, typer.Option("--ask-questions")] = False,
 ) -> None:
+    """Render planning guidance and the next drafting action.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -185,6 +208,13 @@ def template_command(
         ),
     ] = False,
 ) -> None:
+    """Generate and optionally write a plan template.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -222,6 +252,14 @@ def regenerate_command(
         typer.Option("--allow-open-questions"),
     ] = False,
 ) -> None:
+    """Regenerate a proposed plan from recorded answers.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         if not from_answers:
@@ -268,6 +306,15 @@ def upsert_command(
         typer.Option("--auto-revise"),
     ] = False,
 ) -> None:
+    """Create or update a plan proposal for the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -320,6 +367,14 @@ def materialize_todos_command(
     task_ref: TaskOption = None,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
 ) -> None:
+    """Materialize todos from a selected plan version.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -344,6 +399,12 @@ def show_command(
     task_ref: TaskOption = None,
     version: Annotated[int | None, typer.Option("--version")] = None,
 ) -> None:
+    """Show a selected plan version.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -373,6 +434,13 @@ def review_command(
         bool, typer.Option("--include-questions/--no-include-questions")
     ] = True,
 ) -> None:
+    """Render a plan review and optionally write it to a file.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -405,6 +473,12 @@ def list_command(
     ctx: typer.Context,
     task_ref: TaskOption = None,
 ) -> None:
+    """List plan versions for the selected task.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -429,6 +503,13 @@ def export_command(
     overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
     to_stdout: Annotated[bool, typer.Option("--stdout")] = False,
 ) -> None:
+    """Export an editable plan to stdout or a selected file.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         if output is not None and to_stdout:
@@ -481,6 +562,12 @@ def diff_command(
     from_version: Annotated[int, typer.Option("--from")] = 1,
     to_version: Annotated[int, typer.Option("--to")] = 1,
 ) -> None:
+    """Show the difference between two plan versions.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -502,6 +589,12 @@ def lint_command(
     version: Annotated[int | None, typer.Option("--version")] = None,
     strict: Annotated[bool, typer.Option("--strict")] = False,
 ) -> None:
+    """Lint a selected plan version and report validation status.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -551,6 +644,15 @@ def accept_command(
     allow_lint_errors: Annotated[bool, typer.Option("--allow-lint-errors")] = False,
     reason: Annotated[str | None, typer.Option("--reason")] = None,
 ) -> None:
+    """Accept a plan version using recorded actor and approval metadata.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -587,6 +689,14 @@ def reject_command(
     task_ref: TaskOption = None,
     reason: Annotated[str | None, typer.Option("--reason")] = None,
 ) -> None:
+    """Reject the current plan proposal.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -601,6 +711,15 @@ def revise_command(
     ctx: typer.Context,
     task_ref: TaskOption = None,
 ) -> None:
+    """Restart planning to revise the current proposal.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -642,6 +761,15 @@ def amend_command(
     ] = None,
     reason: Annotated[str, typer.Option("--reason")] = "",
 ) -> None:
+    """Apply a structured amendment to the current plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = resolve_cli_task(state.cwd, task_ref)
@@ -679,6 +807,14 @@ def plan_command_command(
     allow_failure: Annotated[bool, typer.Option("--allow-failure")] = False,
     task_ref: TaskOption = None,
 ) -> None:
+    """Execute and record a planning command.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     argv = tuple(ctx.args)
     payload = invoke(
@@ -709,6 +845,14 @@ def plan_guidance_command(
     task_ref: TaskOption = None,
     format_name: Annotated[str, typer.Option("--format")] = "markdown",
 ) -> None:
+    """Show planning guidance and record that it was viewed.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         normalized_format = format_name.strip().lower()
@@ -738,6 +882,12 @@ def check_command(
     from_file: Annotated[Path | None, typer.Option("--file")] = None,
     strict: Annotated[bool, typer.Option("--strict")] = False,
 ) -> None:
+    """Check a plan input document against the current schema.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     task_id: str | None = None
     try:
@@ -766,6 +916,11 @@ def check_command(
 def schema_command(
     ctx: typer.Context,
 ) -> None:
+    """Show the plan input schema.
+
+    Effects:
+    process-io
+    """
     schema_text = plan_input_schema_text()
     payload = {
         "kind": "plan_input_schema",
@@ -775,6 +930,11 @@ def schema_command(
 
 
 def register_plan_commands(app: typer.Typer) -> None:
+    """Register planning command handlers.
+
+    Effects:
+    process-state
+    """
     command_context_settings = {
         "allow_extra_args": True,
         "ignore_unknown_options": True,
@@ -851,6 +1011,11 @@ def _read_plan_text_input(
 
 
 def render_plan_input_check(payload: dict[str, object]) -> str:
+    """Render plan input check results as plain text.
+
+    Effects:
+    pure
+    """
     summary = payload.get("summary", {})
     errors = int(summary.get("errors", 0)) if isinstance(summary, dict) else 0
     warnings = int(summary.get("warnings", 0)) if isinstance(summary, dict) else 0

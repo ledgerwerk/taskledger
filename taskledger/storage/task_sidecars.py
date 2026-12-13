@@ -42,6 +42,11 @@ from taskledger.timeutils import utc_now_iso
 
 
 def load_todos(workspace_root: Path, task_id: str) -> TodoCollection:
+    """Load a task's todos from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     return load_todos_from_paths(paths, task_id)
 
@@ -49,6 +54,11 @@ def load_todos(workspace_root: Path, task_id: str) -> TodoCollection:
 def load_todos_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> TodoCollection:
+    """Load a task's todos from resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_todos_dir(paths, task_id)
     records = sorted(
         [_load_record(p, TaskTodo.from_dict) for p in directory.glob("todo-*.md")],
@@ -58,6 +68,13 @@ def load_todos_from_paths(
 
 
 def save_todos(workspace_root: Path, collection: TodoCollection) -> TodoCollection:
+    """Persist a task's todo collection and update derived summaries.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     paths = require_taskledger_layout(workspace_root)
     _ensure_task_bundle(paths, collection.task_id)
     directory = task_todos_dir(paths, collection.task_id)
@@ -98,6 +115,11 @@ def save_todos(workspace_root: Path, collection: TodoCollection) -> TodoCollecti
 
 
 def load_links(workspace_root: Path, task_id: str) -> LinkCollection:
+    """Load a task's file links from its canonical sidecar directory.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     directory = task_links_dir(paths, task_id)
     records = sorted(
@@ -108,6 +130,13 @@ def load_links(workspace_root: Path, task_id: str) -> LinkCollection:
 
 
 def save_links(workspace_root: Path, collection: LinkCollection) -> LinkCollection:
+    """Persist a task's file-link collection.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     paths = require_taskledger_layout(workspace_root)
     _ensure_task_bundle(paths, collection.task_id)
     directory = task_links_dir(paths, collection.task_id)
@@ -138,6 +167,11 @@ def save_links(workspace_root: Path, collection: LinkCollection) -> LinkCollecti
 
 
 def load_requirements(workspace_root: Path, task_id: str) -> RequirementCollection:
+    """Load a task's dependency requirements from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     return load_requirements_from_paths(
         resolve_taskledger_paths(workspace_root), task_id
     )
@@ -146,6 +180,11 @@ def load_requirements(workspace_root: Path, task_id: str) -> RequirementCollecti
 def load_requirements_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> RequirementCollection:
+    """Load and resolve requirement identities from storage paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_requirements_dir(paths, task_id)
     records = sorted(
         [
@@ -204,6 +243,13 @@ def load_requirements_from_paths(
 def save_requirements(
     workspace_root: Path, collection: RequirementCollection
 ) -> RequirementCollection:
+    """Persist a task's requirements through the workspace boundary.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     return save_requirements_from_paths(
         require_mutable_taskledger_layout(workspace_root), collection
     )
@@ -212,6 +258,13 @@ def save_requirements(
 def save_requirements_from_paths(
     paths: TaskledgerStoragePaths, collection: RequirementCollection
 ) -> RequirementCollection:
+    """Persist requirement records and replace stale files.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     _ensure_task_bundle(paths, collection.task_id)
     directory = task_requirements_dir(paths, collection.task_id)
     directory.mkdir(parents=True, exist_ok=True)

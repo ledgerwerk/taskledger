@@ -65,6 +65,12 @@ MigrationSourceKind = Literal[
 
 @dataclass(frozen=True, slots=True)
 class MigrationIssue:
+    """One blocker, warning, or informational migration finding.
+
+    Effects:
+    pure
+    """
+
     severity: Literal["blocker", "warning", "info"]
     code: str
     message: str
@@ -72,6 +78,11 @@ class MigrationIssue:
     details: Mapping[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable migration issue fields.
+
+        Effects:
+        pure
+        """
         return {
             "severity": self.severity,
             "code": self.code,
@@ -83,6 +94,12 @@ class MigrationIssue:
 
 @dataclass(frozen=True, slots=True)
 class MigrationCopyItem:
+    """One source-to-destination action in a migration plan.
+
+    Effects:
+    pure
+    """
+
     source: Path
     destination: Path
     category: str
@@ -91,6 +108,11 @@ class MigrationCopyItem:
     required: bool = True
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize paths, action, and verification policy.
+
+        Effects:
+        pure
+        """
         return {
             "source": str(self.source),
             "destination": str(self.destination),
@@ -103,6 +125,12 @@ class MigrationCopyItem:
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerMigrationInspection:
+    """Read-only inspection results and plan for a storage migration.
+
+    Effects:
+    pure
+    """
+
     project_root: Path
     project_uuid: str | None
     source_kind: MigrationSourceKind
@@ -139,19 +167,35 @@ class TaskledgerMigrationInspection:
 
     @property
     def blockers(self) -> tuple[str, ...]:
+        """Return blocker messages in inspection order.
+
+        Effects:
+        pure
+        """
         return tuple(
             issue.message for issue in self.issues if issue.severity == "blocker"
         )
 
     @property
     def warnings(self) -> tuple[str, ...]:
+        """Return warning messages in inspection order.
+
+        Effects:
+        pure
+        """
         return tuple(
             issue.message for issue in self.issues if issue.severity == "warning"
         )
 
     @property
     def items(self) -> tuple[MigrationCopyItem, ...]:
-        """Compatibility alias for the former migration plan item list."""
+        """Return migration copy items through the compatibility alias.
+
+        This preserves access to the former migration plan item list.
+
+        Effects:
+        pure
+        """
         return self.copy_items
 
     def _build_commands(self) -> dict[str, object]:
@@ -227,6 +271,11 @@ class TaskledgerMigrationInspection:
         }
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the inspection and its current source fingerprint.
+
+        Effects:
+        filesystem-read
+        """
         blockers = [
             issue.to_dict() for issue in self.issues if issue.severity == "blocker"
         ]

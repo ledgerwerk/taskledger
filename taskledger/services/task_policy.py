@@ -10,10 +10,20 @@ from taskledger.errors import LaunchError, make_launch_error
 
 
 def cli_error(message: str, exit_code: int) -> LaunchError:
+    """Construct the policy error using the public exception taxonomy.
+
+    Effects:
+    pure
+    """
     return make_launch_error(message, exit_code)
 
 
 def enforce_decision(decision: Decision) -> None:
+    """Raise the error represented by a denied policy decision.
+
+    Effects:
+    pure
+    """
     if decision.ok:
         return
     error = cli_error(decision.reason, decision.exit_code)
@@ -28,6 +38,11 @@ def enforce_decision(decision: Decision) -> None:
 
 
 def ensure_not_archived(task: TaskRecord, *, operation: str) -> None:
+    """Reject operations on archived tasks with a lifecycle error.
+
+    Effects:
+    pure
+    """
     if not is_archived_task(task):
         return
     raise cli_error(

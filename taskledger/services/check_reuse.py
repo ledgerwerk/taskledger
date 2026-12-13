@@ -18,6 +18,12 @@ from taskledger.storage.task_store import list_checks, resolve_run
 
 @dataclass(frozen=True, slots=True)
 class CheckReuseEvaluation:
+    """Result and provenance for implementation-check reuse eligibility.
+
+    Effects:
+    pure
+    """
+
     eligible: bool
     reason_code: str
     message: str
@@ -28,6 +34,11 @@ class CheckReuseEvaluation:
     current_workspace_match: bool
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable reuse eligibility and provenance fields.
+
+        Effects:
+        pure
+        """
         return {
             "eligible": self.eligible,
             "reason_code": self.reason_code,
@@ -122,7 +133,12 @@ def evaluate_implementation_check_reuse(
     *,
     current_state: WorkspaceContentSnapshot | None = None,
 ) -> CheckReuseEvaluation:
-    """Evaluate whether an implementation check can be cited as evidence."""
+    """Evaluate whether an implementation check matches the validation baseline.
+
+    Effects:
+    filesystem-read
+    process_exec
+    """
     if check.status != "passed" or check.exit_code != 0:
         return _evaluation(
             check,
@@ -209,7 +225,12 @@ def reusable_implementation_checks(
     *,
     current_state: WorkspaceContentSnapshot | None = None,
 ) -> list[CheckReuseEvaluation]:
-    """Evaluate all implementation checks for a validation run."""
+    """Evaluate implementation checks for a validation run.
+
+    Effects:
+    filesystem-read
+    process_exec
+    """
     return [
         evaluate_implementation_check_reuse(
             workspace_root,
@@ -227,7 +248,11 @@ def plan_command_matches_check(
     plan_command: str,
     check: ImplementationCheckRecord,
 ) -> bool:
-    """Match a root-scoped plan command to a check without fuzzy equivalence."""
+    """Match a root-scoped plan command to a check without fuzzy equivalence.
+
+    Effects:
+    filesystem-read
+    """
     try:
         plan_argv = tuple(shlex.split(plan_command))
     except ValueError:

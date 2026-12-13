@@ -24,7 +24,11 @@ from taskledger.storage.migration_quiescence import require_no_active_taskledger
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerMigrationContext:
-    """Context passed to Taskledger migration hooks."""
+    """Context passed to Taskledger migration hooks.
+
+    Effects:
+    pure
+    """
 
     workspace_root: Path
     migration_id: str
@@ -52,6 +56,9 @@ def validate_staged_domain_state(
 
     Raises:
         LaunchError: If staged state is invalid.
+
+    Effects:
+    filesystem-read
     """
     if ctx.stage_path is None:
         return
@@ -101,6 +108,9 @@ def validate_activated_domain_state(
 
     Raises:
         LaunchError: If activated state is invalid.
+
+    Effects:
+    filesystem-read
     """
     # Verify destination exists and is accessible
     if not ctx.destination_path.exists():
@@ -132,11 +142,15 @@ def finalize_migration(
 ) -> None:
     """Rebuild disposable indexes in the cache mount.
 
-    This is called after config-switch verification and before committed.
-    It must only modify cache/index data, not authoritative data.
+    This runs after config-switch verification and before commit. It modifies
+    only cache/index data, not authoritative data.
 
     Raises:
         LaunchError: If index rebuild fails.
+
+    Effects:
+    filesystem-read
+    filesystem-write
     """
     try:
         from taskledger.services.task_repair import reindex
@@ -169,10 +183,10 @@ def _verify_no_symlinks(path: Path) -> None:
 def create_taskledger_hooks(
     workspace_root: Path,
 ) -> StorageMigrationHooks:
-    """Create StorageMigrationHooks with Taskledger-specific callbacks.
+    """Create Ledgercore hooks with Taskledger validation and finalization.
 
-    Returns a Ledgercore StorageMigrationHooks instance configured
-    with Taskledger's domain validation and finalization hooks.
+    Effects:
+    pure
     """
 
     def _quiescence() -> None:

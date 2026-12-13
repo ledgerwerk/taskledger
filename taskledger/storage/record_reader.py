@@ -22,6 +22,11 @@ def load_markdown_record(
         [Path], tuple[dict[str, object], str]
     ] = read_markdown_front_matter,
 ) -> T:
+    """Read a Markdown record and decode its schema-compatible metadata.
+
+    Effects:
+    filesystem-read
+    """
     metadata, body = front_matter_reader(path)
     metadata["body"] = normalize_front_matter_newlines(body).rstrip("\n")
     metadata = ensure_schema_compat(metadata)
@@ -29,6 +34,11 @@ def load_markdown_record(
 
 
 def ensure_schema_compat(record: dict[str, object]) -> dict[str, object]:
+    """Reject unsupported record schemas and preserve compatible fields.
+
+    Effects:
+    pure
+    """
     version = record.get("schema_version", 1)
     if cast(int, version) > TASKLEDGER_SCHEMA_VERSION:
         raise LaunchError(

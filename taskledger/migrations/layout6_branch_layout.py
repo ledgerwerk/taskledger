@@ -20,6 +20,12 @@ _LAYOUT6_REF_PATTERN = re.compile(r"^[a-zA-Z0-9._-]{1,80}$")
 
 @dataclass(frozen=True, slots=True)
 class Layout6BranchState:
+    """Validated branch-scoped layout-6 selection state.
+
+    Effects:
+    pure
+    """
+
     ref: str = "main"
     parent_ref: str | None = None
     branch_guard: str = "off"
@@ -27,6 +33,12 @@ class Layout6BranchState:
 
 @dataclass(frozen=True, slots=True)
 class Layout6Namespace:
+    """Resolve deterministic legacy paths for one layout-6 ref.
+
+    Effects:
+    pure
+    """
+
     ref: str
     data_dir: Path
     logs_dir: Path
@@ -35,55 +47,121 @@ class Layout6Namespace:
 
     @property
     def tasks_dir(self) -> Path:
+        """Return the tasks directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.data_dir / "tasks"
 
     @property
     def introductions_dir(self) -> Path:
+        """Return the introductions directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.data_dir / "intros"
 
     @property
     def releases_dir(self) -> Path:
+        """Return the releases directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.data_dir / "releases"
 
     @property
     def tombstones_dir(self) -> Path:
+        """Return the tombstones directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.data_dir / "tombstones"
 
     @property
     def events_dir(self) -> Path:
+        """Return the events directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.logs_dir / "events"
 
     @property
     def agent_logs_dir(self) -> Path:
+        """Return the agent-log directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.logs_dir / "agent-logs"
 
     @property
     def locks_dir(self) -> Path:
+        """Return the lock directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.runtime_dir / "locks"
 
     @property
     def active_task_path(self) -> Path:
+        """Return the active-task pointer path for this namespace.
+
+        Effects:
+        pure
+        """
         return self.runtime_dir / "active-task.yaml"
 
     @property
     def workspace_snapshots_dir(self) -> Path:
+        """Return the workspace-snapshot directory for this namespace.
+
+        Effects:
+        pure
+        """
         return self.runtime_dir / "workspace-snapshots"
 
     @property
     def repo_registry_path(self) -> Path:
+        """Return the repository registry path for this namespace.
+
+        Effects:
+        pure
+        """
         return self.data_dir / "repos.json"
 
 
 @dataclass(frozen=True, slots=True)
 class Layout6Source:
+    """Discovered legacy namespaces and their selected reference.
+
+    Effects:
+    pure
+    """
+
     selected_ref: str
     namespaces: tuple[Layout6Namespace, ...]
 
     @property
     def refs(self) -> tuple[str, ...]:
+        """Return namespace refs in their stored deterministic order.
+
+        Effects:
+        pure
+        """
         return tuple(namespace.ref for namespace in self.namespaces)
 
     def namespace(self, ref: str) -> Layout6Namespace:
+        """Return the namespace with the requested ref.
+
+        Effects:
+        pure
+        """
         for namespace in self.namespaces:
             if namespace.ref == ref:
                 return namespace
@@ -91,6 +169,11 @@ class Layout6Source:
 
 
 def validate_layout6_ref(value: str) -> str:
+    """Validate a layout-6 reference against its safe path format.
+
+    Effects:
+    pure
+    """
     if not value or not _LAYOUT6_REF_PATTERN.fullmatch(value) or ".." in value:
         raise LaunchError(
             f"TASKLEDGER_LAYOUT6_STATE_INVALID: Invalid layout-6 ledger ref {value!r}.",
@@ -102,6 +185,11 @@ def validate_layout6_ref(value: str) -> str:
 
 
 def read_layout6_branch_state(data_root: Path) -> Layout6BranchState:
+    """Read and validate the layout-6 branch state file.
+
+    Effects:
+    filesystem-read
+    """
     path = _checked_path(data_root, "state.toml")
     if not path.exists():
         return Layout6BranchState()
@@ -215,7 +303,11 @@ def discover_layout6_source(
     indexes_root: Path,
     runtime_root: Path,
 ) -> Layout6Source:
-    """Discover layout-6 namespaces without creating or changing any paths."""
+    """Discover layout-6 namespaces without creating or changing any paths.
+
+    Effects:
+    filesystem-read
+    """
     selected_ref = read_layout6_branch_state(data_root).ref
     refs = {selected_ref}
     refs.update(_refs_from_mount(data_root, "ledgers"))
@@ -243,6 +335,11 @@ if TYPE_CHECKING:
 def discover_layout6_source_for_context(
     context: TaskledgerProjectContext,
 ) -> Layout6Source:
+    """Discover legacy namespaces from an already loaded project context.
+
+    Effects:
+    filesystem-read
+    """
     paths = context.paths
     return discover_layout6_source(
         paths.data_root,
@@ -256,6 +353,11 @@ def taskledger_paths_for_layout6_namespace(
     context: TaskledgerProjectContext,
     namespace: Layout6Namespace,
 ) -> TaskledgerStoragePaths:
+    """Build storage paths for one discovered layout-6 namespace.
+
+    Effects:
+    pure
+    """
     from taskledger.storage.paths import TaskledgerStoragePaths
 
     paths = context.paths
@@ -288,5 +390,10 @@ def taskledger_paths_for_layout6_namespace(
 def taskledger_paths_for_layout6_ref(
     context: TaskledgerProjectContext, ref: str
 ) -> TaskledgerStoragePaths:
+    """Resolve storage paths for a layout-6 ref in the loaded context.
+
+    Effects:
+    filesystem-read
+    """
     source = discover_layout6_source_for_context(context)
     return taskledger_paths_for_layout6_namespace(context, source.namespace(ref))

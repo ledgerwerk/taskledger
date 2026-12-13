@@ -81,7 +81,11 @@ def _windows_pid_checker(pid: int) -> str:
 
 
 def default_pid_checker(pid: int) -> str:
-    """Probe a local PID without interrupting the current process on Windows."""
+    """Probe a local PID without interrupting the process on Windows.
+
+    Effects:
+    process-identity
+    """
 
     if platform.system() == "Windows":
         return _windows_pid_checker(pid)
@@ -93,6 +97,8 @@ def current_host_name() -> str:
 
     Returns the short hostname (before the first dot). Tests can monkeypatch
     this to simulate different hosts.
+    Effects:
+    process-identity
     """
 
     raw = socket.gethostname() or platform.node() or ""
@@ -142,7 +148,11 @@ def lock_owned_by_current_execution(
     current_harness: HarnessRef | None = None,
     current_host: str | None = None,
 ) -> bool:
-    """Return whether strong identity evidence ties the lock to this execution."""
+    """Return whether strong identity evidence ties a lock to this execution.
+
+    Effects:
+    process-identity
+    """
     holder = lock.holder
     holder_harness_name = (
         lock.harness.name
@@ -228,6 +238,10 @@ class LockDiagnostics:
     Storage-layer ``lock_status()`` answers "is the lock file present and
     unexpired?". This answers "given the current host/actor, what should the
     agent do next?".
+
+
+    Effects:
+    pure
     """
 
     active: bool
@@ -244,6 +258,11 @@ class LockDiagnostics:
     remediation: tuple[str, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the lock diagnostic fields.
+
+        Effects:
+        pure
+        """
         return asdict(self)
 
 
@@ -392,6 +411,9 @@ def diagnose_lock(
     current_host:
         Override for the local hostname. Defaults to
         :func:`current_host_name`. Tests inject to simulate remote holders.
+    Effects:
+    process-identity
+    system-time
     """
 
     host = current_host or current_host_name()
@@ -606,7 +628,11 @@ def diagnose_lock(
 
 
 def diagnostics_from_payload(payload: dict[str, Any]) -> LockDiagnostics | None:
-    """Reconstruct diagnostics from a JSON payload (best effort)."""
+    """Reconstruct lock diagnostics from an optional JSON payload.
+
+    Effects:
+    pure
+    """
 
     raw = payload.get("diagnostics")
     if not isinstance(raw, dict):

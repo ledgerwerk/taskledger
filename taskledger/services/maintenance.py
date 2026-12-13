@@ -26,7 +26,19 @@ from taskledger.timeutils import utc_now_iso
 
 
 class SerializableRecord(Protocol):
-    def to_dict(self) -> dict[str, object]: ...
+    """Protocol for records that can be serialized into audit payloads.
+
+    Effects:
+    pure
+    """
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize the record's public fields.
+
+        Effects:
+        pure
+        """
+        ...
 
 
 logger = logging.getLogger(__name__)
@@ -43,6 +55,12 @@ _DURATION_RE = re.compile(r"^(?P<amount>\d+)(?P<unit>[dhm])$")
 
 @dataclass(frozen=True, slots=True)
 class GCCandidate:
+    """Reviewed candidate and safety metadata for garbage collection.
+
+    Effects:
+    pure
+    """
+
     path: Path
     safety_root: Path
     scope: CandidateScope
@@ -56,6 +74,11 @@ class GCCandidate:
     allowed_name_prefix: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize candidate details for a dry-run or audit report.
+
+        Effects:
+        pure
+        """
         return {
             "path": str(self.path),
             "scope": self.scope,
@@ -531,6 +554,15 @@ def garbage_collect(
     apply: bool = False,
     reason: str = "",
 ) -> dict[str, object]:
+    """Plan or apply bounded garbage collection for selected ledger data.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-random
+    system-time
+    """
     if scope not in {"all", "runtime", "artifacts", "cache"}:
         raise LaunchError(f"Unsupported garbage-collection scope: {scope}")
     if task_id is not None and not _valid_task_id(task_id):

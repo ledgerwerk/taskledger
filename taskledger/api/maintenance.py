@@ -16,7 +16,12 @@ def garbage_collect(
     apply: bool = False,
     reason: str = "",
 ) -> dict[str, object]:
-    """Inspect or explicitly collect eligible maintenance files."""
+    """Inspect eligible maintenance files or collect them when explicitly applied.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     return _garbage_collect(
         resolve_taskledger_paths(workspace_root),
         scope=scope,

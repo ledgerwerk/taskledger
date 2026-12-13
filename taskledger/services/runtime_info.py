@@ -21,7 +21,11 @@ from taskledger.ledgercore_adapter.runtime import (
 
 @dataclass(frozen=True, slots=True)
 class RuntimeInfo:
-    """Snapshot of the running Taskledger runtime environment."""
+    """Snapshot of the running Taskledger runtime environment.
+
+    Effects:
+    pure
+    """
 
     taskledger_version: str
     taskledger_commit: str | None
@@ -42,6 +46,11 @@ class RuntimeInfo:
     available_migrate_commands: tuple[str, ...]
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize runtime provenance and migration command metadata.
+
+        Effects:
+        pure
+        """
         return {
             "kind": "taskledger_runtime",
             "taskledger_version": self.taskledger_version,
@@ -64,6 +73,11 @@ class RuntimeInfo:
         }
 
     def human_summary(self) -> str:
+        """Render a concise human-readable runtime report.
+
+        Effects:
+        pure
+        """
         lines = [
             "TASKLEDGER RUNTIME",
             "",
@@ -111,7 +125,12 @@ def _resolve_commit(version: str) -> str | None:
 
 
 def collect_runtime_info() -> RuntimeInfo:
-    """Collect runtime provenance without importing CLI command modules."""
+    """Collect runtime provenance without importing CLI command modules.
+
+    Effects:
+    filesystem-read
+    process-identity
+    """
     import taskledger
 
     version = taskledger.__version__

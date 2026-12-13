@@ -17,6 +17,12 @@ _IS_WINDOWS = platform.system() == "Windows"
 
 
 class CommandResult(NamedTuple):
+    """Captured result fields from a child process invocation.
+
+    Effects:
+    pure
+    """
+
     returncode: int
     stdout: str
     stderr: str
@@ -24,6 +30,12 @@ class CommandResult(NamedTuple):
 
 @dataclass(frozen=True, slots=True)
 class ManagedCommandEnvironment:
+    """Resolved environment settings for a managed command.
+
+    Effects:
+    pure
+    """
+
     env: dict[str, str]
     source: str
     virtualenv: Path | None
@@ -87,6 +99,12 @@ def build_managed_command_environment(
     command_cwd: Path,
     environ: Mapping[str, str] | None = None,
 ) -> ManagedCommandEnvironment:
+    """Build a child environment using inherited or workspace virtualenv settings.
+
+    Effects:
+    environment-read
+    filesystem-read
+    """
     source_env = os.environ if environ is None else environ
     child_env = dict(source_env)
     active_raw = child_env.get("VIRTUAL_ENV")
@@ -135,7 +153,11 @@ def run_command(
     cwd: Path,
     env: Mapping[str, str] | None = None,
 ) -> CommandResult:
-    """Run a non-interactive evidence command with optional child environment."""
+    """Run a non-interactive evidence command with an optional child environment.
+
+    Effects:
+    process_exec
+    """
     kwargs: dict[str, object] = {
         "cwd": cwd,
         "stdin": subprocess.DEVNULL,
@@ -167,6 +189,13 @@ def run_managed_command(
     cwd: Path,
     workspace_root: Path,
 ) -> CommandResult:
+    """Resolve a managed environment and execute a command in the workspace.
+
+    Effects:
+    environment-read
+    filesystem-read
+    process_exec
+    """
     resolved = build_managed_command_environment(
         workspace_root=workspace_root,
         command_cwd=cwd,
@@ -188,6 +217,12 @@ def _command_output(
 
 @dataclass(frozen=True, slots=True)
 class ArtifactWriteResult:
+    """Summary of a command-output artifact written to task storage.
+
+    Effects:
+    pure
+    """
+
     ref: str
     original_bytes: int
     stored_bytes: int

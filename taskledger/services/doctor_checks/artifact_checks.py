@@ -8,20 +8,48 @@ from typing import Protocol, cast
 
 
 class ArtifactPaths(Protocol):
-    @property
-    def tasks_dir(self) -> Path: ...
+    """Filesystem roots required by oversized-artifact inspection.
+
+    Effects:
+    pure
+    """
 
     @property
-    def events_dir(self) -> Path: ...
+    def tasks_dir(self) -> Path:
+        """Return the canonical task bundle root.
+
+        Effects:
+        pure
+        """
+        ...
 
     @property
-    def project_dir(self) -> Path: ...
+    def events_dir(self) -> Path:
+        """Return the event and agent-log storage root.
+
+        Effects:
+        pure
+        """
+        ...
+
+    @property
+    def project_dir(self) -> Path:
+        """Return the project root used for diagnostic paths.
+
+        Effects:
+        pure
+        """
+        ...
 
 
 def find_oversized_artifacts(
     paths: ArtifactPaths, *, max_bytes: int
 ) -> list[dict[str, object]]:
-    """Return metadata-only diagnostics for files under artifact roots."""
+    """Find oversized artifacts and return path and ownership metadata.
+
+    Effects:
+    filesystem-read
+    """
     violations: list[dict[str, object]] = []
     task_root = paths.tasks_dir
     agent_root = paths.events_dir.parent / "agent-logs" / "artifacts"

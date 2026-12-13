@@ -16,10 +16,20 @@ from taskledger.storage.workspace_paths import resolve_taskledger_paths
 
 
 def agent_logs_dir(paths: TaskledgerStoragePaths) -> Path:
+    """Return the workspace's agent-log directory path.
+
+    Effects:
+    pure
+    """
     return paths.events_dir.parent / "agent-logs"
 
 
 def agent_log_artifacts_dir(paths: TaskledgerStoragePaths) -> Path:
+    """Return the directory used for agent command artifacts.
+
+    Effects:
+    pure
+    """
     return agent_logs_dir(paths) / "artifacts"
 
 
@@ -27,6 +37,12 @@ def append_agent_command_log(
     workspace_root: Path,
     record: AgentCommandLogRecord,
 ) -> Path:
+    """Append a command log and prepare its artifact directory.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     logs_dir = agent_logs_dir(paths)
     logs_dir.mkdir(parents=True, exist_ok=True)
@@ -48,6 +64,11 @@ def load_agent_command_logs(
     limit: int | None = None,
     strict_duplicates: bool = False,
 ) -> list[AgentCommandLogRecord]:
+    """Load and optionally filter command logs from a workspace.
+
+    Effects:
+    filesystem-read
+    """
     if limit is not None and limit <= 0:
         return []
     paths = resolve_taskledger_paths(workspace_root)
@@ -100,7 +121,11 @@ def detect_duplicate_log_ids(
     *,
     task_id: str | None = None,
 ) -> list[str]:
-    """Return log IDs that appear more than once for the given task."""
+    """Return log IDs that appear more than once for the given task.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     logs_dir = agent_logs_dir(paths)
     if not logs_dir.exists():
@@ -138,6 +163,12 @@ def write_agent_command_artifact(
     suffix: str,
     content: str,
 ) -> str:
+    """Write a bounded command artifact and return its project-relative path.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     artifacts_dir = agent_log_artifacts_dir(paths)
     artifacts_dir.mkdir(parents=True, exist_ok=True)

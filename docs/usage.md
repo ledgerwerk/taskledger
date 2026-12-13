@@ -7,6 +7,21 @@ python -m pip install -e .
 python -m pip install -e ".[dev]"
 ```
 
+## Contract verification
+
+ContractLedger is a development-only tool. It reads behavioral contracts from Python docstrings; `Effects:` declarations describe behavior and are not inferred or enforced. The Taskledger runtime does not depend on or import ContractLedger.
+
+The repository config scopes public-contract checks to `taskledger/` and uses managed baseline mode. After an intentional contract change, run the focused tests and:
+
+```bash
+contractledger scan --json
+contractledger baseline sync --json
+contractledger check --json
+contractledger baseline diff --json
+```
+
+CI is read-only and runs `scan`, `check`, and `baseline diff`; it never runs `baseline sync`. Managed baseline synchronization is covered by the approved Taskledger change and does not authorize an agent to accept a Taskledger plan. Plan approval remains user-only.
+
 ## Shell completion
 
 After installing `taskledger`, install completion for the current shell:

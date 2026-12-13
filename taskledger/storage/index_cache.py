@@ -23,7 +23,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class IndexCacheRecoveryResult:
-    """Describe local cache maintenance performed before a mutation."""
+    """Describe local cache maintenance performed before a mutation.
+
+    Effects:
+    pure
+    """
 
     action: Literal["initialized", "rebuilt", "quarantined_rebuilt"]
     cache_root: Path
@@ -31,6 +35,11 @@ class IndexCacheRecoveryResult:
     counts: dict[str, int]
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable cache recovery result fields.
+
+        Effects:
+        pure
+        """
         return {
             "action": self.action,
             "cache_path": str(self.cache_root),
@@ -98,7 +107,11 @@ def _expected_index_files_missing(context: TaskledgerProjectContext) -> bool:
 def has_recoverable_unbound_indexes_cache(
     context: TaskledgerProjectContext,
 ) -> bool:
-    """Return whether an unbound non-empty cache meets automatic recovery gates."""
+    """Return whether an unbound non-empty cache meets automatic recovery gates.
+
+    Effects:
+    filesystem-read
+    """
     if not _safe_recovery_candidate(context):
         return False
     if context.layout is None:
@@ -158,8 +171,14 @@ def ensure_indexes_cache_for_mutation(
 ) -> IndexCacheRecoveryResult | None:
     """Prepare the disposable indexes mount before writing derived state.
 
-    This helper is intentionally narrow: it only handles a canonical schema-3
-    cache mount after persistent config/data storage has validated successfully.
+    This helper only handles a canonical schema-3 cache mount after persistent
+    config and data storage have validated successfully.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    system-random
     """
     if not _safe_recovery_candidate(context):
         return None

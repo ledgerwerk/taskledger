@@ -28,6 +28,12 @@ from taskledger.storage.task_store import (
 
 @dataclass(slots=True, frozen=True)
 class TreeOptions:
+    """Select task-tree scope, detail level, and rendering mode.
+
+    Effects:
+    pure
+    """
+
     task_ref: str | None = None
     details: bool = False
     plain: bool = False
@@ -40,6 +46,12 @@ class TreeOptions:
 
 
 def build_tree(workspace_root: Path, options: TreeOptions) -> dict[str, Any]:
+    """Build a project or task-subtree payload from stored records.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     context = load_project_context(workspace_root)
     active_state = load_active_task_state(workspace_root)
     active_task_id = active_state.task_id if active_state else None
@@ -283,6 +295,11 @@ _ASCII = {"mid": "+- ", "last": "`- ", "pipe": "|  ", "space": "   "}
 
 
 def render_tree_text(payload: dict[str, Any], *, plain: bool = False) -> str:
+    """Render a tree payload as Unicode or plain ASCII text.
+
+    Effects:
+    pure
+    """
     glyphs = _ASCII if plain else _UNICODE
     lines: list[str] = ["TASKLEDGER TREE", str(payload["workspace_root"])]
     active = payload.get("active_task_id")

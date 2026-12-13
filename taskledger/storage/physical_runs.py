@@ -15,7 +15,11 @@ if TYPE_CHECKING:
 def list_physical_runs_from_paths(
     paths: TaskledgerStoragePaths, task_directory: Path
 ) -> list[TaskRunRecord]:
-    """Read runs from one physical task directory without resolving its identity."""
+    """Read runs from one physical task directory without resolving its identity.
+
+    Effects:
+    filesystem-read
+    """
     if task_directory.parent != paths.tasks_dir:
         raise LaunchError(
             f"Physical task directory is outside the tasks mount: {task_directory}",

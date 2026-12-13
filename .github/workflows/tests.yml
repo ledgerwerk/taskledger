@@ -15,8 +15,12 @@ jobs:
         python-version: ${{ matrix.python-version }}
     - name: Install packages
       run: |
-        pip install pytest
-        pip install -e .
+        python -m pip install -e ".[dev]"
+    - name: Check public contracts
+      run: |
+        contractledger scan --json
+        contractledger check --json
+        contractledger baseline diff --json
     - name: Run tests
       if: runner.os != 'Windows'
       run: python -m pytest

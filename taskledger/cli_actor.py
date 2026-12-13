@@ -34,7 +34,13 @@ harness_app = typer.Typer(help="Harness identity commands.")
 
 @app.command(name="whoami")
 def whoami_cmd(ctx: typer.Context) -> None:
-    """Show current actor and harness identity."""
+    """Show the effective actor and harness identities.
+
+    Effects:
+    filesystem-read
+    process-identity
+    process-io
+    """
     state = cli_state_from_context(ctx)
     workspace_root = resolve_workspace_root(state.cwd)
 
@@ -96,7 +102,12 @@ def actor_set_cmd(
         typer.Option("--session-id", help="Session identifier."),
     ] = None,
 ) -> None:
-    """Set the stored actor identity."""
+    """Normalize and persist the selected actor identity.
+
+    Effects:
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     workspace_root = resolve_workspace_root(state.cwd)
 
@@ -131,7 +142,13 @@ def actor_set_cmd(
 
 @app.command(name="clear")
 def actor_clear_cmd(ctx: typer.Context) -> None:
-    """Clear the stored actor identity."""
+    """Clear the persisted actor identity.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     workspace_root = resolve_workspace_root(state.cwd)
 
@@ -166,7 +183,12 @@ def harness_set_cmd(
         typer.Option("--session-id", help="Session identifier."),
     ] = None,
 ) -> None:
-    """Set the stored harness identity."""
+    """Normalize and persist the selected harness identity.
+
+    Effects:
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     workspace_root = resolve_workspace_root(state.cwd)
 
@@ -196,7 +218,13 @@ def harness_set_cmd(
 
 @harness_app.command(name="clear")
 def harness_clear_cmd(ctx: typer.Context) -> None:
-    """Clear the stored harness identity."""
+    """Clear the persisted harness identity.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     workspace_root = resolve_workspace_root(state.cwd)
 

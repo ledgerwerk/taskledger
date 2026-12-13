@@ -24,6 +24,12 @@ from taskledger.storage.task_store import (
 
 
 def register_require_commands(app: typer.Typer) -> None:
+    """Register task requirement commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("add")
     def add_command(
         ctx: typer.Context,

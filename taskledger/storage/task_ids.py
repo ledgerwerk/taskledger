@@ -20,6 +20,12 @@ from taskledger.storage.paths import TaskledgerStoragePaths
 
 @dataclass(frozen=True, slots=True)
 class TaskIdAllocation:
+    """Immutable task allocation identity and source path.
+
+    Effects:
+    pure
+    """
+
     task_id: str
     number: int
     source: Literal["task", "tombstone"]
@@ -28,6 +34,12 @@ class TaskIdAllocation:
 
 @dataclass(frozen=True, slots=True)
 class IncompleteTaskAllocation:
+    """Immutable evidence for a partially created task allocation.
+
+    Effects:
+    pure
+    """
+
     task_id: str | None
     path: Path
     files: tuple[str, ...]
@@ -38,19 +50,46 @@ class IncompleteTaskAllocation:
 
     @property
     def display_task_id(self) -> str | None:
+        """Expose the canonical task identifier for display.
+
+        Effects:
+        pure
+
+        post[]: __return__ == self.task_id
+        """
         return self.task_id
 
     @property
     def source_path(self) -> Path:
+        """Expose the physical source directory.
+
+        Effects:
+        pure
+
+        post[]: __return__ == self.path
+        """
         return self.path
 
     @property
     def entries(self) -> tuple[str, ...]:
+        """Expose the names of files found in the allocation.
+
+        Effects:
+        pure
+
+        post[]: __return__ == self.files
+        """
         return self.files
 
 
 def allocation_source_fingerprint(path: Path) -> str:
-    """Hash a physical incomplete allocation's paths, modes, links, and bytes."""
+    """Hash physical allocation paths, modes, links, and file contents.
+
+    Effects:
+    filesystem-read
+
+    post[]: __return__.startswith("sha256:")
+    """
     if path.is_symlink() or not path.is_dir():
         raise LaunchError(f"Incomplete allocation source is not a directory: {path}")
     digest = hashlib.sha256()
@@ -80,7 +119,11 @@ def allocation_source_fingerprint(path: Path) -> str:
 def discover_incomplete_task_allocations(
     paths: TaskledgerStoragePaths,
 ) -> tuple[IncompleteTaskAllocation, ...]:
-    """Discover incomplete physical directories without a clean identity inventory."""
+    """Discover incomplete physical directories without requiring a clean inventory.
+
+    Effects:
+    filesystem-read
+    """
     display_ids: dict[Path, str] = {}
     try:
         from taskledger.storage.task_identity import task_identity_inventory
@@ -143,6 +186,12 @@ def discover_incomplete_task_allocations(
 
 @dataclass(frozen=True, slots=True)
 class TaskIdInventory:
+    """Immutable inventory of allocated, reserved, and incomplete IDs.
+
+    Effects:
+    pure
+    """
+
     allocations: tuple[TaskIdAllocation, ...]
     highest_number: int
     next_task_id: str
@@ -235,6 +284,11 @@ def _scan_task_allocations(
 
 
 def inspect_task_id_inventory(paths: TaskledgerStoragePaths) -> TaskIdInventory:
+    """Validate and order all task-ID allocation sources.
+
+    Effects:
+    filesystem-read
+    """
     allocations, empty_reservations, incomplete_allocations = _scan_task_allocations(
         paths
     )
@@ -276,7 +330,13 @@ def write_task_id_tombstone(
     quarantined_path: Path,
     transaction_id: str | None = None,
 ) -> Path:
-    """Write a schema-1 compatibility tombstone for layout-5 storage only."""
+    """Write a schema-1 compatibility tombstone for layout-5 storage only.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     _parse_canonical_task_id(task_id, path=paths.tasks_dir / task_id)
     if not reason.strip():
         raise LaunchError("Task allocation repair requires a non-empty reason.")
@@ -340,7 +400,11 @@ def task_tombstone_path(
     *,
     legacy_task_id: str | None = None,
 ) -> Path:
-    """Return the canonical tombstone path for the current storage layout."""
+    """Return the canonical tombstone path for the current storage layout.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
     from taskledger.storage.meta import read_storage_meta
 
@@ -381,7 +445,13 @@ def write_task_tombstone(
     transaction_id: str | None = None,
     created_at: str | None = None,
 ) -> Path:
-    """Write the storage-layout-appropriate tombstone for a task identity."""
+    """Write the storage-layout-appropriate tombstone for a task identity.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     destination = task_tombstone_path(paths, task_uuid, legacy_task_id=legacy_task_id)
     quarantine = Path(quarantined_path)
     if not quarantine.is_absolute():
@@ -424,6 +494,11 @@ def write_task_tombstone(
 
 
 def scan_task_id_inventory(paths: TaskledgerStoragePaths) -> TaskIdInventory:
+    """Require a complete task-ID allocation inventory.
+
+    Effects:
+    filesystem-read
+    """
     inventory = inspect_task_id_inventory(paths)
     if inventory.incomplete_allocations:
         allocation = inventory.incomplete_allocations[0]
@@ -432,10 +507,20 @@ def scan_task_id_inventory(paths: TaskledgerStoragePaths) -> TaskIdInventory:
 
 
 def next_task_id(paths: TaskledgerStoragePaths) -> str:
+    """Return the next ID after validating all existing allocations.
+
+    Effects:
+    filesystem-read
+    """
     return scan_task_id_inventory(paths).next_task_id
 
 
 def reserve_task_directory(paths: TaskledgerStoragePaths, task_id: str) -> Path:
+    """Exclusively reserve a task directory under the identity lock.
+
+    Effects:
+    filesystem-write
+    """
     from taskledger.storage.task_identity import identity_mutation_lock
 
     task_dir = paths.tasks_dir / task_id
@@ -454,6 +539,12 @@ def allocate_task_directory(
     *,
     max_attempts: int = 32,
 ) -> tuple[str, Path]:
+    """Allocate the next task directory under a mutable workspace layout.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     return allocate_task_directory_from_paths(
         require_mutable_taskledger_layout(workspace_root), max_attempts=max_attempts
     )
@@ -464,6 +555,12 @@ def allocate_task_directory_from_paths(
     *,
     max_attempts: int = 32,
 ) -> tuple[str, Path]:
+    """Allocate a task directory using resolved storage paths.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.task_identity import identity_mutation_lock
 
     with identity_mutation_lock(paths):
@@ -481,7 +578,11 @@ def allocate_task_directory_from_paths(
 def reserve_task_directories(
     paths: TaskledgerStoragePaths, task_ids: list[str]
 ) -> None:
-    """Reserve imported task directories with exclusive creation."""
+    """Reserve imported task directories with exclusive creation.
+
+    Effects:
+    filesystem-write
+    """
     from taskledger.storage.task_identity import identity_mutation_lock
 
     reserved: list[Path] = []

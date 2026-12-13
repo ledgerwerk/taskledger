@@ -22,6 +22,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class LocalMountRecovery:
+    """Describe initialization of one machine-local mount.
+
+    Effects:
+    pure
+    """
+
     mount: str
     action: str
     path: Path
@@ -29,9 +35,20 @@ class LocalMountRecovery:
 
 @dataclass(frozen=True, slots=True)
 class LocalStateRecoveryResult:
+    """Collect local-mount recovery actions for one mutation boundary.
+
+    Effects:
+    pure
+    """
+
     recoveries: tuple[LocalMountRecovery, ...]
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the performed local-mount recoveries.
+
+        Effects:
+        pure
+        """
         return {
             "recoveries": [
                 {
@@ -126,7 +143,12 @@ def _mount_needs_initialization(name: str, mount: Any) -> bool:
 def ensure_local_state_for_mutation(
     context: TaskledgerProjectContext,
 ) -> LocalStateRecoveryResult | None:
-    """Initialize safe, missing machine-local mounts before a canonical mutation."""
+    """Initialize safe, missing machine-local mounts before a canonical mutation.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     if context.layout is None:
         return None
     manifest = getattr(context.loaded_project, "manifest", None)

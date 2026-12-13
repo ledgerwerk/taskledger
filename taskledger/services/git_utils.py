@@ -12,6 +12,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class WorkspaceSnapshot:
+    """Capture optional Git state used to compare workspace snapshots.
+
+    Effects:
+    pure
+    """
+
     git_commit: str | None = None
     dirty: bool | None = None
     diff_hash: str | None = None
@@ -20,7 +26,13 @@ class WorkspaceSnapshot:
 
 
 def capture_workspace_snapshot(workspace_root: Path) -> WorkspaceSnapshot:
-    """Best-effort capture of the current workspace git state."""
+    """Best-effort capture of the current workspace Git state.
+
+    Effects:
+    filesystem-read
+    process_exec
+    system-time
+    """
     import hashlib
 
     root = git_root(workspace_root)
@@ -63,6 +75,13 @@ def run_git(
     env: Mapping[str, str] | None = None,
     suppress_taskledger_hooks: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    """Run Git with explicit root, environment, and failure policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    """
     command_env = dict(env) if env is not None else None
     if suppress_taskledger_hooks:
         if command_env is None:
@@ -85,6 +104,12 @@ def run_git(
 
 
 def git_root(path: Path) -> Path | None:
+    """Resolve the repository root containing a path, if any.
+
+    Effects:
+    filesystem-read
+    process_exec
+    """
     candidate = path if path.exists() else path.parent
     result = subprocess.run(
         ["git", "-C", candidate.as_posix(), "rev-parse", "--show-toplevel"],
@@ -98,6 +123,11 @@ def git_root(path: Path) -> Path | None:
 
 
 def status_path_token(line: str) -> str:
+    """Extract the destination token from one Git status line.
+
+    Effects:
+    pure
+    """
     token = line[3:].strip()
     if "->" in token:
         token = token.split("->", 1)[1].strip()
@@ -105,6 +135,11 @@ def status_path_token(line: str) -> str:
 
 
 def relative_to_git_root(path: Path, git_root_path: Path) -> str:
+    """Return a path relative to the resolved Git root or raise if outside it.
+
+    Effects:
+    filesystem-read
+    """
     try:
         return path.resolve().relative_to(git_root_path.resolve()).as_posix() or "."
     except ValueError as exc:

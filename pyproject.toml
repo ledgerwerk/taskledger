@@ -74,6 +74,7 @@ Changelog = "https://github.com/ledgerwerk/taskledger/releases"
 [project.optional-dependencies]
 dev = [
     "build",
+    "contractledger>=0.2,<0.3",
     "mypy",
     "pytest",
     "pytest-xdist",

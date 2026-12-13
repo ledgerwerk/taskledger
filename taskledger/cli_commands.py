@@ -53,6 +53,11 @@ def commands_command(
         ),
     ] = False,
 ) -> None:
+    """List command metadata with the requested filters.
+
+    Effects:
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
 
@@ -148,4 +153,9 @@ def commands_command(
 
 
 def register_command_inventory_command(app: typer.Typer) -> None:
+    """Register the command inventory endpoint on the supplied app.
+
+    Effects:
+    process-state
+    """
     app.command("commands")(commands_command)

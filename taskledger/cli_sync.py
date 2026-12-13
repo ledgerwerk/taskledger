@@ -194,6 +194,11 @@ def _select_sync_git_path(payload: dict[str, object], kind: str) -> str:
 
 
 def register_sync_commands(app: typer.Typer) -> None:
+    """Register Git synchronization commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
     sync_git_app = typer.Typer(
         add_completion=False,
         help="Sync taskledger state through a Git repository.",

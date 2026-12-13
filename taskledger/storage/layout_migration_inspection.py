@@ -828,7 +828,11 @@ def inspect_migration(
     create_sibling_store: bool = False,
     adopt_sibling_store: bool = False,
 ) -> TaskledgerMigrationInspection:
-    """Inspect migration state through the phase-based implementation."""
+    """Inspect migration state through the phase-based implementation.
+
+    Effects:
+    filesystem-read
+    """
     return _inspect_migration_phases(
         start,
         source_checkout=source_checkout,

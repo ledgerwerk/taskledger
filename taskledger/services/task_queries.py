@@ -28,6 +28,11 @@ def optional_run(
     task: TaskRecord,
     run_id: str | None,
 ) -> TaskRunRecord | None:
+    """Resolve an optional task run, returning none when it is absent.
+
+    Effects:
+    filesystem-read
+    """
     if run_id is None:
         return None
     try:
@@ -40,6 +45,11 @@ def accepted_plan_record_or_none(
     workspace_root: Path,
     task: TaskRecord,
 ) -> PlanRecord | None:
+    """Resolve the task's accepted plan record when it is still accepted.
+
+    Effects:
+    filesystem-read
+    """
     if task.accepted_plan_version is None:
         return None
     try:
@@ -59,6 +69,11 @@ def dependency_blockers(
     workspace_root: Path,
     task: TaskRecord,
 ) -> list[dict[str, str]]:
+    """Return blockers for dependencies that have not reached done status.
+
+    Effects:
+    filesystem-read
+    """
     blockers: list[dict[str, str]] = []
     for requirement in load_requirements(workspace_root, task.id).requirements:
         if _has_user_waiver(requirement.waiver):
@@ -89,6 +104,11 @@ def _latest_plan_or_none(workspace_root: Path, task_id: str) -> PlanRecord | Non
 
 
 def ensure_dependencies_done(workspace_root: Path, task: TaskRecord) -> None:
+    """Raise a lifecycle error when any required task is incomplete.
+
+    Effects:
+    filesystem-read
+    """
     blocked: list[str] = []
     for requirement in load_requirements(workspace_root, task.id).requirements:
         if _has_user_waiver(requirement.waiver):

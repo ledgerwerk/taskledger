@@ -173,6 +173,12 @@ def _render_storage_where(payload: dict[str, object]) -> str:
 
 
 def register_storage_commands(app: typer.Typer) -> None:
+    """Register storage inspection and migration commands on the supplied app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("where")
     def where_command(ctx: typer.Context) -> None:
         state = cli_state_from_context(ctx)

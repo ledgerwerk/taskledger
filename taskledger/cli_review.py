@@ -24,6 +24,12 @@ from taskledger.services.actors import resolve_actor, resolve_harness
 
 
 def register_review_commands(app: typer.Typer) -> None:
+    """Register code-review evidence commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("record")
     def record_command(
         ctx: typer.Context,

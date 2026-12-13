@@ -11,6 +11,12 @@ ReportPreset = Literal[
 
 @dataclass(frozen=True)
 class TaskReportOptions:
+    """Selection and rendering options for a task report.
+
+    Effects:
+    pure
+    """
+
     preset: ReportPreset = "full"
     sections: tuple[str, ...] = ()
     include_sections: tuple[str, ...] = ()

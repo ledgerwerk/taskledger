@@ -1,0 +1,24 @@
+schema_version = 1
+
+[analysis]
+include = [
+  "taskledger",
+]
+exclude = [
+  ".git",
+  ".ledger",
+  ".venv",
+  "__pycache__",
+  "build",
+  "dist",
+  "tests",
+  "_version.py",
+]
+
+[contracts]
+require_public = true
+
+[baseline]
+mode = "managed"
+[verification]
+crosshair_timeout = 10

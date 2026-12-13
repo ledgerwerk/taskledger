@@ -46,6 +46,12 @@ _SKIP_PREFIXES = (
 
 @dataclass(frozen=True)
 class TaskMarkdownExportOptions:
+    """Choose source, output, and size limits for Markdown task export.
+
+    Effects:
+    pure
+    """
+
     include_source_files: bool = True
     extra_source_files: tuple[str, ...] = ()
     include_command_output: bool = False
@@ -305,7 +311,12 @@ def build_task_markdown_export_payload(
     *,
     options: TaskMarkdownExportOptions | None = None,
 ) -> dict[str, object]:
-    """Build the export payload: metadata + sections content."""
+    """Collect report, bundle, and source-file content for export.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     if options is None:
         options = TaskMarkdownExportOptions()
 
@@ -369,7 +380,12 @@ def build_task_markdown_export_payload(
 
 
 def render_task_markdown_export(payload: dict[str, object]) -> str:
-    """Render the compiled export Markdown from a payload."""
+    """Render compiled export Markdown with a generated timestamp.
+
+    Effects:
+    system-time
+    """
+
     from taskledger._version import __version__
     from taskledger.domain.models import TaskRecord
     from taskledger.timeutils import utc_now_iso
@@ -480,7 +496,12 @@ def export_task_markdown(
     *,
     options: TaskMarkdownExportOptions | None = None,
 ) -> dict[str, object]:
-    """Build and render a compiled task Markdown export."""
+    """Build and return the compiled Markdown export for a task.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     payload = build_task_markdown_export_payload(
         workspace_root, task_ref, options=options
     )

@@ -21,6 +21,12 @@ from taskledger.errors import LaunchError
 
 
 def register_link_commands(app: typer.Typer) -> None:
+    """Register external and typed task-link commands on the supplied app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("add")
     def add_command(
         ctx: typer.Context,

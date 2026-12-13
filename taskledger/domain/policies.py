@@ -13,6 +13,12 @@ from taskledger.domain.states import (
 
 @dataclass(frozen=True)
 class Decision:
+    """Immutable policy outcome.
+
+    Effects:
+    pure
+    """
+
     allowed: bool
     code: str
     message: str
@@ -22,18 +28,41 @@ class Decision:
 
     @property
     def ok(self) -> bool:
+        """Expose the decision's allowed state.
+
+        Effects:
+        pure
+
+        post[]: __return__ == self.allowed
+        """
         return self.allowed
 
     @property
     def reason(self) -> str:
+        """Expose the decision message as its reason.
+
+        Effects:
+        pure
+
+        post[]: __return__ == self.message
+        """
         return self.message
 
 
 PolicyDecision = Decision
 
+_METADATA_EDIT_STAGES = frozenset({"draft", "plan_review", "approved"})
+_IMPL_STAGES = frozenset({"approved", "failed_validation", "implementing"})
+
 
 @dataclass(frozen=True)
 class PolicyContext:
+    """Inputs used to derive a task policy decision.
+
+    Effects:
+    pure
+    """
+
     task: TaskRecord
     lock: TaskLock | None
     run: TaskRunRecord | None
@@ -44,6 +73,13 @@ def derive_active_stage(
     lock: TaskLock | None,
     runs: Iterable[TaskRunRecord],
 ) -> str | None:
+    """Find the stage of a running run that matches the lock.
+
+    Effects:
+    pure
+
+    post[]: __return__ is None or (lock is not None and __return__ == lock.run_type)
+    """
     if lock is None:
         return None
     for run in runs:
@@ -62,6 +98,15 @@ def build_policy_context(
     *,
     run: TaskRunRecord | None = None,
 ) -> PolicyContext:
+    """Build a context while preserving the supplied records.
+
+    Effects:
+    pure
+
+    post[]: __return__.task is task
+    post[]: __return__.lock is lock
+    post[]: __return__.run is run
+    """
     active_stage = (
         (derive_active_stage(lock, (run,)) if run is not None else lock.run_type)
         if lock is not None
@@ -90,6 +135,11 @@ def can_finish_implementation(
     run: TaskRunRecord,
     ledger: object,
 ) -> Decision:
+    """Check whether implementation can finish under its matching lock.
+
+    Effects:
+    pure
+    """
     return _with_denial_code(
         implementation_mutation_decision(
             task,
@@ -102,8 +152,16 @@ def can_finish_implementation(
 
 
 def metadata_edit_decision(task: TaskRecord, lock: TaskLock | None) -> Decision:
+    """Decide whether task metadata may be edited.
+
+    Effects:
+    pure
+
+    post[]: not __return__.allowed or task.status_stage in _METADATA_EDIT_STAGES
+    post[]: not __return__.allowed or lock is None
+    """
     ctx = build_policy_context(task, lock)
-    if ctx.task.status_stage not in {"draft", "plan_review", "approved"}:
+    if ctx.task.status_stage not in _METADATA_EDIT_STAGES:
         return _policy_decision(
             False,
             "Task metadata can only be edited in draft, plan_review, or approved.",
@@ -127,6 +185,13 @@ def todo_add_decision(
     *,
     actor_role: str,
 ) -> Decision:
+    """Decide whether a todo may be added in the current stage.
+
+    Effects:
+    pure
+
+    post[]: __return__.allowed == (__return__.code == "OK")
+    """
     ctx = build_policy_context(task, lock)
     if ctx.active_stage == "planning":
         return _active_stage_lock_decision(
@@ -163,6 +228,13 @@ def todo_toggle_decision(
     *,
     actor_role: str,
 ) -> Decision:
+    """Decide whether a todo may be toggled by this actor.
+
+    Effects:
+    pure
+
+    post[]: __return__.allowed == (__return__.code == "OK")
+    """
     ctx = build_policy_context(task, lock)
     if ctx.active_stage == "implementation":
         return _active_stage_lock_decision(
@@ -194,6 +266,13 @@ def question_add_decision(
     *,
     actor_role: str,
 ) -> Decision:
+    """Decide whether a question may be added during planning.
+
+    Effects:
+    pure
+
+    post[]: __return__.allowed == (__return__.code == "OK")
+    """
     ctx = build_policy_context(task, lock)
     if ctx.active_stage not in {None, "planning"} or ctx.task.status_stage not in {
         "draft",
@@ -219,6 +298,13 @@ def question_mutation_decision(
     *,
     actor_role: str,
 ) -> Decision:
+    """Decide whether a question may be updated during planning.
+
+    Effects:
+    pure
+
+    post[]: __return__.allowed == (__return__.code == "OK")
+    """
     ctx = build_policy_context(task, lock)
     if ctx.active_stage not in {None, "planning"} or ctx.task.status_stage not in {
         "draft",
@@ -244,6 +330,17 @@ def plan_propose_decision(
     *,
     run: TaskRunRecord | None,
 ) -> Decision:
+    """Require a matching running planning run and lock for a proposal.
+
+    Effects:
+    pure
+
+    post[]: not __return__.allowed or task.status_stage in {"draft", "plan_review"}
+    post[]: not __return__.allowed or (lock is not None and run is not None)
+    post[]: not __return__.allowed or run.status == "running"
+    post[]: not __return__.allowed or run.run_type == lock.run_type == "planning"
+    post[]: not __return__.allowed or lock.run_id == run.run_id
+    """
     ctx = build_policy_context(task, lock, run=run)
     if (
         ctx.task.status_stage not in {"draft", "plan_review"}
@@ -308,6 +405,13 @@ def plan_command_decision(
     *,
     run: TaskRunRecord | None,
 ) -> Decision:
+    """Require a matching running planning run and lock for a plan command.
+
+    Effects:
+    pure
+
+    post[]: __return__.allowed == (__return__.code == "OK")
+    """
     ctx = build_policy_context(task, lock, run=run)
     if (
         ctx.task.status_stage not in {"draft", "plan_review"}
@@ -333,6 +437,13 @@ def plan_command_decision(
 
 
 def plan_approve_decision(task: TaskRecord, lock: TaskLock | None) -> Decision:
+    """Decide whether the plan can enter approval.
+
+    Effects:
+    pure
+
+    post[]: __return__.allowed == (task.status_stage == "plan_review" and lock is None)
+    """
     ctx = build_policy_context(task, lock)
     if ctx.task.status_stage != "plan_review":
         return _policy_decision(
@@ -353,6 +464,13 @@ def plan_approve_decision(task: TaskRecord, lock: TaskLock | None) -> Decision:
 
 
 def plan_revise_decision(task: TaskRecord, lock: TaskLock | None) -> Decision:
+    """Decide whether the plan can be revised.
+
+    Effects:
+    pure
+
+    post[]: __return__.allowed == (task.status_stage == "plan_review" and lock is None)
+    """
     ctx = build_policy_context(task, lock)
     if ctx.task.status_stage != "plan_review":
         return _policy_decision(
@@ -379,9 +497,20 @@ def implementation_mutation_decision(
     run: TaskRunRecord | None,
     action: str,
 ) -> Decision:
+    """Require a matching running implementation run and lock.
+
+    Effects:
+    pure
+
+    post[]: not __return__.allowed or task.status_stage in _IMPL_STAGES
+    post[]: not __return__.allowed or (lock is not None and run is not None)
+    post[]: not __return__.allowed or run.status == "running"
+    post[]: not __return__.allowed or run.run_type == lock.run_type == "implementation"
+    post[]: not __return__.allowed or lock.run_id == run.run_id
+    """
     ctx = build_policy_context(task, lock, run=run)
     if (
-        ctx.task.status_stage not in {"approved", "failed_validation", "implementing"}
+        ctx.task.status_stage not in _IMPL_STAGES
         or ctx.active_stage != "implementation"
     ):
         return _policy_decision(
@@ -413,6 +542,17 @@ def validation_check_decision(
     *,
     run: TaskRunRecord | None,
 ) -> Decision:
+    """Require a matching running validation run and lock.
+
+    Effects:
+    pure
+
+    post[]: not __return__.allowed or task.status_stage == "implemented"
+    post[]: not __return__.allowed or (lock is not None and run is not None)
+    post[]: not __return__.allowed or run.status == "running"
+    post[]: not __return__.allowed or run.run_type == lock.run_type == "validation"
+    post[]: not __return__.allowed or lock.run_id == run.run_id
+    """
     ctx = build_policy_context(task, lock, run=run)
     if ctx.task.status_stage != "implemented" or ctx.active_stage != "validation":
         return _policy_decision(
@@ -476,6 +616,13 @@ def _active_stage_lock_decision(
 
 
 def require_known_actor_role(actor_role: str) -> str:
+    """Validate and preserve a supported actor role.
+
+    Effects:
+    pure
+
+    post[]: __return__ == actor_role
+    """
     if actor_role not in {"planner", "implementer", "user"}:
         raise ValueError(f"Unsupported actor role: {actor_role}")
     return actor_role

@@ -49,6 +49,12 @@ WORKER_STEP_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 
 @dataclass(slots=True, frozen=True)
 class WorkerStepConfig:
+    """One declarative worker step and its lifecycle metadata.
+
+    Effects:
+    pure
+    """
+
     id: str
     label: str
     lifecycle_stage: str
@@ -62,6 +68,11 @@ class WorkerStepConfig:
     test_command_policy: str = "none"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the configured step fields.
+
+        Effects:
+        pure
+        """
         payload: dict[str, object] = {
             "id": self.id,
             "label": self.label,
@@ -83,15 +94,31 @@ class WorkerStepConfig:
 
 @dataclass(slots=True, frozen=True)
 class WorkerPipelineConfig:
+    """Validated declarative worker pipeline configuration.
+
+    Effects:
+    pure
+    """
+
     enabled: bool = False
     name: str = "worker-pipeline"
     mode: str = "available"
     steps: tuple[WorkerStepConfig, ...] = ()
 
     def step_ids(self) -> tuple[str, ...]:
+        """Return the configured step IDs in declaration order.
+
+        Effects:
+        pure
+        """
         return tuple(step.id for step in self.steps)
 
     def resolve_step(self, step_id: str) -> WorkerStepConfig:
+        """Resolve one step or raise with the configured IDs.
+
+        Effects:
+        pure
+        """
         for step in self.steps:
             if step.id == step_id:
                 return step
@@ -101,6 +128,11 @@ class WorkerPipelineConfig:
         )
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the pipeline and its ordered steps.
+
+        Effects:
+        pure
+        """
         return {
             "enabled": self.enabled,
             "name": self.name,
@@ -110,6 +142,11 @@ class WorkerPipelineConfig:
 
 
 def validate_worker_pipeline(raw: object, path: Path) -> None:
+    """Validate the worker-pipeline table and its unique step IDs.
+
+    Effects:
+    pure
+    """
     if raw is None:
         return
     if not isinstance(raw, dict):
@@ -164,6 +201,11 @@ def validate_worker_pipeline(raw: object, path: Path) -> None:
 
 
 def validate_worker_step(data: dict[str, object], path: Path, *, index: int) -> str:
+    """Validate one step and return its canonical ID.
+
+    Effects:
+    pure
+    """
     validate_worker_step_unknown_keys(data, path, index=index)
     step_id = validate_worker_step_id(data, path, index=index)
     validate_worker_step_optional_text_fields(data, path, index=index)
@@ -213,6 +255,11 @@ def validate_worker_step_unknown_keys(
     *,
     index: int,
 ) -> None:
+    """Reject keys not declared by the worker-step schema.
+
+    Effects:
+    pure
+    """
     unknown_keys = set(data.keys()) - WORKER_STEP_CONFIG_KEYS
     if unknown_keys:
         joined = ", ".join(sorted(unknown_keys))
@@ -227,6 +274,11 @@ def validate_worker_step_id(
     *,
     index: int,
 ) -> str:
+    """Validate a step ID against the canonical identifier pattern.
+
+    Effects:
+    pure
+    """
     step_id = data.get("id")
     if not isinstance(step_id, str) or not step_id.strip():
         raise LaunchError(f"worker_pipeline.steps[{index}].id is required in {path}")
@@ -244,6 +296,11 @@ def validate_worker_step_optional_text_fields(
     *,
     index: int,
 ) -> None:
+    """Validate optional non-empty text fields on one step.
+
+    Effects:
+    pure
+    """
     for field_name in ("label", "description", "todo_tag"):
         value = data.get(field_name)
         if value is not None and (not isinstance(value, str) or not value.strip()):
@@ -261,6 +318,11 @@ def validate_worker_step_required_choice(
     path: Path,
     index: int,
 ) -> None:
+    """Validate a required field against its declared choices.
+
+    Effects:
+    pure
+    """
     value = data.get(field_name)
     if not isinstance(value, str):
         raise LaunchError(
@@ -282,6 +344,11 @@ def validate_worker_step_optional_choice(
     path: Path,
     index: int,
 ) -> None:
+    """Validate an optional field against its declared choices.
+
+    Effects:
+    pure
+    """
     value = data.get(field_name)
     if value is None:
         return
@@ -304,6 +371,11 @@ def validate_worker_step_string_list(
     *,
     index: int,
 ) -> None:
+    """Validate that a field contains non-empty strings.
+
+    Effects:
+    pure
+    """
     value = data.get(field_name)
     if value is None:
         return
@@ -320,6 +392,11 @@ def parse_worker_pipeline(
     raw: object,
     base: WorkerPipelineConfig | None,
 ) -> WorkerPipelineConfig | None:
+    """Parse validated worker-pipeline data into typed configuration.
+
+    Effects:
+    pure
+    """
     if raw is None:
         return base
     if not isinstance(raw, dict):
@@ -338,6 +415,11 @@ def parse_worker_pipeline(
 
 
 def parse_worker_step(raw: dict[str, object]) -> WorkerStepConfig:
+    """Parse one worker step into its typed configuration record.
+
+    Effects:
+    pure
+    """
     step_id = str(raw["id"])
     base_context = str(raw["base_context"])
     actor_role = (
@@ -370,6 +452,11 @@ def parse_worker_step(raw: dict[str, object]) -> WorkerStepConfig:
 
 
 def default_worker_actor_role(base_context: str) -> str:
+    """Choose the default actor role for a base context.
+
+    Effects:
+    pure
+    """
     if base_context == "planner":
         return "planner"
     if base_context == "validator":
@@ -382,10 +469,20 @@ def default_worker_actor_role(base_context: str) -> str:
 
 
 def default_worker_step_label(step_id: str) -> str:
+    """Derive a display label from a worker step ID.
+
+    Effects:
+    pure
+    """
     return step_id.replace("-", " ").replace("_", " ").title()
 
 
 def worker_string_tuple(raw: object) -> tuple[str, ...]:
+    """Keep string entries from a list-valued worker field.
+
+    Effects:
+    pure
+    """
     if not isinstance(raw, list):
         return ()
     return tuple(item for item in raw if isinstance(item, str))

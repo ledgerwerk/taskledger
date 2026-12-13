@@ -307,6 +307,14 @@ def create_task(
     labels: tuple[str, ...] = (),
     owner: str | None = None,
 ) -> TaskRecord:
+    """Allocate and persist a new task with a stable task identity.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-random
+    system-time
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     task_slug = unique_slug(
         slug or title, (item.slug for item in list_task_summaries(paths)), empty="task"
@@ -346,6 +354,15 @@ def create_follow_up_task(
     copy_links: bool = False,
     reason: str | None = None,
 ) -> dict[str, object]:
+    """Create a follow-up task and optionally make it active.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-random
+    system-time
+    """
     paths = require_mutable_taskledger_layout(workspace_root)
     parent = _task_with_sidecars(
         workspace_root,
@@ -424,6 +441,11 @@ def create_follow_up_task(
 
 
 def list_follow_up_tasks(workspace_root: Path, parent_ref: str) -> list[TaskRecord]:
+    """List follow-up tasks linked to a parent task.
+
+    Effects:
+    filesystem-read
+    """
     parent = resolve_task(workspace_root, parent_ref)
     return [
         task
@@ -460,6 +482,13 @@ def record_completed_task(
     Creates a task with task_type=recorded, a synthetic finished implementation
     run, code change records, and a finished/passed validation run. Does not
     acquire locks or activate the task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-random
+    system-time
     """
     if not title.strip():
         raise _cli_error("Title must not be empty.", EXIT_CODE_BAD_INPUT)
@@ -645,6 +674,14 @@ def activate_task(
     actor_type: str = "user",
     force: bool = False,
 ) -> dict[str, object]:
+    """Set the active task after checking locks and lifecycle constraints.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, ref)
     _ensure_not_archived(task, operation="activate")
     previous = load_active_task_state(workspace_root)
@@ -713,6 +750,14 @@ def deactivate_task(
     actor_type: str = "user",
     force: bool = False,
 ) -> dict[str, object]:
+    """Clear the current active task after checking lock constraints.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     return clear_active_task(
         workspace_root,
         reason=reason,
@@ -728,6 +773,14 @@ def clear_active_task(
     actor_type: str = "user",
     force: bool = False,
 ) -> dict[str, object]:
+    """Clear active-task state, with explicit handling for live locks.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     state = load_active_task_state(workspace_root)
     if state is None:
         from taskledger.errors import NoActiveTask
@@ -808,6 +861,13 @@ def edit_task(
     remove_labels: tuple[str, ...] = (),
     add_notes: tuple[str, ...] = (),
 ) -> TaskRecord:
+    """Edit task metadata while enforcing the active-lock policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, ref)
     _ensure_not_archived(task, operation="edit")
     _enforce_decision(
@@ -849,6 +909,13 @@ def cancel_task(
     *,
     reason: str | None = None,
 ) -> dict[str, object]:
+    """Cancel a task and release its active run lock when present.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, ref)
     _ensure_not_archived(task, operation="cancel")
     require_transition(task.status_stage, "cancelled")
@@ -893,6 +960,14 @@ def uncancel_task(
     actor: ActorRef | None = None,
     allow_agent_uncancel: bool = False,
 ) -> dict[str, object]:
+    """Restore a cancelled task to a validated non-active lifecycle stage.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, ref)
     _ensure_not_archived(task, operation="uncancel")
     if task.status_stage != "cancelled":
@@ -962,6 +1037,14 @@ def close_task(
     *,
     note: str | None = None,
 ) -> dict[str, object]:
+    """Close a completed task and record the actor and closure note.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     task = resolve_task(workspace_root, ref)
     _ensure_not_archived(task, operation="close")
     if task.status_stage != "done":

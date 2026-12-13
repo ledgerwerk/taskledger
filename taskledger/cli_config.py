@@ -23,6 +23,12 @@ from taskledger.storage.project_context import load_project_context
 
 
 def register_config_commands(app: typer.Typer) -> None:
+    """Register project configuration commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("show")
     @app.command("list")
     def list_command(ctx: typer.Context) -> None:

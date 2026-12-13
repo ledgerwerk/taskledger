@@ -17,7 +17,13 @@ def transfer_lock(
     to_actor: ActorRef,
     to_harness: HarnessRef,
 ) -> TaskLock:
-    """Transfer a lock from current holder to new actor."""
+    """Transfer a lock to a new actor and harness while recording history.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     lock = resolve_lock(workspace_root, task_id)
 
     if lock is None:
@@ -63,7 +69,13 @@ def release_lock(
     task_id: str,
     lock_id: str,
 ) -> TaskLock:
-    """Release a lock, preparing it for transfer or removal."""
+    """Record release time for a lock before transfer or removal.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     lock = resolve_lock(workspace_root, task_id)
 
     if lock is None:

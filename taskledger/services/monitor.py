@@ -160,6 +160,11 @@ def monitor_snapshot(
     max_ready: int = 10,
     activity_scope: str = "ledger",
 ) -> dict[str, object]:
+    """Build a read-only dashboard snapshot for the current workspace.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     summaries = list_task_summaries(paths, visibility="visible")
     summary_by_id = {s.id: s for s in summaries}
@@ -247,6 +252,11 @@ def render_monitor_text(
     height: int | None = None,
     plain: bool = False,
 ) -> str:
+    """Render a monitor snapshot as concise terminal text.
+
+    Effects:
+    pure
+    """
     del height
     del plain
     max_width = max(40, width or 100)

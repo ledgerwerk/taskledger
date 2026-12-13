@@ -14,6 +14,11 @@ from taskledger.storage.worker_pipeline_config import WorkerPipelineConfig
 def load_worker_pipeline_config(
     workspace_root: Path,
 ) -> WorkerPipelineConfig | None:
+    """Load the optional worker pipeline overlay for this workspace.
+
+    Effects:
+    filesystem-read
+    """
     if probe_taskledger_project(workspace_root).source == "none":
         return None
     paths = resolve_project_paths(workspace_root)

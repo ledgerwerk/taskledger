@@ -14,6 +14,11 @@ from taskledger.services.doctor_checks.slug_cleanup import cleanup_orphan_slug_d
 def inspect_schema(
     workspace_root: Path, *, include_project_diagnostics: bool = True
 ) -> dict[str, object]:
+    """Inspect schema and storage health for the selected project.
+
+    Effects:
+    filesystem-read
+    """
     return _inspect_schema(
         workspace_root,
         inspect_project=inspect_project if include_project_diagnostics else None,

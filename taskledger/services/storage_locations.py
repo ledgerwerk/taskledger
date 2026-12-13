@@ -20,7 +20,11 @@ from taskledger.storage.project_context import load_project_context
 
 @dataclass(slots=True, frozen=True)
 class StorageIssue:
-    """A structured issue surfaced by a storage location report."""
+    """One structured diagnostic from storage location inspection.
+
+    Effects:
+    pure
+    """
 
     severity: str  # "info", "warning", "error", "blocker"
     code: str
@@ -28,6 +32,11 @@ class StorageIssue:
     remediation: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the issue and optional remediation commands.
+
+        Effects:
+        pure
+        """
         result: dict[str, object] = {
             "severity": self.severity,
             "code": self.code,
@@ -40,6 +49,12 @@ class StorageIssue:
 
 @dataclass(slots=True, frozen=True)
 class StorageLocationReport:
+    """Resolved project mounts, lock state, and storage diagnostics.
+
+    Effects:
+    pure
+    """
+
     workspace_root: str
     config_path: str
     taskledger_dir: str
@@ -75,6 +90,11 @@ class StorageLocationReport:
     next_commands: tuple[str, ...] | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize location, mount, lock, and diagnostic details.
+
+        Effects:
+        pure
+        """
         mounts = {
             name: {
                 "storage": mount.get("storage"),
@@ -139,6 +159,12 @@ class StorageLocationReport:
 
 @dataclass(slots=True, frozen=True)
 class SyncStatusReport:
+    """Read-only Git status for the canonical Taskledger data mount.
+
+    Effects:
+    pure
+    """
+
     taskledger_dir: str
     git_root: str | None
     relative_path: str | None
@@ -148,6 +174,11 @@ class SyncStatusReport:
     warnings: tuple[str, ...]
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the current data-mount sync status.
+
+        Effects:
+        pure
+        """
         return {
             "kind": "storage_sync_status",
             "taskledger_dir": self.taskledger_dir,
@@ -162,6 +193,12 @@ class SyncStatusReport:
 
 @dataclass(slots=True, frozen=True)
 class SyncPreflightReport:
+    """Preflight data-mount synchronization and doctor health.
+
+    Effects:
+    pure
+    """
+
     location: StorageLocationReport
     taskledger_dir_exists: bool
     doctor_healthy: bool
@@ -172,6 +209,11 @@ class SyncPreflightReport:
     warnings: tuple[str, ...]
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize preflight checks and warnings.
+
+        Effects:
+        pure
+        """
         return {
             "kind": "storage_sync_preflight",
             "location": self.location.to_dict(),
@@ -187,6 +229,12 @@ class SyncPreflightReport:
 
 @dataclass(slots=True, frozen=True)
 class SyncCommitReport:
+    """Result metadata for a committed data-mount synchronization.
+
+    Effects:
+    pure
+    """
+
     git_root: str
     relative_path: str
     commit: str
@@ -195,6 +243,11 @@ class SyncCommitReport:
     warnings: tuple[str, ...]
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the Git commit result and warnings.
+
+        Effects:
+        pure
+        """
         return {
             "kind": "storage_sync_commit",
             "git_root": self.git_root,
@@ -209,6 +262,14 @@ class SyncCommitReport:
 def build_storage_location_report(
     workspace_root: Path, *, require_initialized: bool = True
 ) -> StorageLocationReport:
+    """Resolve canonical mount locations and inspect lock state.
+
+    Effects:
+    filesystem-read
+    process_exec
+    process-identity
+    system-time
+    """
     context = load_project_context(
         workspace_root, require_initialized=require_initialized
     )
@@ -302,6 +363,13 @@ def build_storage_location_report(
 
 
 def build_sync_preflight_report(workspace_root: Path) -> SyncPreflightReport:
+    """Build doctor and Git checks for proposed data-mount synchronization.
+
+    Effects:
+    filesystem-read
+    process_exec
+    system-time
+    """
     location = build_storage_location_report(workspace_root)
     taskledger_dir = Path(location.taskledger_dir)
     warnings = list(location.warnings)
@@ -347,6 +415,13 @@ def build_sync_preflight_report(workspace_root: Path) -> SyncPreflightReport:
 
 
 def build_sync_status_report(workspace_root: Path) -> SyncStatusReport:
+    """Inspect Git status for the canonical data mount.
+
+    Effects:
+    filesystem-read
+    process_exec
+    system-time
+    """
     location = build_storage_location_report(workspace_root)
     mounts = location.to_dict().get("mounts", {})
     included = [
@@ -379,6 +454,14 @@ def build_sync_status_report(workspace_root: Path) -> SyncStatusReport:
 
 
 def sync_commit_storage(workspace_root: Path, *, message: str) -> SyncCommitReport:
+    """Commit local data-mount changes to their configured Git repository.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     location = build_storage_location_report(workspace_root)
     taskledger_dir = Path(location.taskledger_dir)
     git_root = _git_root(taskledger_dir)

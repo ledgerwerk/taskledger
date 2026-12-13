@@ -51,6 +51,13 @@ def add_check(
     workspace_entry_count: int | None = None,
     workspace_snapshot_format: str | None = None,
 ) -> ImplementationCheckRecord:
+    """Record an implementation check and attach it to the active run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="record checks on")
     run = _require_running_run(
@@ -121,7 +128,11 @@ def add_check(
 def classify_check_command(
     argv: tuple[str, ...],
 ) -> Literal["test", "lint", "format", "typecheck", "build", "security", "other"]:
-    """Classify a verification command into a category."""
+    """Classify a verification command into a stable category.
+
+    Effects:
+    pure
+    """
     if not argv:
         return "other"
     normalized = tuple(part.lower() for part in argv)

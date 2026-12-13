@@ -143,6 +143,11 @@ def _start_command(
 
 
 def register_todo_commands(app: typer.Typer) -> None:
+    """Register todo lifecycle commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
     app.command("start")(_start_command)
 
     @app.command("add")

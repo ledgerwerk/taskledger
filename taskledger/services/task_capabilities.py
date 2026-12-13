@@ -152,6 +152,13 @@ def can_perform(
     current_actor: ActorRef | None = None,
     current_harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Report whether a task can enter or resume a lifecycle action.
+
+    Effects:
+    environment-read
+    filesystem-read
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     if is_archived_task(task):
         return _archived_task_capability(task, action)

@@ -304,7 +304,14 @@ def repair_task_relation(
     plan_id: str | None = None,
     reason: str = "",
 ) -> dict[str, object]:
-    """Backfill one task-relation UUID using a reviewed, content-bound plan."""
+    """Backfill one task-relation UUID using a reviewed, content-bound plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    system-time
+    """
     from taskledger.ids import parse_uuid7
     from taskledger.storage.task_store import resolve_taskledger_paths
 

@@ -864,6 +864,18 @@ python -m pytest
 ruff check .
 ```
 
+ContractLedger is repository-development tooling, installed through the `dev` extra. It checks behavioral contracts in Python docstrings. `Effects:` declarations are descriptive metadata, not runtime enforcement, and Taskledger does not import ContractLedger in production code.
+
+This repository uses a package-scoped managed baseline. After intentional contract changes, run:
+
+```bash
+contractledger scan --json
+contractledger baseline sync --json
+contractledger check --json
+contractledger baseline diff --json
+```
+
+CI runs scan, check, and baseline diff only. It never synchronizes the baseline. Managed baseline synchronization does not change Taskledger's user-only plan approval gate.
 Full release-readiness sweep:
 
 ```bash

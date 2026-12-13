@@ -56,6 +56,14 @@ def record_code_review(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> CodeReviewRecord:
+    """Validate and persist review evidence for an implementation run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="record code review on")
     if task.status_stage not in ALLOWED_REVIEW_STAGES:
@@ -186,6 +194,11 @@ def record_code_review(
 def list_code_review_records(
     workspace_root: Path, task_ref: str
 ) -> list[CodeReviewRecord]:
+    """List code review records for one task.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="list code reviews on")
     return list_code_reviews(workspace_root, task.id)
@@ -196,6 +209,11 @@ def show_code_review(
     task_ref: str,
     review_ref: str,
 ) -> CodeReviewRecord:
+    """Resolve one code review record by its task-local reference.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="show code review on")
     return resolve_code_review(workspace_root, task.id, review_ref)

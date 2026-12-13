@@ -44,6 +44,13 @@ def init_project(
     external_root: str | None = "../ledger",
     local_storage_override: bool = False,
 ) -> dict[str, object]:
+    """Initialize canonical project metadata and storage mounts.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     context, created = init_canonical_project_state(
         workspace_root,
         project_name=project_name,
@@ -126,6 +133,12 @@ def _storage_status_fields(workspace_root: Path) -> dict[str, object]:
 def project_status_summary(
     workspace_root: Path, *, check_health: bool = False
 ) -> dict[str, object]:
+    """Summarize project registration, health, counts, and active task.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     probe = probe_taskledger_project(workspace_root)
     if probe.source == "canonical" and not probe.registration_present:
         boundary_health: dict[str, object] = {
@@ -179,6 +192,12 @@ def project_status_summary(
 
 
 def project_status(workspace_root: Path) -> dict[str, object]:
+    """Return project health, counts, locks, and task summaries.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     doctor = inspect_project(workspace_root)
     tasks = list_tasks(workspace_root)
     locks = load_active_locks(workspace_root)
@@ -227,6 +246,13 @@ def project_status(workspace_root: Path) -> dict[str, object]:
 
 
 def project_doctor(workspace_root: Path) -> dict[str, object]:
+    """Run project integrity and health checks.
+
+    Effects:
+    filesystem-read
+    process-identity
+    system-time
+    """
     return inspect_project(workspace_root)
 
 
@@ -236,6 +262,12 @@ def project_export(
     include_bodies: bool = False,
     include_run_artifacts: bool = False,
 ) -> dict[str, object]:
+    """Export canonical project state to a structured payload.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     return export_project_payload(
         workspace_root,
         include_bodies=include_bodies,
@@ -252,6 +284,13 @@ def project_import(
     dry_run: bool = False,
     lock_policy: str = "quarantine",
 ) -> dict[str, object]:
+    """Parse and import a structured project payload.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     payload = parse_project_import_payload(text, format_name=format_name)
     return import_project_payload(
         workspace_root,
@@ -269,6 +308,13 @@ def project_snapshot(
     include_bodies: bool = False,
     include_run_artifacts: bool = False,
 ) -> dict[str, object]:
+    """Write a project snapshot to the requested output directory.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     return write_project_snapshot(
         workspace_root,
         output_dir=output_dir,
@@ -284,6 +330,12 @@ def project_tree(
     details: bool = False,
     include_archived: bool = False,
 ) -> dict[str, Any]:
+    """Build the task tree for the project or selected task subtree.
+
+    Effects:
+    filesystem-read
+    system-time
+    """
     return build_tree(
         workspace_root,
         TreeOptions(
@@ -318,7 +370,13 @@ def project_export_archive(
     task_refs: Sequence[str] = (),
     overwrite: bool = False,
 ) -> dict[str, object]:
-    """Export current-ledger state into a compressed archive file."""
+    """Export current-ledger state into a compressed archive file.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     return write_project_archive(
         workspace_root,
         output_path=output_path,
@@ -338,7 +396,13 @@ def project_import_archive(
     lock_policy: str = "quarantine",
     id_policy: str = "preserve",
 ) -> dict[str, object]:
-    """Import a taskledger archive into the current project."""
+    """Import a Taskledger archive into the current project.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     return import_project_archive(
         workspace_root,
         source_path=source_path,

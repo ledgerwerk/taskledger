@@ -10,6 +10,12 @@ from taskledger.services.trace import build_task_trace
 
 
 def register_trace_command(app: typer.Typer) -> None:
+    """Register the task trace command on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("trace")
     def trace_command(
         ctx: typer.Context,

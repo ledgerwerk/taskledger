@@ -12,7 +12,11 @@ if TYPE_CHECKING:
 
 
 def require_taskledger_layout(workspace_root: Path) -> TaskledgerStoragePaths:
-    """Resolve durable project state without creating directories or indexes."""
+    """Resolve durable project state without creating directories or indexes.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.paths import probe_taskledger_project
     from taskledger.storage.workspace_paths import resolve_taskledger_paths
 
@@ -34,7 +38,12 @@ def require_taskledger_layout(workspace_root: Path) -> TaskledgerStoragePaths:
 
 
 def require_mutable_taskledger_layout(workspace_root: Path) -> TaskledgerStoragePaths:
-    """Prepare mutable canonical project state and return its storage paths."""
+    """Prepare mutable canonical project state and return its storage paths.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.storage.project_context import require_mutable_project_context
     from taskledger.storage.workspace_paths import taskledger_paths_from_context
 

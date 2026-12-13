@@ -24,6 +24,12 @@ from taskledger.errors import LaunchError
 
 
 def register_intro_commands(app: typer.Typer) -> None:
+    """Register introduction commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("create")
     def create_command(
         ctx: typer.Context,

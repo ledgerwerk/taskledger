@@ -16,6 +16,12 @@ from taskledger.storage.worker_pipeline_config import (
 
 @dataclass(slots=True, frozen=True)
 class PromptProfile:
+    """Planning prompt settings exposed through project configuration.
+
+    Effects:
+    pure
+    """
+
     name: str = "planning"
     profile: str = "balanced"
     question_policy: str = "ask_when_missing"
@@ -31,6 +37,11 @@ class PromptProfile:
     extra_guidance: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize stable prompt-profile fields.
+
+        Effects:
+        pure
+        """
         return {
             "name": self.name,
             "profile": self.profile,
@@ -50,6 +61,12 @@ class PromptProfile:
 
 @dataclass(slots=True, frozen=True)
 class AgentLoggingConfig:
+    """Agent command-log capture and artifact policy settings.
+
+    Effects:
+    pure
+    """
+
     enabled: bool = False
     capture_taskledger_cli: bool = True
     capture_managed_shell: bool = True
@@ -68,11 +85,23 @@ class AgentLoggingConfig:
 
 @dataclass(slots=True, frozen=True)
 class EventLoggingConfig:
+    """Configuration for task event-log capture.
+
+    Effects:
+    pure
+    """
+
     enabled: bool = True
 
 
 @dataclass(slots=True, frozen=True)
 class GitSyncProjectConfig:
+    """Optional Git synchronization settings.
+
+    Effects:
+    pure
+    """
+
     repo: str | None = None
     project_path: str | None = None
     remote: str = "origin"
@@ -83,6 +112,12 @@ class GitSyncProjectConfig:
 
 @dataclass(slots=True, frozen=True)
 class ProjectConfig:
+    """Validated user-facing configuration for Taskledger behavior.
+
+    Effects:
+    pure
+    """
+
     prompt_profile: PromptProfile | None = None
     agent_logging: AgentLoggingConfig = AgentLoggingConfig()
     event_logging: EventLoggingConfig = EventLoggingConfig()
@@ -97,6 +132,12 @@ DEFAULT_PROMPT_PROFILE = PromptProfile()
 
 @dataclass(frozen=True, slots=True)
 class ConfigKeyHelp:
+    """Documentation metadata for one configurable key.
+
+    Effects:
+    pure
+    """
+
     key: str
     description: str
     value_type: str
@@ -105,6 +146,11 @@ class ConfigKeyHelp:
     mutable: bool = True
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize one configuration-key help record.
+
+        Effects:
+        pure
+        """
         payload: dict[str, object] = {
             "key": self.key,
             "description": self.description,

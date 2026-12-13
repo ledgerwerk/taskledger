@@ -16,6 +16,11 @@ def _dump_yaml_text(payload: dict[str, object]) -> str:
 
 
 def write_lock(path: Path, lock: TaskLock) -> None:
+    """Create a lock file exclusively from the supplied lock record.
+
+    Effects:
+    filesystem-write
+    """
     atomic_create_text(
         path,
         _dump_yaml_text(lock.to_dict()),
@@ -23,13 +28,22 @@ def write_lock(path: Path, lock: TaskLock) -> None:
 
 
 def update_lock(path: Path, lock: TaskLock) -> None:
-    """Update an existing lock, or create if it doesn't exist."""
+    """Update an existing lock, or create it if absent.
+
+    Effects:
+    filesystem-write
+    """
     from taskledger.storage.yaml_store import write_yaml_object
 
     write_yaml_object(path, lock.to_dict())
 
 
 def read_lock(path: Path) -> TaskLock | None:
+    """Load a lock record, returning None when its file is absent.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.yaml_store import load_yaml_object
 
     if not path.exists():
@@ -39,6 +53,11 @@ def read_lock(path: Path) -> TaskLock | None:
 
 
 def remove_lock(path: Path) -> None:
+    """Remove a lock file when it exists.
+
+    Effects:
+    filesystem-write
+    """
     if not path.exists():
         return
     try:
@@ -48,6 +67,11 @@ def remove_lock(path: Path) -> None:
 
 
 def lock_is_expired(lock: TaskLock, *, now: datetime | None = None) -> bool:
+    """Compare the lock expiration with the supplied or current time.
+
+    Effects:
+    system-time
+    """
     if lock.expires_at is None:
         return False
     try:
@@ -62,6 +86,13 @@ def lock_is_expired(lock: TaskLock, *, now: datetime | None = None) -> bool:
 
 
 def lock_status(lock: TaskLock | None) -> dict[str, object]:
+    """Render lock presence and lifecycle fields for status output.
+
+    Effects:
+    system-time
+
+    post[]: __return__["present"] == (lock is not None)
+    """
     if lock is None:
         return {
             "present": False,

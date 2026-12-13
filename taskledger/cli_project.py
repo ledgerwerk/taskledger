@@ -56,6 +56,14 @@ def init_command(
         ),
     ] = False,
 ) -> None:
+    """Initialize project registration and canonical storage configuration.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -99,6 +107,12 @@ def status_command(
         ),
     ] = False,
 ) -> None:
+    """Show project registration, health summary, and active task.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -116,7 +130,13 @@ def status_command(
 def info_command(
     ctx: typer.Context,
 ) -> None:
-    """Show detailed project information and inventory."""
+    """Show detailed project information and inventory.
+
+    Effects:
+    filesystem-read
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -152,6 +172,13 @@ def tree_command(
         typer.Option("--plain", help="Use ASCII tree glyphs."),
     ] = False,
 ) -> None:
+    """Render the project task tree or a selected task subtree.
+
+    Effects:
+    filesystem-read
+    process-io
+    system-time
+    """
     from taskledger.services.tree import render_tree_text
 
     state = ctx.obj
@@ -247,6 +274,14 @@ def snapshot_command(
         ),
     ] = False,
 ) -> None:
+    """Write a project snapshot with the selected record content.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -263,6 +298,11 @@ def snapshot_command(
 
 
 def register_project_commands(app: typer.Typer) -> None:
+    """Register project initialization, status, and export commands.
+
+    Effects:
+    process-state
+    """
     app.command("init")(init_command)
     app.command("status")(status_command)
     app.command("info")(info_command)

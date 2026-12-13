@@ -41,6 +41,11 @@ def _dirty_index_path(
 
 
 def index_is_dirty(paths: TaskledgerStoragePaths, index_name: DirtyIndexName) -> bool:
+    """Check whether an index has a rebuild marker.
+
+    Effects:
+    filesystem-read
+    """
     return _dirty_index_path(paths, index_name).exists()
 
 
@@ -50,6 +55,11 @@ def mark_index_dirty(
     *,
     task_id: str | None = None,
 ) -> None:
+    """Write a marker that requests rebuilding a derived index.
+
+    Effects:
+    filesystem-write
+    """
     marker = _dirty_index_path(paths, index_name)
     try:
         marker.parent.mkdir(parents=True, exist_ok=True)
@@ -61,6 +71,11 @@ def mark_index_dirty(
 def clear_index_dirty(
     paths: TaskledgerStoragePaths, index_name: DirtyIndexName
 ) -> None:
+    """Remove a derived-index rebuild marker.
+
+    Effects:
+    filesystem-write
+    """
     _dirty_index_path(paths, index_name).unlink(missing_ok=True)
 
 
@@ -81,6 +96,13 @@ def _update_index(
 
 
 def rebuild_taskledger_indexes(paths: TaskledgerStoragePaths) -> dict[str, int]:
+    """Rebuild Taskledger's derived indexes from canonical storage records.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from taskledger.storage.bundle_reads import (
         list_introductions_from_paths,
         list_tasks_from_paths,
@@ -138,6 +160,13 @@ def rebuild_taskledger_indexes(paths: TaskledgerStoragePaths) -> dict[str, int]:
 
 
 def load_active_locks_from_index(paths: TaskledgerStoragePaths) -> list[TaskLock]:
+    """Load, normalize, and expire lock entries in the derived index.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     from dataclasses import replace
 
     from taskledger.storage.lock_records import load_lock_records_from_paths
@@ -217,7 +246,12 @@ def update_dependency_index_entry(
     task_id: str,
     requirement_task_ids: list[str],
 ) -> None:
-    """Update one dependency entry using UUID identities where resolvable."""
+    """Update one dependency entry using UUID identities where resolvable.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.errors import LaunchError
     from taskledger.storage.task_identity import task_identity_for_ref
 
@@ -266,7 +300,12 @@ def update_introduction_index_entry(
     paths: TaskledgerStoragePaths,
     introduction: IntroductionRecord,
 ) -> None:
-    """Update one entry in the introductions index."""
+    """Update one entry in the introductions index.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     entry_data: dict[str, object] = {
         "id": introduction.id,
         "slug": introduction.slug,
@@ -291,7 +330,12 @@ def update_introduction_index_entry(
 def remove_introduction_index_entry(
     paths: TaskledgerStoragePaths, introduction_id: str
 ) -> None:
-    """Remove one entry from the introductions index."""
+    """Remove one entry from the introductions index.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
 
     def update(entries: list[dict[str, object]]) -> None:
         entries[:] = [entry for entry in entries if entry.get("id") != introduction_id]
@@ -307,7 +351,12 @@ def remove_introduction_index_entry(
 def update_active_lock_index_entry(
     paths: TaskledgerStoragePaths, lock: TaskLock
 ) -> None:
-    """Insert or replace one active-lock index entry."""
+    """Insert or replace one active-lock index entry.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     entry_data = lock.to_dict()
 
     def update(entries: list[dict[str, object]]) -> None:
@@ -327,7 +376,12 @@ def update_active_lock_index_entry(
 
 
 def remove_active_lock_index_entry(paths: TaskledgerStoragePaths, task_id: str) -> None:
-    """Remove an active-lock entry by stable UUID identity."""
+    """Remove an active-lock entry by stable UUID identity.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     from taskledger.errors import LaunchError
     from taskledger.storage.task_identity import task_identity_for_ref
 

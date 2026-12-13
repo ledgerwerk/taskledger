@@ -34,6 +34,11 @@ TaskVisibility = Literal["visible", "archived", "all"]
 def active_task_state_from_bytes(
     paths: TaskledgerStoragePaths, contents: bytes
 ) -> ActiveTaskState:
+    """Decode an active-task snapshot and report malformed persisted data.
+
+    Effects:
+    pure
+    """
     from taskledger.storage.yaml_store import load_yaml_object_bytes
 
     try:
@@ -50,7 +55,11 @@ def active_task_state_from_bytes(
 
 
 def read_active_task_state_raw(paths: TaskledgerStoragePaths) -> ActiveTaskState | None:
-    """Read the persisted pointer without resolving it through task identity."""
+    """Read the persisted pointer without resolving it through task identity.
+
+    Effects:
+    filesystem-read
+    """
     path = paths.active_task_path
     if path.is_symlink():
         raise LaunchError(
@@ -72,6 +81,11 @@ def read_active_task_state_raw(paths: TaskledgerStoragePaths) -> ActiveTaskState
 
 
 def list_tasks_from_paths(paths: TaskledgerStoragePaths) -> list[TaskRecord]:
+    """Load canonical task records from the identity inventory.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.task_identity import task_identity_inventory
 
     inventory = task_identity_inventory(paths)
@@ -154,6 +168,11 @@ def _load_task(
 def list_introductions_from_paths(
     paths: TaskledgerStoragePaths,
 ) -> list[IntroductionRecord]:
+    """List introduction records from resolved storage paths.
+
+    Effects:
+    filesystem-read
+    """
     return sorted(
         [_load_intro(path) for path in paths.introductions_dir.glob("intro-*.md")],
         key=lambda item: item.id,
@@ -163,6 +182,11 @@ def list_introductions_from_paths(
 def list_questions_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> list[QuestionRecord]:
+    """List question records for a task from resolved paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_questions_dir(paths, task_id)
     return _list_records(
         directory,
@@ -175,6 +199,11 @@ def list_questions_from_paths(
 def list_runs_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> list[TaskRunRecord]:
+    """List run records for a task from resolved paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_runs_dir(paths, task_id)
     return _list_records(
         directory, pattern="*.md", loader=_load_run, sort_key=lambda item: item.run_id
@@ -184,6 +213,11 @@ def list_runs_from_paths(
 def list_code_reviews_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> list[CodeReviewRecord]:
+    """List code-review records for a task from resolved paths.
+
+    Effects:
+    filesystem-read
+    """
     directory = task_reviews_dir(paths, task_id)
     return sorted(
         [_load_code_review(path) for path in directory.glob("review-*.md")],
@@ -194,6 +228,11 @@ def list_code_reviews_from_paths(
 def list_handoffs_from_paths(
     paths: TaskledgerStoragePaths, task_id: str
 ) -> list[TaskHandoffRecord]:
+    """List handoff records for a task from resolved paths.
+
+    Effects:
+    filesystem-read
+    """
     handoffs, errors = list_handoffs_with_errors_from_paths(paths, task_id)
     if errors:
         raise LaunchError(errors[0])
@@ -204,6 +243,11 @@ def list_handoffs_with_errors_from_paths(
     paths: TaskledgerStoragePaths,
     task_id: str,
 ) -> tuple[list[TaskHandoffRecord], list[str]]:
+    """List readable handoffs and retain parse errors for diagnostics.
+
+    Effects:
+    filesystem-read
+    """
     handoffs_dir = task_handoffs_dir(paths, task_id)
     if not handoffs_dir.exists():
         return [], []

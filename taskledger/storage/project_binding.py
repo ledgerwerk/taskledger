@@ -20,6 +20,12 @@ BINDING_FILENAME = ".ledger-project.toml"
 
 @dataclass(frozen=True, slots=True)
 class TaskledgerProjectBinding:
+    """Project ownership marker for one Taskledger data mount.
+
+    Effects:
+    pure
+    """
+
     schema_version: int
     project_uuid: str
     project_name: str | None
@@ -28,14 +34,29 @@ class TaskledgerProjectBinding:
 
 
 def binding_path(data_root: Path) -> Path:
+    """Return the binding marker path under a data mount.
+
+    Effects:
+    pure
+    """
     return data_root / BINDING_FILENAME
 
 
 def directory_is_effectively_empty(data_root: Path) -> bool:
+    """Check whether a data mount has no entries to adopt.
+
+    Effects:
+    filesystem-read
+    """
     return not data_root.exists() or not any(data_root.iterdir())
 
 
 def read_project_binding(data_root: Path) -> TaskledgerProjectBinding | None:
+    """Read and validate a data-mount ownership marker.
+
+    Effects:
+    filesystem-read
+    """
     path = binding_path(data_root)
     if not path.exists():
         return None
@@ -79,6 +100,11 @@ def read_project_binding(data_root: Path) -> TaskledgerProjectBinding | None:
 def validate_project_binding(
     data_root: Path, *, project_uuid: str, project_name: str | None = None
 ) -> TaskledgerProjectBinding:
+    """Require a binding to match the expected project and mount identity.
+
+    Effects:
+    filesystem-read
+    """
     try:
         expected_uuid = str(uuid.UUID(project_uuid))
     except ValueError as exc:
@@ -125,6 +151,12 @@ def validate_project_binding(
 def create_project_binding(
     data_root: Path, *, project_uuid: str, project_name: str | None = None
 ) -> TaskledgerProjectBinding:
+    """Create a binding only for an empty or already-matching data mount.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     try:
         normalized_uuid = str(uuid.UUID(project_uuid))
     except ValueError as exc:

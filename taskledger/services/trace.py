@@ -16,7 +16,11 @@ from taskledger.storage.task_store import (
 
 
 def build_task_trace(workspace_root: Path, task_ref: str) -> dict[str, Any]:
-    """Build a read-only taskledger-native task trace bundle."""
+    """Build a read-only taskledger-native task trace bundle.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     plans = list_plans(workspace_root, task.id)
     accepted_plan = next(

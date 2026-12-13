@@ -478,3 +478,11 @@ Taskledger canonical state uses `.ledger/ledger.toml`,
 `.ledger/taskledger/config.toml`, and Ledgercore-resolved `data`, `runtime`,
 `logs`, and `indexes` mounts. Legacy storage migration must remain explicit,
 backed up, verified, and non-destructive.
+
+## ContractLedger
+
+ContractLedger is development-only verification tooling. It is included in the `dev` extra, and production Taskledger code must not import or depend on it. Behavioral contracts live in Python docstrings. `Effects:` declarations are descriptive metadata, not inferred or enforced behavior.
+
+The repository config scopes required-public checks to `taskledger/` and uses managed baseline mode. Within an approved Taskledger task, intentional contract changes do not need a second human baseline approval. Taskledger plan approval remains user-only.
+
+Before editing contracted behavior, run `contractledger baseline diff --json` and inspect the affected symbols. After editing, run focused tests and `contractledger check <path> --json`, then explicitly run `contractledger baseline sync --json` and require `contractledger baseline diff --json` to report `clean: true`. Do not sync if source discovery or contract validation fails. CI runs `scan`, `check`, and `baseline diff` read-only and never syncs. CrossHair is optional and must not run on effectful or untrusted targets.

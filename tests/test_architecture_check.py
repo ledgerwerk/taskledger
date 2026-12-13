@@ -8,11 +8,26 @@ from scripts.check_architecture import (
     MAX_MODULE_LINES,
     MODULE_LINE_BUDGETS,
     MODULE_LINE_WHITELIST,
+    _function_code_lines,
     _ImportVisitor,
     _strict_violations,
     _strongly_connected_components,
     analyze,
 )
+
+
+def test_function_code_length_excludes_docstrings() -> None:
+    tree = ast.parse(
+        "def example():\n"
+        "    '''Summary.\n\n"
+        "    Effects:\n"
+        "    filesystem-read\n"
+        "    '''\n"
+        "    return None\n"
+    )
+    function = tree.body[0]
+    assert isinstance(function, ast.FunctionDef)
+    assert _function_code_lines(function) == 2
 
 
 def test_strongly_connected_components_reports_only_cycles() -> None:

@@ -17,6 +17,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class StorageMeta:
+    """Persisted storage versions and migration audit metadata.
+
+    Effects:
+    system-time
+    """
+
     storage_layout_version: int = TASKLEDGER_STORAGE_LAYOUT_VERSION
     record_schema_version: int = TASKLEDGER_RECORD_SCHEMA_VERSION
     created_with_taskledger: str = ""
@@ -25,6 +31,11 @@ class StorageMeta:
     last_migrated_at: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the storage metadata fields.
+
+        Effects:
+        pure
+        """
         return {
             "storage_layout_version": self.storage_layout_version,
             "record_schema_version": self.record_schema_version,
@@ -40,6 +51,11 @@ def _storage_yaml_path(workspace_root: Path) -> Path:
 
 
 def read_storage_meta(workspace_root: Path) -> StorageMeta | None:
+    """Load persisted storage metadata when the file exists.
+
+    Effects:
+    filesystem-read
+    """
     path = _storage_yaml_path(workspace_root)
     if not path.exists():
         return None
@@ -57,6 +73,12 @@ def read_storage_meta(workspace_root: Path) -> StorageMeta | None:
 
 
 def write_storage_meta(workspace_root: Path, meta: StorageMeta) -> StorageMeta:
+    """Persist storage metadata through the resolved project root.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    """
     path = _storage_yaml_path(workspace_root)
     write_yaml_object(path, meta.to_dict())
     return meta

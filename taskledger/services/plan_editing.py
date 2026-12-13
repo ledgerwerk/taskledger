@@ -11,7 +11,11 @@ from taskledger.storage.task_store import resolve_taskledger_paths
 
 
 def ensure_plan_input_path_allowed(workspace_root: Path, input_path: Path) -> None:
-    """Reject plan input files from taskledger durable storage roots."""
+    """Reject plan input files located inside Taskledger durable storage roots.
+
+    Effects:
+    filesystem-read
+    """
 
     paths = resolve_taskledger_paths(workspace_root)
     storage_root = paths.taskledger_root.resolve()
@@ -50,6 +54,11 @@ def ensure_plan_input_path_allowed(workspace_root: Path, input_path: Path) -> No
 
 
 def render_editable_plan(plan: PlanRecord) -> str:
+    """Render a stored plan as editable YAML front matter and Markdown.
+
+    Effects:
+    pure
+    """
     front_matter = _editable_front_matter(plan)
     front_matter_text = yaml.safe_dump(
         front_matter,

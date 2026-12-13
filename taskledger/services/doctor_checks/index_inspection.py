@@ -135,7 +135,11 @@ def _inspect_indexes_readonly(workspace_root: Path) -> dict[str, object]:
 
 
 def inspect_indexes(workspace_root: Path) -> dict[str, object]:
-    """Inspect derived indexes without rebuilding or changing any index state."""
+    """Inspect derived indexes without rebuilding or changing any index state.
+
+    Effects:
+    filesystem-read
+    """
     try:
         return _inspect_indexes_readonly(workspace_root)
     except Exception as exc:  # noqa: BLE001

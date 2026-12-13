@@ -12,7 +12,11 @@ ABSOLUTE_MAX_ARTIFACT_BYTES = 20_000_000
 
 @dataclass(frozen=True, slots=True)
 class BoundedText:
-    """Text and accounting information for a bounded artifact payload."""
+    """Text and accounting information for a bounded artifact payload.
+
+    Effects:
+    pure
+    """
 
     text: str
     original_bytes: int
@@ -24,7 +28,11 @@ class BoundedText:
 def validate_artifact_limit(
     value: object, *, source: str = "artifact_max_bytes"
 ) -> int:
-    """Validate and return a finite positive artifact byte limit."""
+    """Validate and return a finite positive artifact byte limit.
+
+    Effects:
+    pure
+    """
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise LaunchError(f"{source} must be a positive integer")
     if value > ABSOLUTE_MAX_ARTIFACT_BYTES:
@@ -55,7 +63,11 @@ def _marker(
 
 
 def bound_text_to_bytes(text: str, *, max_bytes: int) -> BoundedText:
-    """Bound UTF-8 encoded text while retaining its beginning and end."""
+    """Bound UTF-8 encoded text while retaining its beginning and end.
+
+    Effects:
+    pure
+    """
     limit = validate_artifact_limit(max_bytes, source="max_bytes")
     raw = text.encode("utf-8")
     original = len(raw)
@@ -92,7 +104,11 @@ def bound_text_to_bytes(text: str, *, max_bytes: int) -> BoundedText:
 
 
 def oversized_artifact(path: Path, *, max_bytes: int) -> bool:
-    """Return whether an existing regular artifact exceeds the policy."""
+    """Return whether an existing regular artifact exceeds the policy.
+
+    Effects:
+    filesystem-read
+    """
     limit = validate_artifact_limit(max_bytes, source="max_bytes")
     return path.is_file() and path.stat().st_size > limit
 

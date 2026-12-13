@@ -76,6 +76,11 @@ def list_task_summaries(
     archived_only: bool = False,
     slug: str | None = None,
 ) -> list[dict[str, object]]:
+    """List task summaries with visibility, active-stage, and reference fields.
+
+    Effects:
+    filesystem-read
+    """
     if include_archived and archived_only:
         raise make_launch_error(
             "Use either include_archived or archived_only, not both.",
@@ -132,10 +137,20 @@ def list_task_summaries(
 
 
 def resolve_active_task(workspace_root: Path) -> TaskRecord:
+    """Resolve the workspace's current active task.
+
+    Effects:
+    filesystem-read
+    """
     return storage_resolve_active_task(workspace_root)
 
 
 def show_active_task(workspace_root: Path) -> dict[str, object]:
+    """Show the active task and its active-task metadata.
+
+    Effects:
+    filesystem-read
+    """
     state = load_active_task_state(workspace_root)
     if state is None:
         raise NoActiveTask()
@@ -285,6 +300,11 @@ def show_task(
     *,
     include_archived: bool = False,
 ) -> dict[str, object]:
+    """Show a task with its runs, plans, links, and relationship context.
+
+    Effects:
+    filesystem-read
+    """
     direct_payload = _show_direct_uuid_task_with_relation_errors(workspace_root, ref)
     if direct_payload is not None:
         return direct_payload
@@ -428,6 +448,11 @@ def build_task_relationship_payload(
     workspace_root: Path,
     task: TaskRecord,
 ) -> dict[str, object]:
+    """Build parent and follow-up task summaries for one task.
+
+    Effects:
+    filesystem-read
+    """
     parent_task = None
     if task.parent_task_uuid is not None or task.parent_task_id is not None:
         parent = resolve_task(

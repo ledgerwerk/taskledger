@@ -64,6 +64,14 @@ def create_command(
     ] = None,
     slug: Annotated[str | None, typer.Option("--slug")] = None,
 ) -> None:
+    """Create a task with the requested description and slug.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         task = create_task(
@@ -151,6 +159,15 @@ def record_command(
         ),
     ] = None,
 ) -> None:
+    """Record completed work as a terminal task with evidence.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     desc_text = read_text_input(text=description, from_file=from_file)
     # Parse --change inputs
@@ -229,6 +246,14 @@ def follow_up_command(
     label: Annotated[list[str] | None, typer.Option("--label")] = None,
     reason: Annotated[str | None, typer.Option("--reason")] = None,
 ) -> None:
+    """Create a follow-up task from a completed parent task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         payload = create_follow_up_task(
@@ -276,6 +301,12 @@ def list_command(
     ] = False,
     slug: Annotated[str | None, typer.Option("--slug", help="Filter by slug.")] = None,
 ) -> None:
+    """List task summaries using the selected visibility filters.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     if archived and include_archived:
         error = LaunchError("Use either --archived or --include-archived, not both.")
@@ -318,6 +349,12 @@ def list_command(
 
 
 def active_command(ctx: typer.Context) -> None:
+    """Show the active task for the current project.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         payload = show_active_task(state.cwd)
@@ -337,6 +374,14 @@ def activate_command(
     reason: Annotated[str | None, typer.Option("--reason")] = None,
     force: Annotated[bool, typer.Option("--force")] = False,
 ) -> None:
+    """Set the current task as active.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         payload = activate_task(state.cwd, ref, reason=reason, force=force)
@@ -352,6 +397,14 @@ def deactivate_command(
     reason: Annotated[str, typer.Option("--reason")],
     force: Annotated[bool, typer.Option("--force")] = False,
 ) -> None:
+    """Deactivate the current active task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         payload = deactivate_task(state.cwd, reason=reason, force=force)
@@ -373,6 +426,13 @@ def show_command(
         ),
     ] = False,
 ) -> None:
+    """Show a task record and its related task information.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         explicit_ref = task_arg if task_arg and not task_ref else task_ref
@@ -470,6 +530,14 @@ def archive_command(
     ],
     force: Annotated[bool, typer.Option("--force")] = False,
 ) -> None:
+    """Archive a task through the explicit archive operation.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         payload = archive_task(state.cwd, ref, reason=reason, force=force)
@@ -514,6 +582,14 @@ def unarchive_command(
         ),
     ] = False,
 ) -> None:
+    """Unarchive a task and optionally reopen it for new work.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         payload = unarchive_task(
@@ -569,6 +645,14 @@ def edit_command(
         typer.Option("--active", help="Explicitly edit the active task."),
     ] = False,
 ) -> None:
+    """Edit task metadata and notes.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -617,6 +701,14 @@ def cancel_command(
         typer.Option("--active", help="Explicitly cancel the active task."),
     ] = False,
 ) -> None:
+    """Cancel the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -677,6 +769,15 @@ def uncancel_command(
         typer.Option("--active", help="Explicitly uncancel the active task."),
     ] = False,
 ) -> None:
+    """Restore a cancelled task with explicit actor and stage metadata.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -731,6 +832,14 @@ def close_command(
     task_ref: TaskOption = None,
     note: Annotated[str | None, typer.Option("--note")] = None,
 ) -> None:
+    """Close the selected task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -759,6 +868,12 @@ def events_command(
     ] = False,
     limit: Annotated[int, typer.Option("--limit", help="Max events to show.")] = 50,
 ) -> None:
+    """List task events for one task or across the project.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     events = _list_events(state.cwd)
     if not all_tasks:
@@ -795,6 +910,12 @@ def dossier_command(
     task_ref: TaskOption = None,
     format_name: Annotated[str, typer.Option("--format")] = "markdown",
 ) -> None:
+    """Render a task dossier in the selected output format.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -828,6 +949,13 @@ def transcript_command(
     failures: Annotated[bool, typer.Option("--failures")] = False,
     limit: Annotated[int | None, typer.Option("--limit")] = None,
 ) -> None:
+    """Render a task transcript and optionally write it to a file.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         exclusive = sum([review, raw, failures])
@@ -914,6 +1042,13 @@ def report_command(
         ),
     ] = True,
 ) -> None:
+    """Render a task report and optionally write it to a file.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -988,6 +1123,13 @@ def export_command(
         int, typer.Option("--max-total-source-bytes")
     ] = 1_000_000,
 ) -> None:
+    """Export a task record and selected source artifacts.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -1029,6 +1171,11 @@ def export_command(
 
 
 def register_task_commands(app: typer.Typer) -> None:
+    """Register task lifecycle, reporting, and export commands.
+
+    Effects:
+    process-state
+    """
     app.command("create")(create_command)
     app.command("record")(record_command)
     app.command("follow-up")(follow_up_command)

@@ -24,6 +24,12 @@ from taskledger.errors import LaunchError
 
 @dataclass(frozen=True)
 class ArchiveExportRequest:
+    """Normalized selectors and options for archive export.
+
+    Effects:
+    pure
+    """
+
     target_or_output: str | None
     task_ref: str | None
     output: Path | None
@@ -35,6 +41,12 @@ class ArchiveExportRequest:
 
 @dataclass(frozen=True)
 class ArchiveImportRequest:
+    """Normalized source and policy options for archive import.
+
+    Effects:
+    pure
+    """
+
     source: Path
     replace: bool
     dry_run: bool
@@ -43,6 +55,11 @@ class ArchiveImportRequest:
 
 
 def looks_like_archive_output_target(value: str) -> bool:
+    """Classify a positional path as an archive output target.
+
+    Effects:
+    pure
+    """
     candidate = value.strip()
     lowered = candidate.lower()
     if lowered.endswith((".tar.gz", ".tgz", ".json")):
@@ -59,6 +76,11 @@ def resolve_archive_export_request(
     state: CLIState,
     request: ArchiveExportRequest,
 ) -> tuple[Path | None, list[str]]:
+    """Resolve archive output and task selectors from CLI arguments.
+
+    Effects:
+    filesystem-read
+    """
     resolved_output = request.output
     task_refs: list[str] = []
     if request.task_ref is not None:
@@ -107,6 +129,13 @@ def run_archive_export(
     state: CLIState,
     request: ArchiveExportRequest,
 ) -> dict[str, object]:
+    """Export selected project or task state into an archive.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     resolved_output, task_refs = resolve_archive_export_request(state, request)
     return project_export_archive(
         state.cwd,
@@ -124,6 +153,13 @@ def run_archive_import(
     *,
     is_json_content: Callable[[Path], bool],
 ) -> tuple[dict[str, object], str]:
+    """Import JSON content or a taskledger archive using selected policies.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     source = request.source
     if source.suffix == ".json" or is_json_content(source):
         text = source.read_text(encoding="utf-8")
@@ -151,6 +187,11 @@ def run_archive_import(
 
 
 def render_archive_export_human(payload: dict[str, object]) -> str:
+    """Render a concise human summary of archive export results.
+
+    Effects:
+    pure
+    """
     counts = cast(dict[str, object], payload.get("counts", {}))
     project_name = cast(str | None, payload.get("project_name"))
     project_uuid = payload["project_uuid"]
@@ -202,6 +243,14 @@ def export_command(
         typer.Option("--overwrite", help="Allow overwriting an existing output file."),
     ] = False,
 ) -> None:
+    """Run archive export and emit the selected output representation.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -252,6 +301,14 @@ def import_command(
         ),
     ] = "preserve",
 ) -> None:
+    """Run archive import and report imported or dry-run state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     try:
@@ -329,5 +386,10 @@ def _is_json_content(path: Path) -> bool:
 
 
 def register_archive_commands(app: typer.Typer) -> None:
+    """Register archive export and import commands on the root app.
+
+    Effects:
+    process-state
+    """
     app.command("export")(export_command)
     app.command("import")(import_command)

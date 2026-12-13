@@ -65,4 +65,9 @@ def plan_guidance(
     workspace_root: Path,
     task_ref: str,
 ) -> dict[str, object]:
+    """Return current planning guidance for a task.
+
+    Effects:
+    filesystem-read
+    """
     return _planning_guidance_payload(workspace_root, task_ref)

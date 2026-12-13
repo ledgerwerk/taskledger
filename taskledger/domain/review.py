@@ -24,6 +24,12 @@ ReviewSource = Literal["working_tree", "commit", "manual"]
 
 @dataclass(slots=True, frozen=True)
 class CodeReviewRecord:
+    """Immutable review result and evidence for a task implementation.
+
+    Effects:
+    system-time
+    """
+
     review_id: str
     task_id: str
     implementation_run: str | None
@@ -54,6 +60,14 @@ class CodeReviewRecord:
     object_type: str = "code_review"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize review evidence with its stable identifier.
+
+        Effects:
+        pure
+
+        post[]: __return__["review_id"] == self.review_id
+        post[]: __return__["task_id"] == self.task_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -83,6 +97,14 @@ class CodeReviewRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> CodeReviewRecord:
+        """Parse review evidence and validate its result fields.
+
+        Effects:
+        system-time
+
+        post[]: __return__.review_id == data["review_id"]
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="code_review")
         result = _optional_string(data.get("result")) or "blocked"
         if result not in {"pass", "fail", "blocked"}:

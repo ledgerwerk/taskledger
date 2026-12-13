@@ -277,6 +277,12 @@ def _emit_inspection(
 
 @migrate_app.callback(invoke_without_command=True)
 def migrate_callback(ctx: typer.Context) -> None:
+    """Inspect migration state when no migration subcommand is selected.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     if ctx.invoked_subcommand is not None:
         return
     try:
@@ -292,6 +298,12 @@ def migration_journal_status_command(
     ctx: typer.Context,
     journal: Annotated[Path, typer.Argument()],
 ) -> None:
+    """Show the status of a Ledgercore migration journal.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     del state
     try:
@@ -309,6 +321,14 @@ def migration_journal_recover_command(
     ctx: typer.Context,
     journal: Annotated[Path, typer.Argument()],
 ) -> None:
+    """Recover an interrupted Ledgercore migration journal.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     del state
     try:
@@ -334,6 +354,12 @@ def migrate_inspect_command(
     ] = None,
     project_uuid: Annotated[str | None, typer.Option("--project-uuid")] = None,
 ) -> None:
+    """Inspect source and target state for the requested migration.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     try:
         payload = _inspect(
             ctx,
@@ -361,6 +387,12 @@ def migrate_status_command(
     ] = None,
     project_uuid: Annotated[str | None, typer.Option("--project-uuid")] = None,
 ) -> None:
+    """Show compact migration readiness and status details.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     try:
         payload = _inspect(
             ctx,
@@ -411,6 +443,14 @@ def migrate_apply_command(
     backup_dir: Annotated[Path | None, typer.Option("--backup-dir")] = None,
     retire_source: Annotated[bool, typer.Option("--retire-source")] = False,
 ) -> None:
+    """Apply the reviewed migration or report a dry-run inspection.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     state = ctx.obj
     assert isinstance(state, CLIState)
     options = _common_options(
@@ -788,6 +828,12 @@ def migrate_recover_command(
     Without --journal, inspect the active ledger's reviewed task-directory recovery
     plan or apply, resume, or roll back the specified plan. With --journal, inspect
     and recover a Ledgercore migration journal.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
     """
     state = ctx.obj
     assert isinstance(state, CLIState)
@@ -997,6 +1043,11 @@ def migrate_cleanup_command(
 
     Removes stage and backup paths owned by the migration journal.
     Requires the migration to be committed/complete.
+
+
+    Effects:
+    filesystem-read
+    process-io
     """
     state = ctx.obj
     assert isinstance(state, CLIState)

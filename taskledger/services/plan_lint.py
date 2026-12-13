@@ -44,6 +44,12 @@ _REQUIRED_APPROVAL_HEADINGS = (
 
 @dataclass(frozen=True, slots=True)
 class PlanLintIssue:
+    """One plan lint finding with a source location and remediation hint.
+
+    Effects:
+    pure
+    """
+
     severity: Severity
     code: str
     location: str
@@ -51,6 +57,11 @@ class PlanLintIssue:
     hint: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the finding and optional remediation hint.
+
+        Effects:
+        pure
+        """
         result: dict[str, object] = {
             "severity": self.severity,
             "code": self.code,
@@ -63,6 +74,12 @@ class PlanLintIssue:
 
 
 class PlanLintPayload(TypedDict):
+    """Typed mapping returned by plan lint operations.
+
+    Effects:
+    pure
+    """
+
     kind: str
     task_id: str
     plan_id: str
@@ -80,6 +97,11 @@ def lint_plan(
     version: int | None = None,
     strict: bool = False,
 ) -> PlanLintPayload:
+    """Lint a task plan and report actionable errors and warnings.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     if version is not None:
         plan = resolve_plan(workspace_root, task.id, version=version)

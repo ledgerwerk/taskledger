@@ -18,6 +18,13 @@ from taskledger.domain.states import (
 
 @dataclass(slots=True, frozen=True)
 class TaskEvent:
+    """Immutable task event with a generated identifier by default.
+
+    Effects:
+    system-time
+    random
+    """
+
     ts: str
     event: str
     task_id: str
@@ -32,6 +39,14 @@ class TaskEvent:
     task_uuid: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize event data without changing its identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["event_id"] == self.event_id
+        post[]: __return__["task_id"] == self.task_id
+        """
         payload: dict[str, object] = {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -50,6 +65,14 @@ class TaskEvent:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> TaskEvent:
+        """Parse event data and preserve its event identifier.
+
+        Effects:
+        system-time
+
+        post[]: __return__.event_id == data["event_id"]
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="event")
         payload = data.get("data")
         return cls(

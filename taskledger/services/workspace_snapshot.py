@@ -36,16 +36,31 @@ SNAPSHOT_FORMAT = "worktree-content:v1"
 
 @dataclass(slots=True, frozen=True)
 class GitStatusEntry:
+    """Git status path and state in the captured workspace snapshot.
+
+    Effects:
+    pure
+    """
+
     path: str
     status: str
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the path and its Git status value.
+
+        Effects:
+        pure
+        """
         return {"path": self.path, "status": self.status}
 
 
 @dataclass(slots=True, frozen=True)
 class CurrentWorkspaceState:
-    """Immutable current-workspace snapshot captured once per doctor invocation."""
+    """Immutable Git and content state captured for one workspace.
+
+    Effects:
+    pure
+    """
 
     git_root: Path | None
     commit: str | None
@@ -56,6 +71,11 @@ class CurrentWorkspaceState:
 
     @property
     def status_hash(self) -> str | None:
+        """Hash the sorted Git status entries, when present.
+
+        Effects:
+        pure
+        """
         import hashlib
 
         if not self.status_entries:
@@ -65,6 +85,11 @@ class CurrentWorkspaceState:
 
     @property
     def diff_hash(self) -> str | None:
+        """Hash the captured binary diff, when present.
+
+        Effects:
+        pure
+        """
         import hashlib
 
         if self.diff_binary is None or not self.diff_binary.strip():
@@ -73,11 +98,22 @@ class CurrentWorkspaceState:
 
     @property
     def dirty(self) -> bool:
+        """Whether Git reports any included workspace changes.
+
+        Effects:
+        pure
+        """
         return bool(self.status_entries)
 
 
 @dataclass(slots=True, frozen=True)
 class WorktreePathEntry:
+    """One path's status and content details in a worktree snapshot.
+
+    Effects:
+    pure
+    """
+
     path: str
     status: str
     exists: bool
@@ -86,10 +122,20 @@ class WorktreePathEntry:
     content_hash: str | None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the path entry using its stored field names.
+
+        Effects:
+        pure
+        """
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> WorktreePathEntry:
+        """Build a path entry from a loosely typed manifest object.
+
+        Effects:
+        pure
+        """
         size = data.get("size")
         content_hash = data.get("content_hash")
         return cls(
@@ -104,6 +150,12 @@ class WorktreePathEntry:
 
 @dataclass(slots=True, frozen=True)
 class WorkspaceContentSnapshot:
+    """Content identity and entries for a captured workspace.
+
+    Effects:
+    pure
+    """
+
     git_commit: str | None
     dirty: bool | None
     content_hash: str | None
@@ -113,6 +165,11 @@ class WorkspaceContentSnapshot:
     captured_at: str | None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the content snapshot manifest.
+
+        Effects:
+        pure
+        """
         return {
             "format": SNAPSHOT_FORMAT,
             "git_commit": self.git_commit,
@@ -126,6 +183,11 @@ class WorkspaceContentSnapshot:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> WorkspaceContentSnapshot:
+        """Parse a content snapshot manifest into typed entries.
+
+        Effects:
+        pure
+        """
         raw_entries = data.get("entries")
         entries = (
             tuple(
@@ -155,6 +217,12 @@ class WorkspaceContentSnapshot:
 
 @dataclass(slots=True, frozen=True)
 class ImplementationSnapshotEvaluation:
+    """Comparison result for an implementation workspace baseline.
+
+    Effects:
+    pure
+    """
+
     ok: bool
     reason_code: str
     message: str
@@ -172,6 +240,11 @@ class ImplementationSnapshotEvaluation:
     details: dict[str, object]
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize comparison status, reasons, and changed-path details.
+
+        Effects:
+        pure
+        """
         return asdict(self)
 
 
@@ -266,13 +339,22 @@ def _entry_for_path(root: Path, path: str, status: str) -> WorktreePathEntry:
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceSnapshotExclusions:
-    """Resolved mutable Taskledger roots represented relative to Git root."""
+    """Resolved Git-relative roots excluded from workspace content identity.
+
+    Effects:
+    pure
+    """
 
     git_root: Path
     relative_prefixes: tuple[str, ...]
     relative_paths: tuple[str, ...] = ()
 
     def excludes(self, path: str) -> bool:
+        """Whether a Git-relative path belongs to an excluded managed root.
+
+        Effects:
+        pure
+        """
         normalized = path.replace("\\", "/").strip("/")
         return (
             any(
@@ -283,7 +365,11 @@ class WorkspaceSnapshotExclusions:
         )
 
     def classification(self, path: str) -> str:
-        """Classify a path using the same policy as snapshot capture."""
+        """Classify a path as managed state or project input.
+
+        Effects:
+        pure
+        """
         return "taskledger-managed" if self.excludes(path) else "project-input"
 
 
@@ -373,6 +459,11 @@ def workspace_snapshot_manifest_path(
     task_id: str,
     run_id: str,
 ) -> Path:
+    """Resolve the managed manifest path for a task run.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.task_identity import task_identity_for_ref
 
     paths = resolve_taskledger_paths(workspace_root)
@@ -399,6 +490,13 @@ def capture_workspace_content_snapshot(
     *,
     snapshot_path: Path | None = None,
 ) -> WorkspaceContentSnapshot:
+    """Capture tracked and untracked path contents for workspace identity.
+
+    Effects:
+    filesystem-read
+    process_exec
+    system-time
+    """
     root = git_root(workspace_root)
     if root is None:
         return WorkspaceContentSnapshot(None, None, None, None, 0, (), utc_now_iso())
@@ -449,7 +547,12 @@ def capture_current_workspace_state(
     include_content: bool = False,
     snapshot_path: Path | None = None,
 ) -> CurrentWorkspaceState:
-    """Capture the current Git workspace state once for reuse across tasks."""
+    """Capture Git status, optional diff, and optional content entries.
+
+    Effects:
+    filesystem-read
+    process_exec
+    """
     root = git_root(workspace_root)
     if root is None:
         return CurrentWorkspaceState(None, None, (), None, ())
@@ -514,6 +617,13 @@ def save_workspace_snapshot_manifest(
     run_id: str,
     snapshot: WorkspaceContentSnapshot,
 ) -> str:
+    """Atomically write a content snapshot manifest under managed runtime state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    """
     path = workspace_snapshot_manifest_path(workspace_root, task_id, run_id)
     snapshot_root = git_root(workspace_root)
     if snapshot_root is not None:
@@ -541,6 +651,11 @@ def load_workspace_snapshot_manifest(
     task_id: str,
     ref: str,
 ) -> WorkspaceContentSnapshot | None:
+    """Load a stored content snapshot manifest when it exists.
+
+    Effects:
+    filesystem-read
+    """
     paths = resolve_taskledger_paths(workspace_root)
     if ref.startswith(("runtime/checkouts/", "runtime/workspace-snapshots/")):
         path = paths.runtime_root / Path(ref).relative_to("runtime")
@@ -651,6 +766,13 @@ def compare_implementation_snapshot(
     *,
     current: CurrentWorkspaceState | None = None,
 ) -> ImplementationSnapshotEvaluation:
+    """Compare a finished implementation baseline with current workspace state.
+
+    Effects:
+    filesystem-read
+    process_exec
+    system-time
+    """
     if current is not None and current.git_root is not None:
         current_legacy = WorkspaceSnapshot(
             git_commit=current.commit,
@@ -863,6 +985,14 @@ def refresh_implementation_snapshot(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
+    """Refresh an implementation baseline after explicit lifecycle checks.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     reason_text = reason.strip()
     if not reason_text:
         raise _cli_error(

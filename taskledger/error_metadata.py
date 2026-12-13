@@ -6,7 +6,11 @@ from taskledger.errors import TaskledgerError, error_exit_code_for_code
 
 
 def exit_code_from_message(message: str, default: int) -> int:
-    """Map legacy error messages to the CLI exit-code contract."""
+    """Map legacy error messages to the CLI exit-code contract.
+
+    Effects:
+    pure
+    """
     lowered = message.lower()
     if "not found" in lowered or lowered.startswith("no plans found"):
         return 3
@@ -18,6 +22,11 @@ def exit_code_from_message(message: str, default: int) -> int:
 
 
 def launch_error_exit_code(exc: Exception, default: int = 1) -> int:
+    """Resolve an exception's stable CLI exit code.
+
+    Effects:
+    pure
+    """
     code = getattr(exc, "taskledger_exit_code", None)
     if not isinstance(code, int):
         code = getattr(exc, "exit_code", None)
@@ -34,6 +43,11 @@ def launch_error_exit_code(exc: Exception, default: int = 1) -> int:
 
 
 def error_exit_code(error: Exception | str) -> int:
+    """Map an exception or legacy message to its CLI exit code.
+
+    Effects:
+    pure
+    """
     if isinstance(error, Exception):
         return launch_error_exit_code(error)
     return exit_code_from_message(str(error), 1)
@@ -67,6 +81,11 @@ def error_code(
     explicit_error_type: str | None = None,
     explicit_exit_code: int | None = None,
 ) -> str:
+    """Return a stable machine-readable error code for an exception or message.
+
+    Effects:
+    pure
+    """
     if isinstance(error, TaskledgerError):
         explicit = getattr(error, "__dict__", {}).get("taskledger_error_code")
         if isinstance(explicit, str) and explicit not in {
@@ -118,6 +137,11 @@ def error_code(
 
 
 def task_id_from_value(value: object) -> str | None:
+    """Extract a task identifier from a supported result mapping.
+
+    Effects:
+    pure
+    """
     if isinstance(value, dict):
         direct = value.get("task_id")
         if isinstance(direct, str):

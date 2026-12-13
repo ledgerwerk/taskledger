@@ -168,6 +168,11 @@ def inspect_schema(
     *,
     inspect_project: Callable[[Path], dict[str, object]] | None = None,
 ) -> dict[str, object]:
+    """Inspect project schema versions and physical storage layout.
+
+    Effects:
+    filesystem-read
+    """
     try:
         load_project_context(workspace_root, require_initialized=False)
     except LaunchError as exc:

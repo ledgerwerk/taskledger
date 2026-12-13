@@ -24,6 +24,12 @@ from taskledger.storage.layout_migration import (
 
 @dataclass(frozen=True, slots=True)
 class MigrationOptions:
+    """Select source and target locations for storage migration.
+
+    Effects:
+    pure
+    """
+
     sibling_ledger_root: Path | None = None
     source_data_root: Path | None = None
     source_checkout_id: str | None = None
@@ -43,7 +49,12 @@ def inspect_migration(
     project_uuid: str | None = None,
     sibling_ledger_root: Path | None = None,
 ) -> TaskledgerMigrationInspection:
-    """Inspect the project migration without changing the filesystem."""
+    """Inspect the project migration without changing the filesystem.
+
+    Effects:
+    filesystem-read
+    """
+
     selected = options or MigrationOptions(
         sibling_ledger_root=sibling_ledger_root,
         source_data_root=source_data_root,
@@ -78,7 +89,14 @@ def apply_migration(
     project_uuid: str | None = None,
     sibling_ledger_root: Path | None = None,
 ) -> dict[str, object]:
-    """Inspect and apply one project migration through one coordinator."""
+    """Inspect and apply one project migration through one coordinator.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
+
     selected = options or MigrationOptions(
         sibling_ledger_root=sibling_ledger_root,
         source_data_root=source_data_root,

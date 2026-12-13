@@ -16,7 +16,11 @@ def build_validation_gate_report(
     task: TaskRecord,
     run: TaskRunRecord | None = None,
 ) -> dict[str, object]:
-    """Build a comprehensive validation gate report."""
+    """Build blockers and evidence for the current validation gate.
+
+    Effects:
+    filesystem-read
+    """
     run = run or optional_run(workspace_root, task, task.latest_validation_run)
 
     report: dict[str, Any] = {

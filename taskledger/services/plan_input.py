@@ -62,7 +62,11 @@ _TODO_FILES = "files"
 
 @dataclass(frozen=True, slots=True)
 class PlanInputIssue:
-    """A single indexed warning or error found in editable plan input."""
+    """One indexed warning or error found in editable plan input.
+
+    Effects:
+    pure
+    """
 
     severity: Severity
     code: str
@@ -71,6 +75,11 @@ class PlanInputIssue:
     hint: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the issue and optional hint.
+
+        Effects:
+        pure
+        """
         result: dict[str, object] = {
             "severity": self.severity,
             "code": self.code,
@@ -84,7 +93,11 @@ class PlanInputIssue:
 
 @dataclass(frozen=True, slots=True)
 class ParsedPlanInput:
-    """Normalized editable plan input plus collected diagnostics."""
+    """Normalized plan content and diagnostics collected during parsing.
+
+    Effects:
+    pure
+    """
 
     front_matter: dict[str, object]
     body: str
@@ -100,22 +113,47 @@ class ParsedPlanInput:
 
     @property
     def has_errors(self) -> bool:
+        """Return whether any parsed field has an error.
+
+        Effects:
+        pure
+        """
         return any(issue.severity == "error" for issue in self.issues)
 
     @property
     def errors(self) -> tuple[PlanInputIssue, ...]:
+        """Return only error-severity diagnostics.
+
+        Effects:
+        pure
+        """
         return tuple(issue for issue in self.issues if issue.severity == "error")
 
     @property
     def warnings(self) -> tuple[PlanInputIssue, ...]:
+        """Return only warning-severity diagnostics.
+
+        Effects:
+        pure
+        """
         return tuple(issue for issue in self.issues if issue.severity == "warning")
 
     def summary(self) -> dict[str, int]:
+        """Count collected errors and warnings.
+
+        Effects:
+        pure
+        """
         errors = sum(1 for issue in self.issues if issue.severity == "error")
         warnings = sum(1 for issue in self.issues if issue.severity == "warning")
         return {"errors": errors, "warnings": warnings}
 
     def parsed_counts(self) -> dict[str, int]:
+        """Count parsed plan elements and body lines.
+
+        Effects:
+        pure
+        """
         return {
             "criteria": len(self.criteria),
             "todos": len(self.todos),
@@ -132,6 +170,9 @@ class PlanInputError(LaunchError):
     This is reserved for structural failures (malformed YAML, front matter that
     is not a mapping, non-list ``acceptance_criteria``/``todos``). Individual
     field problems are collected as :class:`PlanInputIssue` records instead.
+
+    Effects:
+    pure
     """
 
     code = "PLAN_INPUT_ERROR"
@@ -150,7 +191,11 @@ def parse_plan_input(
     ``strict`` upgrades unknown-field findings from warnings to errors. Field
     alias diagnostics (``description`` as alias for ``text``) are always
     warnings because the value can be normalized safely.
+
+    Effects:
+    filesystem-read
     """
+
     front_matter, plan_body = _split_front_matter(body)
     issues: list[PlanInputIssue] = []
     parsed_criteria = _criteria_from_input(front_matter, criteria, strict, issues)
@@ -201,7 +246,11 @@ def check_plan_input(
     locking, or releasing anything. Worker-pipeline validation reads the
     project config. ``task_id`` is included when known so callers can carry it
     without forcing a task lookup.
+
+    Effects:
+    filesystem-read
     """
+
     parsed = parse_plan_input(workspace_root, body, criteria=criteria, strict=strict)
     error_count = len(parsed.errors)
     warning_count = len(parsed.warnings)
@@ -219,7 +268,11 @@ def check_plan_input(
 
 
 def plan_input_schema_text() -> str:
-    """Printable editable plan input schema for ``task ledger schema``."""
+    """Return the editable plan input schema text.
+
+    Effects:
+    pure
+    """
     return (
         "Editable plan input schema\n"
         "\n"
@@ -276,13 +329,14 @@ def plan_input_error(
 ) -> LaunchError:
     """Convert parser errors into a LaunchError with structured diagnostics.
 
-    The alias (``description``) and unknown-field findings that the parser
-    collects are surfaced through ``taskledger_data`` and a deterministic
-    remediation path so an agent can recover without inspecting source.
-    The aggregate message includes the first error message so callers can
-    surface a concrete reason in the human/JSON output without inspecting
-    ``taskledger_data``.
+    Alias and unknown-field findings are exposed through ``taskledger_data``
+    with deterministic remediation commands. The aggregate message includes
+    the first error so callers can report a concrete reason directly.
+
+    Effects:
+    pure
     """
+
     locations = ", ".join(issue.location for issue in parsed.errors) or "plan input"
     first_message = parsed.errors[0].message if parsed.errors else ""
     message = (

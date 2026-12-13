@@ -19,6 +19,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class ReleaseRecord:
+    """Immutable project release boundary metadata.
+
+    Effects:
+    system-time
+    """
+
     version: str
     boundary_task_id: str
     created_at: str = field(default_factory=utc_now_iso)
@@ -33,6 +39,14 @@ class ReleaseRecord:
     boundary_task_uuid: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize release metadata with its version boundary.
+
+        Effects:
+        pure
+
+        post[]: __return__["version"] == self.version
+        post[]: __return__["boundary_task_id"] == self.boundary_task_id
+        """
         payload: dict[str, object] = {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -51,6 +65,14 @@ class ReleaseRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> ReleaseRecord:
+        """Parse release metadata and preserve its version boundary.
+
+        Effects:
+        system-time
+
+        post[]: __return__.version == data["version"]
+        post[]: __return__.boundary_task_id == data["boundary_task_id"]
+        """
         _require_contract(data, expected_object_type="release")
         return cls(
             version=_string_value(data, "version"),

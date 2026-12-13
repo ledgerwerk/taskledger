@@ -42,6 +42,14 @@ def garbage_collect_command(
         typer.Option("--reason", help="Reason for deleting evidence or runtime files."),
     ] = "",
 ) -> None:
+    """Preview or apply the requested maintenance collection policy.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     from taskledger.api.maintenance import garbage_collect
 
     state = ctx.obj

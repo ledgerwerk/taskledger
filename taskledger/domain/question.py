@@ -21,6 +21,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class QuestionRecord:
+    """Immutable task question and recorded answer.
+
+    Effects:
+    system-time
+    """
+
     id: str
     task_id: str
     question: str
@@ -40,6 +46,14 @@ class QuestionRecord:
     object_type: str = "question"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize question state with its stable identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["id"] == self.id
+        post[]: __return__["task_id"] == self.task_id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -74,6 +88,14 @@ class QuestionRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> QuestionRecord:
+        """Parse question state and normalize its status.
+
+        Effects:
+        system-time
+
+        post[]: __return__.id == data["id"]
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="question")
         return cls(
             id=_string_value(data, "id"),

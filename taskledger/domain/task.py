@@ -30,6 +30,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class TaskRecord:
+    """Immutable task metadata, lifecycle state, and local relationships.
+
+    Effects:
+    system-time
+    """
+
     id: str
     slug: str
     title: str
@@ -70,6 +76,14 @@ class TaskRecord:
     parent_task_uuid: str | None = None
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize task data while preserving stable identity and status.
+
+        Effects:
+        pure
+
+        post[]: __return__["id"] == self.id
+        post[]: __return__["status_stage"] == self.status_stage
+        """
         payload: dict[str, object] = {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -130,6 +144,13 @@ class TaskRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> TaskRecord:
+        """Parse task data and preserve its stable identifier.
+
+        Effects:
+        system-time
+
+        post[]: __return__.id == data["id"]
+        """
         _require_contract(data, expected_object_type="task")
         return cls(
             id=_string_value(data, "id"),
@@ -195,20 +216,42 @@ class TaskRecord:
 
     @property
     def status(self) -> TaskStatusStage:
+        """Expose the canonical task status stage.
+
+        Effects:
+        pure
+
+        post[]: __return__ == self.status_stage
+        """
         return self.status_stage
 
     @property
     def intro_refs(self) -> tuple[str, ...]:
+        """Expose the introduction reference as a tuple.
+
+        Effects:
+        pure
+        """
         return (self.introduction_ref,) if self.introduction_ref else ()
 
     @property
     def latest_plan(self) -> str | None:
+        """Resolve the latest plan version to its public plan reference.
+
+        Effects:
+        pure
+        """
         if self.latest_plan_version is None:
             return None
         return _plan_id(self.latest_plan_version)
 
     @property
     def accepted_plan(self) -> str | None:
+        """Resolve the accepted plan version to its public plan reference.
+
+        Effects:
+        pure
+        """
         if self.accepted_plan_version is None:
             return None
         return _plan_id(self.accepted_plan_version)
@@ -216,6 +259,12 @@ class TaskRecord:
 
 @dataclass(slots=True, frozen=True)
 class IntroductionRecord:
+    """Immutable task introduction content.
+
+    Effects:
+    system-time
+    """
+
     id: str
     slug: str
     title: str
@@ -228,6 +277,13 @@ class IntroductionRecord:
     object_type: str = "intro"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize introduction content while preserving its identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["id"] == self.id
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -243,6 +299,13 @@ class IntroductionRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> IntroductionRecord:
+        """Parse introduction content while preserving its identity.
+
+        Effects:
+        system-time
+
+        post[]: __return__.id == data["id"]
+        """
         _require_contract(data, expected_object_type="intro")
         return cls(
             id=_string_value(data, "id"),
@@ -260,4 +323,11 @@ class IntroductionRecord:
 
 
 def is_archived_task(task: TaskRecord) -> bool:
+    """Report whether a task has an archive timestamp.
+
+    Effects:
+    pure
+
+    post[]: __return__ == (task.archived_at is not None)
+    """
     return task.archived_at is not None

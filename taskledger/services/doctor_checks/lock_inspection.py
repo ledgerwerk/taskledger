@@ -11,6 +11,11 @@ from taskledger.storage.task_store import resolve_taskledger_paths
 
 
 def inspect_locks(workspace_root: Path) -> dict[str, object]:
+    """Inspect lock records and consistency with task identity and runs.
+
+    Effects:
+    filesystem-read
+    """
     errors: list[str] = []
     diagnostics: list[dict[str, object]] = []
     try:

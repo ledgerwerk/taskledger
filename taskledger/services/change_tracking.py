@@ -114,6 +114,13 @@ def add_change(
     artifact_refs: tuple[str, ...] = (),
     todo_id: str | None = None,
 ) -> CodeChangeRecord:
+    """Record an implementation change against the active run and task.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="record changes on")
     run = _require_running_run(
@@ -187,6 +194,14 @@ def scan_changes(
     from_git: bool,
     summary: str,
 ) -> CodeChangeRecord:
+    """Capture Git change state and record it as implementation evidence.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     if not from_git:
         raise _cli_error(
             "scan-changes currently requires --from-git.",
@@ -220,6 +235,14 @@ def run_planning_command(
     argv: tuple[str, ...],
     command_cwd: Path | None = None,
 ) -> dict[str, object]:
+    """Run and record a command during the active planning run.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process_exec
+    system-time
+    """
     from taskledger.services.agent_logging import record_managed_shell_command
 
     if not argv:
@@ -319,6 +342,11 @@ def show_task_run(
     run_id: str | None = None,
     run_type: str,
 ) -> dict[str, object]:
+    """Resolve and serialize one task run of the requested type.
+
+    Effects:
+    filesystem-read
+    """
     task = resolve_task(workspace_root, task_ref)
     selected_run_id = run_id
     if selected_run_id is None:
@@ -343,6 +371,11 @@ def normalize_task_event_identity(
     *,
     attributions: dict[str, dict[str, object]] | None = None,
 ) -> TaskEvent:
+    """Normalize an event's task identity using recovery attribution data.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.task_identity import (
         AMBIGUOUS_LEGACY_TASK_REF,
         task_identity_for_stored_ref,
@@ -417,6 +450,11 @@ def list_recent_events(
     task_uuid: str | None = None,
     limit: int = 50,
 ) -> list[TaskEvent]:
+    """Return the most recent normalized events, optionally filtered by task UUID.
+
+    Effects:
+    filesystem-read
+    """
     if limit <= 0:
         return []
     from taskledger.storage.event_identity_history import (
@@ -438,6 +476,11 @@ def list_recent_events(
 
 
 def list_events(workspace_root: Path) -> list[dict[str, object]]:
+    """List normalized task events from the project event log.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.event_identity_history import (
         load_event_identity_attributions,
     )

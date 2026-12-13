@@ -24,6 +24,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class EventAttributionAssessment:
+    """Resolved and unresolved event identity evidence for recovery review.
+
+    Effects:
+    pure
+    """
+
     resolved: tuple[dict[str, object], ...]
     unresolved: tuple[dict[str, object], ...]
     unresolved_groups: tuple[dict[str, object], ...] = ()

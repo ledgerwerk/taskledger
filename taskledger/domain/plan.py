@@ -27,6 +27,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class PlanRecord:
+    """Immutable accepted-plan proposal and approval record.
+
+    Effects:
+    system-time
+    """
+
     task_id: str
     plan_version: int
     body: str
@@ -55,6 +61,14 @@ class PlanRecord:
     object_type: str = "plan"
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize plan state while preserving task and version identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["task_id"] == self.task_id
+        post[]: __return__["plan_version"] == self.plan_version
+        """
         return {
             "schema_version": self.schema_version,
             "object_type": self.object_type,
@@ -93,6 +107,13 @@ class PlanRecord:
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> PlanRecord:
+        """Parse plan data and preserve its task identity.
+
+        Effects:
+        system-time
+
+        post[]: __return__.task_id == data["task_id"]
+        """
         _require_contract(data, expected_object_type="plan")
         plan_version = (
             _optional_int(data.get("plan_version"))
@@ -143,4 +164,9 @@ class PlanRecord:
 
     @property
     def plan_id(self) -> str:
+        """Return the canonical identifier for this plan version.
+
+        Effects:
+        pure
+        """
         return _plan_id(self.plan_version)

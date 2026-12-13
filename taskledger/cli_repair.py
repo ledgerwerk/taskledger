@@ -29,6 +29,13 @@ from taskledger.services.doctor import (
 
 
 def emit_reindex_command(ctx: typer.Context) -> None:
+    """Rebuild the task index from canonical records.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     state = cli_state_from_context(ctx)
     try:
         payload = reindex(state.cwd)
@@ -128,6 +135,12 @@ def _doctor_human(
 
 
 def emit_doctor_command(ctx: typer.Context, *, verbose: bool = False) -> None:
+    """Inspect project health and emit doctor diagnostics.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     payload = inspect_project(state.cwd)
     emit_payload(
@@ -138,6 +151,13 @@ def emit_doctor_command(ctx: typer.Context, *, verbose: bool = False) -> None:
 
 
 def emit_doctor_locks_command(ctx: typer.Context) -> None:
+    """Inspect task locks and emit structured diagnostics.
+
+    Effects:
+    filesystem-read
+    process-io
+    system-time
+    """
     state = cli_state_from_context(ctx)
     payload = inspect_locks(state.cwd)
     emit_payload(
@@ -148,6 +168,12 @@ def emit_doctor_locks_command(ctx: typer.Context) -> None:
 
 
 def emit_doctor_schema_command(ctx: typer.Context) -> None:
+    """Inspect persisted storage schema health.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     payload = inspect_schema(state.cwd)
     emit_payload(
@@ -158,6 +184,12 @@ def emit_doctor_schema_command(ctx: typer.Context) -> None:
 
 
 def emit_doctor_indexes_command(ctx: typer.Context) -> None:
+    """Inspect task index health.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     state = cli_state_from_context(ctx)
     payload = inspect_indexes(state.cwd)
     emit_payload(
@@ -315,24 +347,56 @@ def doctor_command(
         ),
     ] = False,
 ) -> None:
+    """Run the project doctor command unless a subcommand is selected.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     if ctx.invoked_subcommand is not None:
         return
     emit_doctor_command(ctx, verbose=verbose)
 
 
 def doctor_locks_command(ctx: typer.Context) -> None:
+    """Emit lock inspection results for the current project.
+
+    Effects:
+    filesystem-read
+    process-io
+    system-time
+    """
     emit_doctor_locks_command(ctx)
 
 
 def doctor_schema_command(ctx: typer.Context) -> None:
+    """Emit schema inspection results for the current project.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     emit_doctor_schema_command(ctx)
 
 
 def doctor_indexes_command(ctx: typer.Context) -> None:
+    """Emit index inspection results for the current project.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     emit_doctor_indexes_command(ctx)
 
 
 def repair_index_command(ctx: typer.Context) -> None:
+    """Rebuild task indexes through the reindex command.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     emit_reindex_command(ctx)
 
 
@@ -344,6 +408,15 @@ def repair_lock_command(
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
+    """Break a task lock through the explicit repair flow.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-identity
+    process-io
+    system-time
+    """
     from taskledger.api.locks import break_lock
 
     state = ctx.obj
@@ -396,6 +469,14 @@ def repair_locks_command(
         str, typer.Option("--reason", help="Reason for breaking locks.")
     ] = "",
 ) -> None:
+    """Inspect or repair inconsistent task locks.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     from taskledger.api.repair import repair_locks
 
     state = ctx.obj
@@ -875,6 +956,14 @@ def repair_allocations_command(
         typer.Option("--tombstone-id", help="Misattributed tombstone ID to correct."),
     ] = None,
 ) -> None:
+    """Inspect or repair incomplete task allocation records.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     from taskledger.api.repair import (
         audit_allocation_repairs,
         reconcile_allocation_tombstone,
@@ -1015,6 +1104,14 @@ def repair_active_task_command(
         str, typer.Option("--reason", help="Reason for the active-task recovery.")
     ] = "",
 ) -> None:
+    """Inspect or repair the active-task pointer with explicit review.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     from taskledger.api.repair import repair_active_task
 
     state = ctx.obj
@@ -1101,6 +1198,12 @@ def repair_project_identity_command(
         typer.Option("--project-uuid", help="Explicit UUID to set."),
     ] = None,
 ) -> None:
+    """Inspect the project's canonical Ledgercore UUID identity.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
     from taskledger.api.repair import repair_project_identity
 
     state = ctx.obj
@@ -1143,6 +1246,13 @@ def repair_task_command(
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
+    """Inspect or record repair metadata for a task record.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     from taskledger.api.tasks import repair_task_record
 
     state = ctx.obj
@@ -1170,6 +1280,14 @@ def repair_run_command(
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
+    """Finish an orphaned task run through the explicit repair flow.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
     from taskledger.api.tasks import repair_orphaned_planning_run
 
     state = ctx.obj
@@ -1222,6 +1340,13 @@ def repair_relation_command(
         str, typer.Option("--reason", help="Reason for repairing this relation.")
     ] = "",
 ) -> None:
+    """Inspect or repair a task relation using a reviewed plan.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     from taskledger.api.repair import repair_task_relation
 
     state = cli_state_from_context(ctx)
@@ -1254,7 +1379,13 @@ def repair_relation_command(
 
 
 def repair_task_dirs_command(ctx: typer.Context) -> None:
-    """Remove empty slug directories backed by valid physical task records."""
+    """Remove empty slug directories backed by valid physical task records.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    """
     from taskledger.services.doctor import cleanup_orphan_slug_dirs
 
     state = ctx.obj
@@ -1274,6 +1405,11 @@ def repair_task_dirs_command(ctx: typer.Context) -> None:
 
 
 def register_repair_commands(repair_app: typer.Typer, doctor_app: typer.Typer) -> None:
+    """Register doctor and repair command handlers.
+
+    Effects:
+    process-state
+    """
     doctor_app.callback()(doctor_command)
     doctor_app.command("locks")(doctor_locks_command)
     doctor_app.command("schema")(doctor_schema_command)

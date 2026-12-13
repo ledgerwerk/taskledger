@@ -20,6 +20,12 @@ from taskledger.errors import LaunchError
 
 
 def register_release_commands(app: typer.Typer) -> None:
+    """Register release-record commands on the supplied Typer app.
+
+    Effects:
+    process-state
+    """
+
     @app.command("tag")
     def tag_command(
         ctx: typer.Context,

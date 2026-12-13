@@ -15,7 +15,11 @@ from taskledger.storage.task_store import (
 def inspect_allocation_protection(
     paths: TaskledgerStoragePaths, actions: list[dict[str, Any]]
 ) -> list[dict[str, object]]:
-    """Collect active pointers, locks, and physical running runs blocking repair."""
+    """Collect active pointers, locks, and running runs that block repair.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.services.lock_inventory import build_lock_inventory
     from taskledger.storage.yaml_store import load_yaml_object
 

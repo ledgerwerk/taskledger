@@ -30,6 +30,11 @@ from taskledger.storage.paths import ProjectPaths
 
 
 def load_json_array(path: Path, label: str) -> list[dict[str, object]]:
+    """Load a JSON array from disk, retaining mapping entries only.
+
+    Effects:
+    filesystem-read
+    """
     try:
         data = _load_json_array(path, label=label, missing="empty", empty="empty")
     except JsonStoreError as exc:
@@ -41,6 +46,13 @@ def load_json_array(path: Path, label: str) -> list[dict[str, object]]:
 
 
 def load_json_object(path: Path, label: str) -> dict[str, object]:
+    """Load one JSON object from disk.
+
+    Effects:
+    filesystem-read
+
+    post[]: isinstance(__return__, dict)
+    """
     try:
         return _load_json_object(path, label=label, missing="error", empty="empty")
     except JsonStoreError as exc:
@@ -51,6 +63,11 @@ def load_json_object(path: Path, label: str) -> dict[str, object]:
 
 
 def write_json(path: Path, payload: object) -> None:
+    """Atomically write JSON data to disk.
+
+    Effects:
+    filesystem-write
+    """
     try:
         _write_json(path, payload, atomic=True)
     except JsonStoreError as exc:
@@ -58,6 +75,11 @@ def write_json(path: Path, payload: object) -> None:
 
 
 def write_text(path: Path, contents: str) -> None:
+    """Write text to disk without newline normalization.
+
+    Effects:
+    filesystem-write
+    """
     try:
         _write_text(path, contents, normalize=False)
     except OSError as exc:
@@ -65,6 +87,11 @@ def write_text(path: Path, contents: str) -> None:
 
 
 def read_text(path: Path) -> str:
+    """Read text from disk without newline normalization.
+
+    Effects:
+    filesystem-read
+    """
     try:
         return _read_text(path, normalize=False)
     except OSError as exc:
@@ -72,10 +99,20 @@ def read_text(path: Path) -> str:
 
 
 def relative_to_project(paths: ProjectPaths, target: Path) -> str:
+    """Render a target relative to the project root.
+
+    Effects:
+    pure
+    """
     return target.relative_to(paths.project_dir).as_posix()
 
 
 def relative_to_workspace(paths: ProjectPaths, target: Path) -> str:
+    """Render a target relative to the workspace when possible.
+
+    Effects:
+    pure
+    """
     try:
         return target.relative_to(paths.workspace_root).as_posix()
     except ValueError:
@@ -83,6 +120,13 @@ def relative_to_workspace(paths: ProjectPaths, target: Path) -> str:
 
 
 def summarize_text(text: str) -> str | None:
+    """Collapse whitespace and bound a text summary to 80 characters.
+
+    Effects:
+    pure
+
+    post[]: __return__ is None or len(__return__) <= 80
+    """
     stripped = " ".join(text.split())
     if not stripped:
         return None
@@ -92,6 +136,13 @@ def summarize_text(text: str) -> str | None:
 
 
 def is_sha256(value: object) -> bool:
+    """Check whether a value is a lowercase SHA-256 hex digest.
+
+    Effects:
+    pure
+
+    post[]: not __return__ or (isinstance(value, str) and len(value) == 64)
+    """
     return (
         isinstance(value, str)
         and len(value) == 64
@@ -100,6 +151,11 @@ def is_sha256(value: object) -> bool:
 
 
 def relative_path_label(root: Path, path: Path) -> str:
+    """Render a path relative to a root when they share a tree.
+
+    Effects:
+    pure
+    """
     try:
         return str(path.relative_to(root))
     except ValueError:
@@ -107,17 +163,33 @@ def relative_path_label(root: Path, path: Path) -> str:
 
 
 def content_hash(text: str) -> str | None:
+    """Hash nonempty text using the shared content-hash format.
+
+    Effects:
+    pure
+
+    post[]: __return__ is None or len(__return__) == 64
+    """
     if not text:
         return None
     return _content_hash(text)
 
 
 def merge_text(current: str, incoming: str, *, prepend: bool) -> str:
+    """Merge two text values using the requested order.
+
+    Effects:
+    pure
+    """
     return _merge_text(current, incoming, prepend=prepend)
 
 
 def try_load_json_object(path: Path, label: str) -> dict[str, object] | None:
-    """Load a JSON object file, returning None if missing or malformed."""
+    """Load a JSON object file, returning None if missing or malformed.
+
+    Effects:
+    filesystem-read
+    """
     if not path.exists():
         return None
     try:

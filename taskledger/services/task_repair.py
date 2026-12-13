@@ -44,6 +44,13 @@ from taskledger.timeutils import utc_now_iso
 
 
 def reindex(workspace_root: Path) -> dict[str, object]:
+    """Rebuild Taskledger indexes and append the repair event.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     context = require_mutable_project_context(workspace_root)
     paths = require_taskledger_layout(workspace_root)
     counts = rebuild_taskledger_indexes(paths)
@@ -65,6 +72,13 @@ def repair_task_record(
     *,
     reason: str,
 ) -> dict[str, object]:
+    """Record a repair inspection without changing task state.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     if not reason.strip():
         raise _cli_error("Task repair requires --reason.", EXIT_CODE_BAD_INPUT)
     task = resolve_task(workspace_root, task_ref)
@@ -114,6 +128,13 @@ def repair_orphaned_planning_run(
     run_id: str | None = None,
     reason: str,
 ) -> dict[str, object]:
+    """Finish an orphaned planning run after checking lock consistency.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     repair_reason = reason.strip()
     if not repair_reason:
         raise _cli_error("Run repair requires --reason.", EXIT_CODE_BAD_INPUT)
@@ -193,7 +214,13 @@ def repair_non_implementation_changes(
     plan_id: str | None = None,
     reason: str = "",
 ) -> dict[str, object]:
-    """Preserve and remove change records that lack implementation provenance."""
+    """Review or remove change records lacking implementation provenance.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     repair_reason = reason.strip()
     if apply and not repair_reason:
         raise _cli_error(
@@ -363,6 +390,13 @@ def repair_planning_command_changes(
     reason: str,
     dry_run: bool = False,
 ) -> dict[str, object]:
+    """Move planning command records to their run worklog when requested.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    system-time
+    """
     repair_reason = reason.strip()
     if not repair_reason:
         raise _cli_error(

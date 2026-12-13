@@ -18,6 +18,12 @@ TaskDirectoryLayoutKind = Literal["empty", "legacy", "uuid", "mixed", "invalid"]
 
 @dataclass(frozen=True, slots=True)
 class LedgerTaskDirectoryLayout:
+    """Inspection results for one ledger's task-directory layout.
+
+    Effects:
+    pure
+    """
+
     ledger_ref: str | None
     tasks_dir: Path
     kind: TaskDirectoryLayoutKind
@@ -32,10 +38,20 @@ class LedgerTaskDirectoryLayout:
 
     @property
     def needs_v5_to_v6(self) -> bool:
+        """Report whether legacy task directories need the v5-to-v6 migration.
+
+        Effects:
+        pure
+        """
         return bool(self.legacy_dirs)
 
     @property
     def is_current(self) -> bool:
+        """Report whether the directory layout is canonical and valid.
+
+        Effects:
+        pure
+        """
         return (
             self.kind in {"empty", "uuid"}
             and not self.invalid_entries
@@ -44,6 +60,11 @@ class LedgerTaskDirectoryLayout:
 
     @property
     def repairable(self) -> bool:
+        """Report whether the inspected layout has a safe repair plan.
+
+        Effects:
+        pure
+        """
         if self.kind == "invalid":
             return False
         if self.kind == "mixed":
@@ -60,6 +81,11 @@ class LedgerTaskDirectoryLayout:
         return True
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize layout details and derived current-state flags.
+
+        Effects:
+        pure
+        """
         payload: dict[str, object] = {
             "tasks_dir": str(self.tasks_dir),
             "kind": self.kind,
@@ -81,6 +107,12 @@ class LedgerTaskDirectoryLayout:
 
 @dataclass(frozen=True, slots=True)
 class TaskDirectoryLayoutInspection:
+    """Project-level inspection results for task-directory storage.
+
+    Effects:
+    pure
+    """
+
     declared_version: int | None
     target_version: int
     ledgers: tuple[LedgerTaskDirectoryLayout, ...]
@@ -92,9 +124,19 @@ class TaskDirectoryLayoutInspection:
 
     @property
     def needs_reconciliation(self) -> bool:
+        """Report whether reconciliation is required.
+
+        Effects:
+        pure
+        """
         return not self.current
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize project inspection results.
+
+        Effects:
+        pure
+        """
         payload: dict[str, object] = {
             "declared_version": self.declared_version,
             "expected_version": self.target_version,
@@ -111,7 +153,11 @@ class TaskDirectoryLayoutInspection:
 def discover_canonical_ledger_refs(
     context: TaskledgerProjectContext,
 ) -> tuple[str, ...]:
-    """Return every layout-6 namespace in deterministic order."""
+    """Return every layout-6 namespace in deterministic order.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.migrations.layout6_branch_layout import (
         discover_layout6_source_for_context,
     )
@@ -298,7 +344,11 @@ def inspect_ledger_task_directory_layout(
     active_task: str | None = None,
     active_task_rebind_uuid: str | None = None,
 ) -> LedgerTaskDirectoryLayout:
-    """Inspect one ledger's task directories and migration journal without mutation."""
+    """Inspect one ledger's task directories and migration journal without mutation.
+
+    Effects:
+    filesystem-read
+    """
     legacy_dirs, uuid_dirs, invalid_entries = _inspect_task_directories(paths.tasks_dir)
     (
         legacy_tombstones,
@@ -453,7 +503,11 @@ def inspect_ledger_task_directory_layout(
 def inspect_task_directory_layout(
     workspace_root: Path,
 ) -> TaskDirectoryLayoutInspection:
-    """Inspect the project-scoped physical task-directory layout."""
+    """Inspect the project-scoped physical task-directory layout.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.project_context import load_project_context
     from taskledger.storage.workspace_paths import taskledger_paths_from_context

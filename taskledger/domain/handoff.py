@@ -30,6 +30,12 @@ from taskledger.timeutils import utc_now_iso
 
 @dataclass(slots=True, frozen=True)
 class TaskHandoffRecord:
+    """Immutable handoff state for continuing work across contexts.
+
+    Effects:
+    system-time
+    """
+
     handoff_id: str
     task_id: str
     mode: Literal["planning", "implementation", "validation", "review", "full"]
@@ -81,6 +87,14 @@ class TaskHandoffRecord:
     created_by: ActorRef = field(default_factory=ActorRef)
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize handoff state with its stable identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["handoff_id"] == self.handoff_id
+        post[]: __return__["task_id"] == self.task_id
+        """
         payload: dict[str, object] = {
             "handoff_id": self.handoff_id,
             "task_id": self.task_id,
@@ -142,6 +156,14 @@ class TaskHandoffRecord:
 
     @classmethod
     def from_dict(cls, data: object) -> TaskHandoffRecord:
+        """Parse handoff state and preserve its identity.
+
+        Effects:
+        system-time
+
+        post[]: __return__.handoff_id == data["handoff_id"]
+        post[]: __return__.task_id == data["task_id"]
+        """
         if not isinstance(data, dict):
             raise LaunchError("Invalid handoff record: expected mapping")
         _require_contract(data, expected_object_type="handoff")

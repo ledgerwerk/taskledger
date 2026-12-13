@@ -12,11 +12,22 @@ from pathlib import Path
 
 @dataclass(frozen=True, slots=True)
 class LedgerLocalMutationResult:
+    """Result metadata for the deprecated local-config compatibility API.
+
+    Effects:
+    pure
+    """
+
     path: Path
     changed: bool
     created: bool
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the compatibility mutation result.
+
+        Effects:
+        pure
+        """
         return {
             "path": str(self.path),
             "changed": self.changed,
@@ -27,7 +38,11 @@ class LedgerLocalMutationResult:
 def ensure_sibling_workspace_provider(
     project_root: Path,
 ) -> LedgerLocalMutationResult:
-    """Return the local overlay path without creating provider topology."""
+    """Return the local overlay path without creating provider topology.
+
+    Effects:
+    pure
+    """
     return LedgerLocalMutationResult(
         project_root / ".ledger" / "ledger.local.toml", False, False
     )

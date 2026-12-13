@@ -47,13 +47,21 @@ def taskledger_paths_from_context(
 ) -> TaskledgerStoragePaths:
     """Derive TaskledgerStoragePaths from an already-loaded project context.
 
-    This avoids re-loading the context when it is already available,
-    e.g. from a command-scoped runtime.
+    This avoids re-loading the context when it is already available, such as
+    from a command-scoped runtime.
+
+    Effects:
+    pure
     """
     return _taskledger_paths_from_project_paths(context, context.paths)
 
 
 def resolve_taskledger_paths(workspace_root: Path) -> TaskledgerStoragePaths:
+    """Resolve canonical Taskledger storage paths for a workspace.
+
+    Effects:
+    filesystem-read
+    """
     from taskledger.storage.project_context import load_project_context
 
     probe = probe_taskledger_project(workspace_root)
