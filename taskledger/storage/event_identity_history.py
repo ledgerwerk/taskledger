@@ -465,8 +465,6 @@ def validate_completed_event_attribution_history(
 
 
 def _transaction_status(paths: _EventHistoryPaths, transaction_id: str) -> str:
-    from taskledger.storage.task_directory_journal import _read_journal
-
     archive = (
         paths.ledger_dir
         / "_recovery"
@@ -476,13 +474,7 @@ def _transaction_status(paths: _EventHistoryPaths, transaction_id: str) -> str:
     if archive.is_symlink():
         raise _history_error(f"Recovery journal archive is a symlink: {archive}.")
     if archive.exists():
-        archived = _read_journal(archive)
-        if archived is None or archived.get("transaction_id") != transaction_id:
-            raise _history_error(f"Recovery journal archive is invalid: {archive}.")
-        status = archived.get("status")
-        if isinstance(status, str):
-            return status
-        raise _history_error(f"Recovery journal archive has no status: {archive}.")
+        return _read_transaction_status(archive, transaction_id)
 
     active = paths.ledger_dir / _MIGRATION_JOURNAL
     if active.is_symlink():
@@ -493,14 +485,21 @@ def _transaction_status(paths: _EventHistoryPaths, transaction_id: str) -> str:
         except (OSError, ValueError) as exc:
             raise _history_error(f"Migration journal is invalid: {active}.") from exc
         if isinstance(raw, dict) and raw.get("transaction_id") == transaction_id:
-            journal = _read_journal(active)
-            if journal is None or journal.get("transaction_id") != transaction_id:
-                raise _history_error(f"Migration journal is invalid: {active}.")
-            status = journal.get("status")
-            if isinstance(status, str):
-                return status
-            raise _history_error(f"Migration journal has no status: {active}.")
+            return _read_transaction_status(active, transaction_id)
     return "replaced"
+
+
+def _read_transaction_status(path: Path, transaction_id: str) -> str:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise _history_error(f"Migration journal is invalid: {path}.") from exc
+    if not isinstance(payload, dict) or payload.get("transaction_id") != transaction_id:
+        raise _history_error(f"Migration journal is invalid: {path}.")
+    status = payload.get("status")
+    if not isinstance(status, str):
+        raise _history_error(f"Migration journal has no status: {path}.")
+    return status
 
 
 def load_event_identity_attributions(

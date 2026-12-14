@@ -114,7 +114,7 @@ They are advanced, repair/migration, or human-oriented support surfaces.
 ## storage and sync subcommands
 
 - `storage where`, `storage path`, `storage validate`, `storage set`, `storage clear-override`
-- `migrate journal status JOURNAL`, `migrate journal recover JOURNAL`
+- Historical formats use a non-mutating Ledgermigrate handoff from doctor.
 - `sync preflight`, `sync status`, `sync commit --message "..."`
 
 ## Supported Python API modules

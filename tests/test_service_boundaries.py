@@ -20,15 +20,6 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
         "Project inspection coordinates ordered read-only diagnostics."
     ),
     "taskledger/services/repair.py": "Repair facade coordinates domain-specific flows.",
-    "taskledger/storage/mixed_layout_journal.py": (
-        "Coordinates resumable mixed-layout apply, verification, and rollback."
-    ),
-    "taskledger/storage/mixed_layout_recovery.py": (
-        "Builds read-only proofs for mixed-layout recovery plans."
-    ),
-    "taskledger/storage/task_directory_migration.py": (
-        "Migrates UUID bundles with durable journal and recovery semantics."
-    ),
     "taskledger/services/handoff.py": (
         "Handoff lifecycle and rendering share one service boundary; contracts "
         "document durability guarantees."
@@ -36,14 +27,6 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
     "taskledger/services/navigation.py": (
         "Action selection and navigation output stay co-located; contracts "
         "document the read-model boundary."
-    ),
-    "taskledger/storage/migrations.py": (
-        "Ordered migration operations stay in one owner; contracts document "
-        "transition and recovery guarantees."
-    ),
-    "taskledger/storage/task_identity.py": (
-        "Canonical identity and recovery decisions share one storage owner; "
-        "contracts record stable identity rules."
     ),
     "taskledger/storage/task_repository.py": (
         "Canonical task-bundle persistence remains in one repository facade; "
@@ -58,13 +41,8 @@ MODULE_LINE_BUDGETS: dict[str, int] = {
     "taskledger/services/allocation_recovery.py": 1496,
     "taskledger/services/doctor_checks/project_inspection.py": 1354,
     "taskledger/services/repair.py": 1442,
-    "taskledger/storage/mixed_layout_journal.py": 1719,
-    "taskledger/storage/mixed_layout_recovery.py": 1468,
-    "taskledger/storage/task_directory_migration.py": 1224,
     "taskledger/services/handoff.py": 1212,
     "taskledger/services/navigation.py": 1213,
-    "taskledger/storage/migrations.py": 1243,
-    "taskledger/storage/task_identity.py": 1303,
     "taskledger/storage/task_repository.py": 1437,
 }
 
@@ -155,12 +133,6 @@ CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     "taskledger/cli_trace.py:taskledger.services.trace": (
         "Trace CLI delegates to the trace service."
     ),
-    "taskledger/cli_migrate.py:taskledger.services.storage_migration": (
-        "Migration CLI delegates to the storage migration service."
-    ),
-    "taskledger/cli_migrate.py:taskledger.services.storage_commands": (
-        "Migration CLI uses storage command services for reviewed layout recovery."
-    ),
     "taskledger/cli_runtime.py:taskledger.services.runtime_info": (
         "Runtime CLI delegates provenance collection to the runtime service."
     ),
@@ -193,12 +165,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
     ),
     "taskledger/cli.py::_register_optional_group:except-1": (
         "Optional command group import fallback reports missing modules gracefully."
-    ),
-    "taskledger/cli_migrate.py::migrate_recover_command:except-1": (
-        "Migration apply reports unexpected failures as structured CLI errors."
-    ),
-    "taskledger/cli_migrate.py::migrate_cleanup_command:except-1": (
-        "Migration cleanup reports unexpected failures as structured CLI errors."
     ),
     "taskledger/cli_ledger.py::ledger_list_command:except-1": (
         "Ledger root fallback degrades gracefully when legacy storage probes fail."
@@ -335,13 +301,6 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "_project_schema_diagnostics:except-1"
     ): ("Standalone schema doctor records project-scan failures as diagnostics."),
     (
-        "taskledger/storage/mixed_layout_journal.py::"
-        "rollback_mixed_layout_recovery:except-1"
-    ): ("Mixed recovery records rollback-incomplete state for explicit retry."),
-    ("taskledger/storage/task_identity.py::canonicalize_legacy_tombstones:except-1"): (
-        "Tombstone canonicalization restores both paths when conversion fails."
-    ),
-    (
         "taskledger/services/doctor_checks/task_checks.py::"
         "_scan_task_integrity_phases:except-1"
     ): ("Task scan continues past broken introduction ref resolution."),
@@ -365,20 +324,11 @@ EXCEPT_EXCEPTION_WHITELIST: dict[str, str] = {
         "Ledger config loader reports parse/runtime differences consistently "
         "across Python versions."
     ),
-    "taskledger/storage/migrations.py::_get_task_created_at:except-1": (
-        "Migration scanner continues past one malformed legacy entry."
-    ),
-    "taskledger/storage/migrations.py::_merge_active_task_files:except-1": (
-        "Migration planner emits actionable diagnostics for unknown migration errors."
-    ),
     "taskledger/storage/migrations.py::_scan_file:except-1": (
-        "Migration executor records unexpected write failures in audit output."
+        "Record scan reports malformed Markdown with issue details."
     ),
     "taskledger/storage/init.py::init_canonical_project_state:except-1": (
         "Canonical initialization restores the previous manifest after a failed write."
-    ),
-    "taskledger/migrations/hooks.py::finalize_migration:except-1": (
-        "Migration index rebuild failures are translated into actionable launch errors."
     ),
     "taskledger/storage/project_config.py::load_project_config_document:except-1": (
         "Project config parsing normalizes TOML parser differences across runtimes."

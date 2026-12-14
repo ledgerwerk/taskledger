@@ -18,19 +18,7 @@ class TestRuntimeInfo:
         assert info.taskledger_version
         assert info.taskledger_package_file
         assert info.taskledger_cli_file
-        assert info.taskledger_migrate_file
         assert info.python_executable
-        assert info.migration_contract_version == 3
-
-    def test_runtime_command_reports_migrate_commands(self) -> None:
-        from taskledger.services.runtime_info import collect_runtime_info
-
-        info = collect_runtime_info()
-        commands = list(info.available_migrate_commands)
-        assert "inspect" in commands
-        assert "status" in commands
-        assert "plan" in commands
-        assert "apply" in commands
 
     def test_runtime_command_reports_ledgercore(self) -> None:
         from taskledger.services.runtime_info import collect_runtime_info
@@ -52,7 +40,7 @@ class TestRuntimeInfo:
         assert d["kind"] == "taskledger_runtime"
         assert "taskledger_version" in d
         assert "taskledger_package_file" in d
-        assert "available_migrate_commands" in d
+        assert "taskledger_migrate_file" not in d
         assert "ledgercore_module_version" in d
         assert "ledgercore_distribution_version" in d
         assert "ledgercore_version_mismatch" in d
@@ -65,7 +53,7 @@ class TestRuntimeInfo:
         info = collect_runtime_info()
         summary = info.human_summary()
         assert "TASKLEDGER RUNTIME" in summary
-        assert "Migration" in summary
+        assert "Ledgercore" in summary
 
     def test_runtime_cli_command(self, tmp_path: Path) -> None:
         from typer.testing import CliRunner

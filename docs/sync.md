@@ -23,7 +23,7 @@ taskledger storage where
 taskledger storage path data
 taskledger storage path indexes
 taskledger storage set data user-data --scope local
-# Use `taskledger migrate` for data relocation; `storage set` changes topology only.
+# Historical data relocation is handled by Ledgermigrate.
 ```
 
 The project UUID and Ledgercore binding keep shared projects isolated.

@@ -13,7 +13,6 @@ from taskledger.services.doctor import inspect_project
 from taskledger.storage.ledger_identity import load_ledger_identity
 from taskledger.storage.meta import StorageMeta
 from taskledger.storage.project_config import (
-    REMOVED_PROJECT_CONFIG_KEYS,
     AgentLoggingConfig,
     EventLoggingConfig,
     ProjectConfig,
@@ -193,6 +192,7 @@ def test_cli_returns_migration_required_without_parsing_legacy_config(
     assert result.exit_code != 0
     payload = json.loads(result.stdout)
     assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+    assert "ledgermigrate inspect" in payload["error"]["message"]
 
 
 # specmason: req=REQ-0041 ac=AC-0455
@@ -201,21 +201,6 @@ def test_legacy_dot_taskledger_requires_migration(tmp_path: Path) -> None:
 
     with pytest.raises(LaunchError, match="TASKLEDGER_MIGRATION_REQUIRED"):
         resolve_project_paths(tmp_path)
-
-
-# specmason: req=REQ-0041 ac=AC-0469
-@pytest.mark.parametrize("removed_key", sorted(REMOVED_PROJECT_CONFIG_KEYS))
-def test_legacy_project_toml_rejects_removed_config_setting(
-    tmp_path: Path, removed_key: str
-) -> None:
-    legacy_dir = tmp_path / ".taskledger"
-    _write_storage_root(legacy_dir)
-    (legacy_dir / "project.toml").write_text(f"{removed_key} = 42\n", encoding="utf-8")
-
-    from taskledger.migrations.legacy_project_context import load_legacy_project_context
-
-    with pytest.raises(LaunchError, match="removed in Taskledger 0.8.0"):
-        load_legacy_project_context(tmp_path)
 
 
 # specmason: req=REQ-0041 ac=AC-0468
@@ -267,6 +252,29 @@ def test_doctor_reports_legacy_project_toml_requires_migration(
 
     assert not doctor["healthy"]
     assert any("TASKLEDGER_MIGRATION_REQUIRED" in error for error in doctor["errors"])
+    assert any("ledgermigrate inspect" in error for error in doctor["errors"])
+    assert not any("taskledger migrate apply" in error for error in doctor["errors"])
+
+
+def test_legacy_init_handoff_to_ledgermigrate(
+    tmp_path: Path,
+) -> None:
+    legacy_dir = tmp_path / "legacy-data"
+    _write_storage_root(legacy_dir)
+    (tmp_path / "taskledger.toml").write_text(
+        f'config_version = 1\ntaskledger_dir = "{legacy_dir.as_posix()}"\n',
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        ["--root", str(tmp_path), "--json", "init", "--create-sibling-store"],
+    )
+    assert result.exit_code == 4, result.stdout
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+    assert "ledgermigrate inspect" in payload["error"]["message"]
+    assert "ledgermigrate plan" in payload["error"]["message"]
 
 
 # --- prompt_profile tests ---

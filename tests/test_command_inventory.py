@@ -37,7 +37,7 @@ from taskledger.command_inventory_rows import build_command_metadata
 def test_registry_preserves_all_command_spec_values_and_order() -> None:
     encoded = json.dumps(COMMAND_METADATA, separators=(",", ":")).encode()
     assert hashlib.sha256(encoded).hexdigest() == (
-        "b2f9a95eaa31068285542aed5562f605cd09745864dea0f941c7ca529f985b09"
+        "a15c571365f1e2b16eec43e6fc9ecda0fa125099390d064cdb0dc50a8ba36074"
     )
 
 
@@ -292,12 +292,6 @@ def test_advanced_operations_are_not_in_agent_golden_path() -> None:
         "sync git push",
         "sync git hooks install",
         "sync git hooks uninstall",
-        "migrate status",
-        "migrate plan",
-        "migrate journal",
-        "migrate journal status",
-        "migrate journal recover",
-        "migrate apply",
         "repair lock",
         "repair index",
         "repair run",

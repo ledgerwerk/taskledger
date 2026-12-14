@@ -326,18 +326,12 @@ def load_project_context(
 
     probe = probe_taskledger_project(start)
     if probe.source == "legacy":
-        raise LaunchError(
-            "TASKLEDGER_MIGRATION_REQUIRED: Legacy Taskledger state "
-            "is migration input. "
-            "Run `taskledger migrate plan`, review the plan, then run "
-            "`taskledger migrate apply`.",
-            code="TASKLEDGER_MIGRATION_REQUIRED",
-            remediation=[
-                "Run `taskledger migrate plan` and review the result",
-                "Run `taskledger migrate apply`",
-            ],
-            details={
-                "project_root": str(probe.project_root),
+        from taskledger.storage.migration_handoff import migration_required_handoff
+
+        raise migration_required_handoff(
+            probe.project_root,
+            source_format="taskledger:pre-storage-meta",
+            additional_details={
                 "legacy_config": (
                     str(probe.tool_config_path) if probe.tool_config_path else None
                 ),
@@ -360,12 +354,19 @@ def require_mutable_project_context(start: Path) -> TaskledgerProjectContext:
     filesystem-write
     """
     context = load_project_context(start, require_initialized=False)
-    if context.paths.storage_meta_path.exists():
-        from taskledger.storage.migrations import reconcile_storage_layout_for_mutation
+    from taskledger.storage.meta import read_storage_meta
 
-        changed = reconcile_storage_layout_for_mutation(context)
-        if changed:
-            context = load_project_context(start, require_initialized=False)
+    meta = read_storage_meta(context.project_root)
+    if (
+        meta is not None
+        and meta.storage_layout_version < TASKLEDGER_STORAGE_LAYOUT_VERSION
+    ):
+        from taskledger.storage.migration_handoff import migration_required_handoff
+
+        raise migration_required_handoff(
+            context.project_root,
+            storage_layout_version=meta.storage_layout_version,
+        )
 
     from taskledger.storage.index_cache import ensure_indexes_cache_for_mutation
     from taskledger.storage.local_state import ensure_local_state_for_mutation

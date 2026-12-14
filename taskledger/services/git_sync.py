@@ -302,15 +302,11 @@ def git_sync_import_local(
     Effects:
     pure
     """
-    raise LaunchError(
-        "TASKLEDGER_MIGRATION_REQUIRED: Legacy Git storage transitions are no "
-        "longer supported by normal runtime. Use `taskledger migrate plan` and "
-        "`taskledger migrate apply` instead.",
-        code="TASKLEDGER_MIGRATION_REQUIRED",
-        remediation=[
-            "Run `taskledger migrate plan` and review the result",
-            "Run `taskledger migrate apply`",
-        ],
+    from taskledger.storage.migration_handoff import migration_required_handoff
+
+    raise migration_required_handoff(
+        workspace_root,
+        source_format="taskledger:pre-storage-meta",
     )
 
 
@@ -478,15 +474,11 @@ def git_sync_export_local(
     Effects:
     pure
     """
-    raise LaunchError(
-        "TASKLEDGER_MIGRATION_REQUIRED: Legacy Git storage transitions are no "
-        "longer supported by normal runtime. Use `taskledger migrate plan` and "
-        "`taskledger migrate apply` instead.",
-        code="TASKLEDGER_MIGRATION_REQUIRED",
-        remediation=[
-            "Run `taskledger migrate plan` and review the result",
-            "Run `taskledger migrate apply`",
-        ],
+    from taskledger.storage.migration_handoff import migration_required_handoff
+
+    raise migration_required_handoff(
+        workspace_root,
+        source_format="taskledger:pre-storage-meta",
     )
 
 

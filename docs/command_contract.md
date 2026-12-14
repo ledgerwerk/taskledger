@@ -291,18 +291,16 @@ ledgermigrate apply --plan /tmp/taskledger-migration.json
 taskledger doctor
 ```
 
-Taskledger detects layout 6 but does not plan or apply that migration. Source
-namespace references remain migration provenance, not runtime selectors. Taskledger
-migration commands remain available for older unregistered storage roots and explicit
-recovery.
+Taskledger detects historical layouts but does not plan or apply them. Source
+namespace references remain migration provenance, not runtime selectors. When
+doctor reports `TASKLEDGER_MIGRATION_REQUIRED`, use the Ledgermigrate handoff
+commands shown above, then rerun `taskledger doctor`. Taskledger exposes no
+historical migration or recovery commands.
 
 Taskledger also exposes local storage discovery and sync helpers:
 
 ```bash
 taskledger storage where
-taskledger migrate journal status JOURNAL
-taskledger migrate journal recover JOURNAL
-taskledger migrate recover --ledger-ref main
 taskledger sync preflight
 taskledger sync status
 taskledger sync commit --message "Sync project-a taskledger state"
@@ -324,8 +322,7 @@ Rules:
 - `storage where` is read-only and reports the resolved workspace root,
   config path, `taskledger_dir`, project identity, storage layout, Git detection,
   and active lock count.
-- Legacy storage transitions use `migrate plan`, `migrate apply`, and `migrate recover`.
-- Migration-journal inspection and recovery use `migrate journal status` and `migrate journal recover`.
+- Historical storage layouts are detected and handed off to Ledgermigrate.
 - `sync preflight` performs only local checks. It must not perform network
   push/pull operations.
 - `sync status` and `sync commit` operate only on the Git repository that
@@ -806,7 +803,7 @@ Commands keep `--root` scoped to the source workspace, not the storage root.
 
 Taskledger uses:
 
-- storage layout version 6 in the UUID-scoped data root's `storage.yaml`
+- storage layout version 7 in the UUID-scoped data root's `storage.yaml`
 - schema-2 canonical ledger state
 - per-record `schema_version`
 - per-record `object_type`
@@ -818,28 +815,15 @@ branch-scoped ledgers under `<data-root>/ledgers/<ledger_ref>/`.
 Within each ledger, canonical task bundles live at
 `tasks/<uuidv7>/task.md`. UUIDv7 is the stable storage identity and relationship
 key; `task-####` remains the derived user-facing alias and is never a directory
-name. Layout 5 to 6 migration deterministically converts legacy numeric task
-bundles before the first mutation, preserves ordinal gaps and reserved identities,
-and is recoverable. Read-only commands do not migrate.
+name. Historical layout transitions are owned by Ledgermigrate; Taskledger
+commands do not migrate during reads or writes.
 
-Other legacy storage-root or topology migrations remain explicit:
-
-```bash
-taskledger storage validate
-taskledger migrate plan
-taskledger migrate apply
-taskledger migrate recover --ledger-ref main
-taskledger migrate recover --ledger-ref main --action apply --plan-id PLAN_ID --reason "Reviewed task-directory recovery"
-```
-
-Layout-6 to layout-7 migration, including reviewed attribution, is owned by
-`ledgermigrate`. Taskledger no longer exposes layout-6 plan, apply, or attribution
-commands. Use the handoff commands shown under Project-scoped storage.
-After migration to layout 7, verify health with:
-
-```bash
-taskledger doctor
-```
+Historical storage layouts and task-directory transitions are detected, not
+mutated, by Taskledger. When doctor reports
+`TASKLEDGER_MIGRATION_REQUIRED`, use the Ledgermigrate inspect, plan, and apply
+commands shown under Project-scoped storage, then rerun `taskledger doctor`.
+Ambiguous historical ownership is reported as a blocker and requires a reviewed,
+source-bound attribution input in Ledgermigrate.
 
 Checkout-scoped indexes under the resolved cache mount are optional derived
 caches or registries. Read-only commands continue to work from canonical
@@ -904,29 +888,12 @@ use a handoff or wait for the holder to release. For
 `active_unverifiable_remote_or_unknown_process`, do not infer staleness
 from local process checks; inspect handoffs or ask the user before repairing.
 
-## Layout and migration commands
+## Storage and historical migration
 
 `taskledger config path` reports the project-located Taskledger configuration.
 `taskledger storage path data|runtime|logs|indexes` reports named resolved mounts.
-Use `storage validate`, `storage set`, and `storage clear-override` for schema-3
-storage selection. `storage set` changes topology only; use the explicit
-migration commands for data relocation. Older unregistered storage-root conversion
-remains explicit through `migrate status`, `migrate plan`, and `migrate apply`. Canonical
-layout-6 to layout-7 migration uses ledgermigrate.
-
-Migration inspection and apply share these options:
-
-```text
---sibling-ledger-root PATH
---source-data-root PATH
---source-checkout-id ID
---project-uuid UUID
-```
-
-The canonical project UUID is selected when a legacy Taskledger UUID differs. The
-legacy UUID is retained as source metadata. `--source-data-root` is the recovery
-override for a specific data root. `--source-checkout-id` accepts an identifier,
-not a filesystem path. Backups are automatic. Other ledger registrations are
-preserved, sources are not retired by default, and authoritative split-brain
-targets are refused without mutation. `--create-sibling-store` only initializes
-the sibling root marker; it does not repair target metadata.
+Use `storage validate`, `storage set`, and `storage clear-override` for current
+schema-3 storage configuration. `storage set` changes topology only. Historical
+format conversion and recovery are owned by Ledgermigrate; Taskledger only
+reports the stable migration-required handoff and does not expose local
+migration commands.

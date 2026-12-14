@@ -49,34 +49,18 @@ Treat release, branch-ledger changes, repair/migration, network sync wrappers,
 sync hooks, and `monitor` (human-only terminal observer) as advanced,
 human-oriented, or repair support commands rather than normal lifecycle steps.
 
-### Migration safety
+### Historical storage handoff
 
-For legacy storage migration, run `taskledger migrate plan` before apply. Discovery
-must not depend on the Taskledger registration already being present in the canonical
-manifest. The canonical project UUID wins over a legacy Taskledger UUID, which remains
-recorded as source identity. Use `--source-data-root PATH` for explicit recovery and
-`--source-checkout-id ID` only for checkout identifiers. Backups are automatic.
-Migration preserves other ledger registrations and leaves the source in place by
-default. It refuses authoritative split-brain or foreign-bound targets. Do not create
-bindings manually or copy task directories. `--create-sibling-store` initializes only
-the sibling marker and does not repair target metadata.
+Taskledger detects historical storage layouts but does not mutate them. When doctor
+reports `TASKLEDGER_MIGRATION_REQUIRED`, follow its Ledgermigrate inspect, plan,
+and apply commands, then rerun `taskledger doctor`. Ambiguous historical
+ownership must be resolved through Ledgermigrate's reviewed, source-bound
+attribution workflow. Taskledger exposes no historical migration or recovery
+commands. Do not copy old task directories or create storage bindings manually.
 
-For canonical layout-6 projects, use `ledgermigrate` to inspect, plan, and apply the
-layout-6 to layout-7 migration. Taskledger detects this format but does not mutate it.
-Do not use Taskledger migration commands or attribution maps for this transition.
-
-Separately, for layout-6 mixed numeric/UUID recovery or validated schema-1
-tombstone drift, use
-`taskledger migrate recover --ledger-ref REF` to inspect a read-only plan. If event
-ownership is unresolved, generate a template with `--write-event-map-template PATH`,
-review its source generations, then pass the map with `--event-map PATH`. Resolve an
-ambiguous active pointer explicitly with `--active-task clear` or
-`--active-task-rebind UUID`. Use the same reviewed inputs for planning and apply,
-including the plan ID and a reason. Apply creates and verifies a scoped backup before
-mutation, preserves historical event bytes, and writes attribution receipts
-separately. A changed plan ID means sources or reviewed inputs changed. Inspect and
-review the regenerated plan. Use explicit `resume` or `rollback` for an active
-mixed-recovery journal. Do not use `migrate apply` to bypass review.
+Current-format repairs remain available through the supported `repair` and
+`storage` command groups. `storage set` changes topology only and does not
+relocate data.
 
 ## Fresh context entry protocol
 
@@ -170,9 +154,8 @@ and checkout-local paths do not select separate task histories.
 
 - Do not use `taskledger ledger` commands. That command group is removed.
 - Preserve layout-6 source refs only as migration provenance, never as runtime selectors.
-- For canonical layout-6 to layout-7 migration, use `ledgermigrate` as described above. Do not use Taskledger migration commands for that transition.
-- Use `taskledger migrate recover` only for explicit migration recovery; it is not
-  normal runtime namespace selection.
+- Historical storage and recovery are owned by Ledgermigrate. Taskledger only
+  detects old formats and hands them off through `TASKLEDGER_MIGRATION_REQUIRED`.
 
 ## Release boundary protocol
 

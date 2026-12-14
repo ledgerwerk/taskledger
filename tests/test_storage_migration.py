@@ -24,19 +24,6 @@ from taskledger.errors import LaunchError
 from taskledger.storage.meta import StorageMeta, read_storage_meta, write_storage_meta
 from tests.support.legacy_layout import init_legacy_project_state
 
-
-def _task_file_by_id(workspace_root: Path, task_id: str) -> Path:
-    from taskledger.migrations.legacy_project_context import (
-        legacy_taskledger_paths,
-        load_legacy_project_context,
-    )
-    from taskledger.storage.task_identity import task_identity_inventory
-
-    context = load_legacy_project_context(workspace_root)
-    inventory = task_identity_inventory(legacy_taskledger_paths(context))
-    return inventory.by_task_id[task_id].path / "task.md"
-
-
 # ---------------------------------------------------------------------------
 # Phase 2: Storage version constants
 # ---------------------------------------------------------------------------
@@ -304,102 +291,15 @@ class TestInitWritesStorageYaml:
 
 
 class TestMigrationFramework:
-    def test_required_layout_migrations_empty_when_current(self) -> None:
-        from taskledger.storage.migrations import required_layout_migrations
-
-        result = required_layout_migrations(
-            TASKLEDGER_STORAGE_LAYOUT_VERSION,
-            TASKLEDGER_STORAGE_LAYOUT_VERSION,
-        )
-        assert result == []
-
-    # specmason: req=REQ-0054 ac=AC-0566
-    def test_required_layout_migrations_raises_for_unsupported(self) -> None:
-        from taskledger.storage.migrations import required_layout_migrations
-
-        with pytest.raises(LaunchError, match="No migration path"):
-            required_layout_migrations(1, TASKLEDGER_STORAGE_LAYOUT_VERSION)
-
-    # specmason: req=REQ-0054 ac=AC-0566
     def test_scan_records_empty_on_fresh_workspace(self, tmp_path: Path) -> None:
+        from taskledger.storage.init import init_canonical_project_state
         from taskledger.storage.migrations import scan_records_for_migration
 
-        init_legacy_project_state(tmp_path)
-        needed = scan_records_for_migration(tmp_path)
-        assert needed == []
+        init_canonical_project_state(tmp_path, data_storage="project")
+        assert scan_records_for_migration(tmp_path) == []
 
 
 # ---------------------------------------------------------------------------
-# Phase 3: Migrate CLI commands
-# ---------------------------------------------------------------------------
-
-
-class TestMigrateCLI:
-    # specmason: req=REQ-0054 ac=AC-0581
-    def test_migrate_status_no_storage(self, tmp_path: Path) -> None:
-        from typer.testing import CliRunner
-
-        from taskledger.cli import app
-
-        runner = CliRunner()
-        result = runner.invoke(app, ["--root", str(tmp_path), "migrate", "status"])
-        assert result.exit_code == 0
-        assert "MIGRATION_SOURCE_NOT_FOUND" in result.output
-
-    # specmason: req=REQ-0054 ac=AC-0582
-    def test_migrate_status_up_to_date(self, tmp_path: Path) -> None:
-        from typer.testing import CliRunner
-
-        from taskledger.cli import app
-
-        init_legacy_project_state(tmp_path)
-        runner = CliRunner()
-        result = runner.invoke(app, ["--root", str(tmp_path), "migrate", "status"])
-        assert result.exit_code == 0
-        assert "blocked" in result.output
-
-    # specmason: req=REQ-0054 ac=AC-0576
-    def test_migrate_plan_no_storage(self, tmp_path: Path) -> None:
-        from typer.testing import CliRunner
-
-        from taskledger.cli import app
-
-        runner = CliRunner()
-        result = runner.invoke(app, ["--root", str(tmp_path), "migrate", "plan"])
-        assert result.exit_code == 0
-        assert "MIGRATION_SOURCE_NOT_FOUND" in result.output
-
-    # specmason: req=REQ-0054 ac=AC-0570
-    def test_migrate_apply_no_storage(self, tmp_path: Path) -> None:
-        from typer.testing import CliRunner
-
-        from taskledger.cli import app
-
-        runner = CliRunner()
-        result = runner.invoke(app, ["--root", str(tmp_path), "migrate", "apply"])
-        assert result.exit_code == 4  # CONFLICT (storage migration issue)
-
-    # specmason: req=REQ-0054 ac=AC-0572
-    def test_migrate_apply_up_to_date(self, tmp_path: Path) -> None:
-        from typer.testing import CliRunner
-
-        from taskledger.cli import app
-
-        init_legacy_project_state(tmp_path)
-        runner = CliRunner()
-        result = runner.invoke(
-            app, ["--root", str(tmp_path), "migrate", "apply", "--dry-run"]
-        )
-        assert result.exit_code == 0
-        assert "blocked" in result.output
-
-    # specmason: req=REQ-0054 ac=AC-0573
-    def test_migrate_commands_in_inventory(self) -> None:
-        from taskledger.command_inventory import COMMAND_METADATA
-
-        assert "migrate status" in COMMAND_METADATA
-        assert "migrate plan" in COMMAND_METADATA
-        assert "migrate apply" in COMMAND_METADATA
 
 
 # ---------------------------------------------------------------------------
@@ -439,30 +339,34 @@ class TestDoctorSchemaLayoutVersion:
     def test_inspect_records_for_migration_reports_malformed_markdown(
         self, tmp_path: Path
     ) -> None:
+        from taskledger.storage.init import init_canonical_project_state
         from taskledger.storage.migrations import inspect_records_for_migration
 
-        init_legacy_project_state(tmp_path)
-        task_dir = tmp_path / ".taskledger" / "ledgers" / "main" / "tasks" / "task-0001"
+        context, _ = init_canonical_project_state(tmp_path, data_storage="project")
+        from taskledger.ids import uuid7
+
+        task_dir = context.paths.tasks_dir / str(uuid7())
         task_dir.mkdir(parents=True, exist_ok=True)
         task_path = task_dir / "task.md"
         task_path.write_text("---\nobject_type: task\nslug: [\n---\n", encoding="utf-8")
 
         _needed, issues = inspect_records_for_migration(tmp_path)
-
         assert any(issue.path == task_path for issue in issues)
 
     # specmason: req=REQ-0054 ac=AC-0564
+
     def test_doctor_schema_reports_malformed_task_record(self, tmp_path: Path) -> None:
         from taskledger.services.doctor import inspect_schema
         from taskledger.storage.init import init_canonical_project_state
 
         context, _ = init_canonical_project_state(tmp_path, data_storage="project")
-        task_dir = context.paths.tasks_dir / "task-0001"
+        from taskledger.ids import uuid7
+
+        task_dir = context.paths.tasks_dir / str(uuid7())
         task_dir.mkdir(parents=True, exist_ok=True)
         task_path = task_dir / "task.md"
         task_path.write_text("---\nobject_type: task\nslug: [\n---\n", encoding="utf-8")
 
         result = inspect_schema(tmp_path)
-
         assert not result["healthy"]
         assert any(str(task_path) in error for error in result["errors"])

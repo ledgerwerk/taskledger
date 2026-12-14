@@ -14,10 +14,6 @@ MAX_MODULE_LINES = 1200
 MAX_FUNCTION_LINES = 250
 MAX_FUNCTION_SCOPE_IMPORTS = 577
 
-# Legacy layout-6 discovery remains outside current runtime import analysis.
-MIGRATION_ONLY_MODULES = {
-    "taskledger.migrations.layout6_branch_layout",
-}
 MODULE_LINE_WHITELIST: dict[str, str] = {
     "taskledger.cli_repair": "Repair CLI command family remains cohesive.",
     "taskledger.exchange": "Archive validation and I/O share an ownership boundary.",
@@ -28,15 +24,6 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
         "Project inspection coordinates ordered read-only diagnostics."
     ),
     "taskledger.services.repair": "Repair facade coordinates domain-specific flows.",
-    "taskledger.storage.mixed_layout_journal": (
-        "Coordinates resumable mixed-layout apply, verification, and rollback."
-    ),
-    "taskledger.storage.mixed_layout_recovery": (
-        "Builds read-only proofs for mixed-layout recovery plans."
-    ),
-    "taskledger.storage.task_directory_migration": (
-        "Migrates UUID bundles with durable journal and recovery semantics."
-    ),
     "taskledger.services.handoff": (
         "Handoff lifecycle and rendering share one service boundary; contracts "
         "document durability guarantees."
@@ -44,14 +31,6 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
     "taskledger.services.navigation": (
         "Action selection and navigation output stay co-located; contracts "
         "document the read-model boundary."
-    ),
-    "taskledger.storage.migrations": (
-        "Ordered migration operations stay in one owner; contracts document "
-        "transition and recovery guarantees."
-    ),
-    "taskledger.storage.task_identity": (
-        "Canonical identity and recovery decisions share one storage owner; "
-        "contracts record stable identity rules."
     ),
     "taskledger.storage.task_repository": (
         "Canonical task-bundle persistence remains in one repository facade; "
@@ -66,114 +45,70 @@ MODULE_LINE_BUDGETS: dict[str, int] = {
     "taskledger.services.allocation_recovery": 1496,
     "taskledger.services.doctor_checks.project_inspection": 1354,
     "taskledger.services.repair": 1442,
-    "taskledger.storage.mixed_layout_journal": 1719,
-    "taskledger.storage.mixed_layout_recovery": 1468,
-    "taskledger.storage.task_directory_migration": 1224,
     "taskledger.services.handoff": 1212,
     "taskledger.services.navigation": 1213,
-    "taskledger.storage.migrations": 1243,
-    "taskledger.storage.task_identity": 1303,
     "taskledger.storage.task_repository": 1437,
 }
 
 DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
-    "storage.index_cache": {
-        "storage.indexes": "Rebuild missing or dirty cache.",
-        "storage.workspace_paths": "Find canonical task paths.",
-    },
-    "storage.event_identity_history": {
-        "storage.task_directory_journal": (
-            "Read the recovery journal to validate event-attribution transaction state."
+    "storage.bundle_reads": {
+        "storage.task_identity": (
+            "Resolve canonical task aliases while loading persisted bundles."
         ),
+    },
+    "storage.index_cache": {
+        "storage.indexes": "Rebuild dirty current-format indexes.",
+        "storage.workspace_paths": "Resolve mount paths for index preparation.",
     },
     "storage.indexes": {
-        "storage.sidecar_index": "Load sidecar summaries on rebuild.",
-        "storage.task_index": "Load task summaries on rebuild.",
-        "storage.task_sidecars": "Read dependency records during cache rebuild.",
+        "storage.bundle_reads": "Load canonical task records during index rebuilding.",
+        "storage.lock_records": "Read lock files for the lock index.",
+        "storage.sidecar_index": "Build derived sidecar summaries.",
+        "storage.task_identity": "Resolve task identities during indexing.",
+        "storage.task_index": "Build primary task summaries.",
+        "storage.task_sidecars": "Read sidecars during indexing.",
     },
     "storage.layout": {
-        "storage.project_context": "Resolve context for layout checks.",
-        "storage.workspace_paths": "Inspect canonical task paths.",
+        "storage.project_context": "Use resolved project context for layout checks.",
+        "storage.workspace_paths": "Resolve current storage mount paths.",
+    },
+    "storage.lock_records": {
+        "storage.task_identity": "Resolve task aliases in lock records."
     },
     "storage.migrations": {
-        "migrations.legacy_project_context": "Read legacy source on migration.",
-        "storage.indexes": "Rebuild indexes after migration.",
-        "storage.project_context": "Resolve context for migration.",
-        "storage.task_directory_migration": "Convert UUID bundles on demand.",
-        "storage.workspace_paths": "Resolve the migration target ledger.",
-        "storage.mixed_layout_journal": (
-            "Apply mixed-layout journal transactions on demand."
+        "storage.project_context": (
+            "Resolve project paths for read-only schema scanning."
         ),
-        "storage.task_layout": "Inspect per-ledger task layout during reconciliation.",
-    },
-    "storage.mixed_layout_journal": {
-        "storage.task_directory_migration": (
-            "Reuse migration lock and path helpers for journal transactions."
-        ),
-        "storage.event_identity_history": (
-            "Persist and verify durable event identity attribution during reallocation."
-        ),
-        "storage.task_directory_journal": (
-            "Reuse the shared journal parser and writer for transaction recovery."
-        ),
-    },
-    "storage.mixed_layout_recovery": {
-        "storage.task_directory_migration": (
-            "Reuse legacy ID parsing and lock checks for recovery proofs."
-        ),
-        "storage.task_layout": (
-            "Build recovery plans from read-only per-ledger layout inspection."
-        ),
-        "storage.event_identity_history": (
-            "Resolve durable event mappings and plan historical event ownership."
-        ),
+        "storage.workspace_paths": "Locate records for read-only schema scanning.",
     },
     "storage.project_context": {
-        "storage.index_cache": "Bootstrap cache before mutation.",
-        "storage.local_state": "Read local state when relevant.",
-        "storage.migrations": "Reconcile mutable project layout.",
+        "storage.index_cache": "Prepare the bound cache before writes.",
+        "storage.local_state": "Recover project-local runtime state before mutations.",
+        "storage.migrations": "Detect historical formats and scan record schemas.",
     },
     "storage.sidecar_index": {
-        "storage.indexes": "Update sidecar summaries.",
-        "storage.task_sidecars": "Read todos during sidecar index rebuild.",
-    },
-    "storage.task_directory_journal": {
-        "storage.event_identity_history": (
-            "Validate persisted event attributions against the final task inventory."
-        ),
+        "storage.bundle_reads": "Read task bundles for the sidecar index.",
+        "storage.indexes": "Update derived sidecar summary indexes.",
+        "storage.lock_records": "Resolve lock-derived sidecar data.",
+        "storage.task_identity": "Resolve canonical identities for sidecar records.",
+        "storage.task_sidecars": "Read sidecar definitions.",
     },
     "storage.task_identity": {
-        "storage.task_identity_recovery": (
-            "Apply completed receipt claims only during recovery inventory simulation."
-        ),
+        "storage.migrations": (
+            "Hand old storage layouts to Ledgermigrate during allocation."
+        )
     },
-    "storage.task_directory_migration": {
-        "migrations.legacy_project_context": "Read legacy context during conversion.",
-        "storage.indexes": "Rebuild indexes after conversion.",
-        "storage.project_context": "Validate project during conversion.",
-        "storage.task_layout": "Inspect layout during conversion.",
-        "storage.workspace_paths": "Resolve paths for each ledger under conversion.",
-        "storage.mixed_layout_journal": (
-            "Apply mixed-layout recovery while preserving legacy migration flow."
-        ),
-    },
-    "storage.task_index": {
-        "storage.indexes": "Use shared index store.",
-    },
-    "storage.task_layout": {
-        "storage.project_context": "Resolve project for layout checks.",
-        "storage.task_directory_migration": "Inspect migration journal on demand.",
-        "storage.mixed_layout_recovery": (
-            "Build proof-backed plans for mixed task-directory layouts."
-        ),
-        "storage.workspace_paths": "Inspect task paths for diagnostics.",
-    },
-    "storage.workspace_paths": {
-        "storage.project_context": "Resolve canonical mounts on demand.",
+    "storage.task_index": {"storage.indexes": "Rebuild the current task index."},
+    "storage.task_paths": {
+        "storage.task_identity": "Resolve references to canonical task identities."
     },
     "storage.task_sidecars": {
-        "storage.indexes": "Update indexes after sidecar writes.",
-        "storage.sidecar_index": "Update sidecar task summary.",
+        "storage.indexes": "Mark derived indexes dirty after sidecar mutations.",
+        "storage.sidecar_index": "Build derived sidecar summaries.",
+        "storage.task_identity": "Resolve current task identities for sidecar access.",
+    },
+    "storage.workspace_paths": {
+        "storage.project_context": "Resolve current mount paths from project context."
     },
 }
 
@@ -342,7 +277,7 @@ def analyze(root: Path = ROOT) -> dict[str, Any]:
     package_root = root / "taskledger"
     files = sorted(package_root.rglob("*.py"))
     module_info = {path: _module_for(path, root) for path in files}
-    modules = {module for module, _ in module_info.values()} - MIGRATION_ONLY_MODULES
+    modules = {module for module, _ in module_info.values()}
     graph = {module: set() for module in modules}
     eager_graph = {module: set() for module in modules}
     function_imports: list[dict[str, Any]] = []

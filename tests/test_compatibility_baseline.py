@@ -14,27 +14,20 @@ def _digest(values: list[str]) -> str:
 
 def test_v0_7_8_commands_are_partitioned_by_v0_8_disposition() -> None:
     new_paths = {
-        "migrate journal",
-        "migrate journal status",
-        "migrate journal recover",
         "todo start",
         "repair change-runs",
     }
     historical_paths = (set(COMMAND_METADATA) - new_paths) | set(COMMAND_DISPOSITIONS)
 
-    assert len(COMMAND_METADATA) == 197
-    assert len(historical_paths) == 207
-    assert len({command.split()[0] for command in historical_paths}) == 47
+    assert len(COMMAND_METADATA) == 188
+    assert len(historical_paths) == 197
+    assert len({command.split()[0] for command in historical_paths}) == 46
     assert _digest(list(historical_paths)) == (
-        "67d352f66004a0cef3e88686afa192595e12acedc88a03d6b521692e860bfc45"
+        "d560e192b038956e83c1d5e35213c539af760469fff9e8ff257cf97bfdaca5b1"
     )
     assert set(COMMAND_METADATA).isdisjoint(COMMAND_DISPOSITIONS)
     assert set(COMMAND_DISPOSITIONS) == {
         "plan approve",
-        "storage migration",
-        "storage migration status",
-        "storage migration recover",
-        "storage move",
         "search",
         "grep",
         "symbols",
@@ -66,9 +59,9 @@ def test_v0_8_public_api_exports_are_frozen_after_removal() -> None:
     exports.remove("tasks.start_todo")
 
     assert len(api.__all__) == 14
-    assert len(exports) == 151
+    assert len(exports) == 147
     assert _digest(exports) == (
-        "f7b46720ed2c688ad28ab7981f5ca480899da36d25662d333a4c89a458b66857"
+        "d8be81f39b4cfea75aa87ffdf866eb2c62b0b2e675452611148630d82ef4775b"
     )
 
 

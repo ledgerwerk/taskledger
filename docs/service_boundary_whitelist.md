@@ -34,13 +34,8 @@ it shrinks, and split only when ownership becomes clearer.
 - `taskledger/services/allocation_recovery.py` (1496): Allocation recovery preserves transaction and identity invariants.
 - `taskledger/services/doctor_checks/project_inspection.py` (1354): Project inspection coordinates ordered read-only diagnostics.
 - `taskledger/services/repair.py` (1442): Repair facade coordinates domain-specific flows.
-- `taskledger/storage/mixed_layout_journal.py` (1719): Coordinates resumable mixed-layout apply, verification, and rollback.
-- `taskledger/storage/mixed_layout_recovery.py` (1468): Builds read-only proofs for mixed-layout recovery plans.
-- `taskledger/storage/task_directory_migration.py` (1224): Migrates UUID bundles with durable journal and recovery semantics.
 - `taskledger/services/handoff.py` (1212): Handoff lifecycle and rendering share one service boundary; contracts document durability guarantees.
 - `taskledger/services/navigation.py` (1213): Action selection and navigation output stay co-located; contracts document the read-model boundary.
-- `taskledger/storage/migrations.py` (1243): Ordered migration operations stay in one owner; contracts document transition and recovery guarantees.
-- `taskledger/storage/task_identity.py` (1303): Canonical identity and recovery decisions share one storage owner; contracts record stable identity rules.
 - `taskledger/storage/task_repository.py` (1437): Canonical task-bundle persistence remains in one repository facade; contracts record collection guarantees.
 
 ## CLI→services import whitelist
@@ -106,10 +101,6 @@ Current sanctioned imports:
 - `taskledger/cli_task.py:taskledger.services.change_tracking` — Task event history reads from the change-tracking service.
 - `taskledger/cli_trace.py:taskledger.services.trace` — Trace CLI delegates to
   the trace service.
-- `taskledger/cli_migrate.py:taskledger.services.storage_migration` — Migration
-  CLI delegates to the storage migration service.
-- `taskledger/cli_migrate.py:taskledger.services.storage_commands` — Migration CLI
-  uses storage command services for reviewed task-directory recovery.
 - `taskledger/cli_runtime.py:taskledger.services.runtime_info` — Runtime CLI
   delegates provenance collection to the runtime service.
 - `taskledger/cli_lock.py:taskledger.services.actors` — Lock commands resolve

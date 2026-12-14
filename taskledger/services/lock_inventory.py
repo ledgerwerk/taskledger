@@ -293,21 +293,6 @@ class LockInventory:
         return sum(1 for entry in self.entries if entry.identity_unresolved)
 
     @property
-    def migration_blockers(self) -> tuple[LockInventoryEntry, ...]:
-        """Return entries that block migration due to unsafe lock state.
-
-        Effects:
-        system-time
-        """
-        return tuple(
-            entry
-            for entry in self.entries
-            if entry.is_malformed
-            or entry.identity_unresolved
-            or entry.classification in ACTIVE_BLOCKING_CLASSIFICATIONS
-        )
-
-    @property
     def safe_repairable(self) -> tuple[LockInventoryEntry, ...]:
         """Return stale entries that are safe to repair automatically.
 
@@ -465,64 +450,3 @@ def build_lock_inventory(
         )
 
     return LockInventory(entries=tuple(entries))
-
-
-def require_migration_safe_locks(
-    inventory: LockInventory,
-    *,
-    project_root: Path,
-) -> None:
-    """Raise LaunchError if inventory entries block migration.
-
-    Blocks on malformed lock files, unresolved task identity, or active locks
-    outside the safe-repair classifications.
-
-    Effects:
-    pure
-    """
-    if inventory.lock_file_count == 0:
-        return
-
-    blockers = inventory.migration_blockers
-    if not blockers:
-        return
-
-    details: dict[str, object] = {
-        "lock_file_count": inventory.lock_file_count,
-        "active_count": inventory.active_count,
-        "expired_count": inventory.expired_count,
-        "malformed_count": inventory.malformed_count,
-        "identity_unresolved_count": inventory.identity_unresolved_count,
-        "stale_count": inventory.stale_count,
-        "blocker_task_ids": [
-            entry.task_id for entry in blockers if entry.task_id is not None
-        ],
-        "blocker_classifications": [entry.classification for entry in blockers],
-    }
-
-    has_malformed = inventory.malformed_count > 0
-    has_identity_unresolved = inventory.identity_unresolved_count > 0
-    has_active_blockers = any(
-        entry.classification in ACTIVE_BLOCKING_CLASSIFICATIONS for entry in blockers
-    )
-
-    if has_malformed or has_identity_unresolved:
-        raise LaunchError(
-            "Taskledger storage migration is blocked by "
-            f"{inventory.malformed_count} malformed lock file(s), "
-            f"{inventory.identity_unresolved_count} lock(s) with "
-            f"unresolved task identity, "
-            f"and {inventory.active_count} active lock(s). "
-            "Resolve malformed locks and task identity conflicts before migrating.",
-            code="TASKLEDGER_STORAGE_MIGRATION_LOCK_STATE_INVALID",
-            details=details,
-        )
-    if has_active_blockers:
-        raise LaunchError(
-            f"Taskledger storage migration is blocked by "
-            f"{inventory.active_count} active lock(s). "
-            f"Break stale locks with `taskledger repair locks --apply` "
-            f"or individually with `taskledger repair lock --task <id>`.",
-            code="TASKLEDGER_STORAGE_MIGRATION_ACTIVE_LOCKS",
-            details=details,
-        )

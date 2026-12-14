@@ -38,7 +38,6 @@ from taskledger.cli_intro import register_intro_commands
 from taskledger.cli_link import register_link_commands
 from taskledger.cli_lock import register_lock_commands
 from taskledger.cli_maintenance import app as maintenance_app
-from taskledger.cli_migrate import migrate_app
 from taskledger.cli_monitor import register_monitor_commands
 from taskledger.cli_navigation import register_navigation_commands
 from taskledger.cli_pipeline import register_pipeline_commands
@@ -88,7 +87,7 @@ release_app = typer.Typer(
 )
 storage_app = typer.Typer(
     add_completion=False,
-    help="Inspect and migrate storage locations.",
+    help="Inspect and configure storage locations.",
 )
 sync_app = typer.Typer(
     add_completion=False,
@@ -128,7 +127,6 @@ app.add_typer(storage_app, name="storage")
 app.add_typer(sync_app, name="sync")
 app.add_typer(doctor_app, name="doctor")
 app.add_typer(repair_app, name="repair")
-app.add_typer(migrate_app, name="migrate")
 app.add_typer(maintenance_app, name="maintenance")
 app.add_typer(runtime_app, name="runtime")
 app.add_typer(actors_app, name="actor")
@@ -322,7 +320,6 @@ def main(
         "commands",
         "help",
         "storage",
-        "migrate",
     }
     command = _command_from_tokens(argv)
     command_base = command.split(".")[0] if command else ""

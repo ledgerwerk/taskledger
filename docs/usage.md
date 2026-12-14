@@ -65,23 +65,14 @@ writing; use `taskledger init` to add the registration. Doctor reports orphan
 configs, legacy shadows, and split-brain histories. Back up and recover those
 histories explicitly—Taskledger does not merge or delete them automatically.
 
-## Storage migration recovery
+## Historical storage handoff
 
-Legacy Taskledger data is discovered independently from the canonical Ledger manifest.
-The canonical manifest UUID is authoritative when it differs from the legacy Taskledger
-UUID. Inspect and apply with the same destination and source options:
-
-```bash
-taskledger migrate plan --sibling-ledger-root ../ledger
-taskledger migrate plan --sibling-ledger-root ../ledger --source-data-root ../ledger/taskledger/LEGACY_UUID/data
-taskledger migrate apply --sibling-ledger-root ../ledger
-```
-
-`--source-data-root` selects a data root. `--source-checkout-id` selects a checkout
-identifier and is not a filesystem path. Backups are automatic. Existing ledger
-registrations and the legacy source remain in place by default. Metadata-only targets
-are backed up and replaced atomically; authoritative split-brain targets are blocked.
-Do not create bindings or copy task directories manually.
+Taskledger detects historical storage layouts but does not mutate them. When doctor
+reports `TASKLEDGER_MIGRATION_REQUIRED`, follow its Ledgermigrate inspect, plan,
+and apply commands, then rerun `taskledger doctor`. Ambiguous ownership is
+reported as a blocker and requires a reviewed, source-bound attribution input in
+Ledgermigrate. Taskledger exposes no historical migration or recovery commands.
+Do not copy task directories or create storage bindings manually.
 
 ## Project-scoped storage
 
@@ -97,9 +88,8 @@ ledgermigrate apply --plan /tmp/taskledger-migration.json
 taskledger doctor
 ```
 
-Taskledger detects layout 6 but does not mutate it. Source ledger refs are retained as
-migration provenance, not runtime selectors. Older unregistered roots continue through
-the Taskledger migration workflow described above.
+Historical source layouts are detected but never mutated by Taskledger. Use the
+Ledgermigrate handoff described above for migration and reviewed attribution.
 Task-first workflow
 \-------------------
 
@@ -734,7 +724,7 @@ taskledger storage where
 taskledger storage path data
 taskledger storage path indexes
 taskledger storage set data user-data --scope local
-# Use `taskledger migrate` for data relocation; `storage set` changes topology only.
+# Historical data relocation is handled by Ledgermigrate.
 ```
 
 Default data is external at `../ledger`; indexes are checkout-specific cache data.

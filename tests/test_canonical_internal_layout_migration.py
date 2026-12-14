@@ -1,144 +1,114 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from typer.testing import CliRunner
 
 from taskledger.cli import app
-from taskledger.storage.layout_migration import inspect_migration
-from taskledger.storage.project_context import load_project_context
+from taskledger.storage.init import init_canonical_project_state
+from taskledger.storage.meta import read_storage_meta, write_storage_meta
 
 
 def _canonical_project(root: Path):
     root.mkdir(parents=True, exist_ok=True)
-    result = CliRunner().invoke(
-        app, ["--root", str(root), "init", "--create-sibling-store"]
-    )
+    result = CliRunner().invoke(app, ["--root", str(root), "init"])
     assert result.exit_code == 0, result.stdout
-    context = load_project_context(root)
-    marker = context.project_root.parent / "ledger" / ".ledger-store"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("Ledgercore sibling store\n", encoding="utf-8")
-    assert marker.is_file()
-    return context
+    return init_canonical_project_state(root, data_storage="project")[0]
 
 
-def _invoke_json(root: Path, command: str, subcommand: str) -> dict[str, object]:
-    result = CliRunner().invoke(
-        app, ["--root", str(root), "--json", command, subcommand]
-    )
-    assert result.exit_code == 0, result.stdout
-    payload = json.loads(result.stdout)
-    assert isinstance(payload, dict)
-    return payload
+def _snapshot(root: Path) -> dict[Path, bytes]:
+    return {
+        path.relative_to(root): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
 
 
-def test_complete_canonical_store_without_receipt_is_up_to_date(
+def test_current_format_operates_without_local_migration_commands(
     tmp_path: Path,
 ) -> None:
     context = _canonical_project(tmp_path / "project")
-    receipts = list((context.paths.data_root / "migrations").glob("*.json"))
-    assert receipts == []
+    runner = CliRunner()
 
-    inspection = inspect_migration(context.project_root)
+    create = runner.invoke(
+        app,
+        ["--root", str(context.project_root), "task", "create", "Current task"],
+    )
+    assert create.exit_code == 0, create.stdout
 
-    assert inspection.target_classification == "COMPLETE_CANONICAL"
-    assert inspection.internal_layout_status == "current"
-    assert inspection.migration_required is False
-    assert inspection.to_dict()["status"] == "up_to_date"
-
-    status_payload = _invoke_json(context.project_root, "migrate", "status")
-    assert status_payload["ok"] is True
-    assert status_payload["result"]["status"] == "up_to_date"
-
-    apply_payload = _invoke_json(context.project_root, "migrate", "apply")
-    final = inspect_migration(context.project_root)
-
-    assert apply_payload["result"]["status"] == "up_to_date"
-    assert final.to_dict()["status"] == "up_to_date"
-    assert list((context.paths.data_root / "migrations").glob("*.json")) == []
+    doctor = runner.invoke(
+        app,
+        ["--root", str(context.project_root), "--json", "doctor", "schema"],
+    )
+    assert doctor.exit_code == 0, doctor.stdout
+    payload = json.loads(doctor.stdout)
+    assert payload["result"]["healthy"] is True
 
 
-def test_complete_canonical_apply_preserves_unresolved_layout7_allocation(
+def test_current_layout_reports_legacy_task_directories_without_recovery(
     tmp_path: Path,
 ) -> None:
     context = _canonical_project(tmp_path / "project")
     legacy_dir = context.paths.tasks_dir / "task-0001"
     legacy_dir.mkdir()
-    (legacy_dir / "allocation.marker").write_text("reserved\n", encoding="utf-8")
+    marker = legacy_dir / "allocation.marker"
+    marker.write_bytes(b"reserved\n")
 
-    inspection = inspect_migration(context.project_root)
-
-    assert inspection.target_classification == "COMPLETE_CANONICAL"
-    assert inspection.internal_layout_status == "reconciliation_required"
-    assert inspection.migration_required is True
-    assert inspection.to_dict()["status"] == "migration_needed"
-    assert any(
-        issue.code == "TASK_DIRECTORY_LAYOUT_DRIFT" for issue in inspection.issues
-    )
-
-    status_payload = _invoke_json(context.project_root, "migrate", "status")
-    assert status_payload["result"]["status"] == "migration_needed"
-
-    apply_result = CliRunner().invoke(
+    result = CliRunner().invoke(
         app,
-        ["--root", str(context.project_root), "--json", "migrate", "apply"],
+        ["--root", str(context.project_root), "--json", "doctor", "schema"],
     )
-    assert apply_result.exit_code != 0
-    apply_payload = json.loads(apply_result.stdout)
-    assert apply_payload["error"]["code"] == "TASKLEDGER_STORAGE_MIGRATION_INCOMPLETE"
-
-    final = inspect_migration(context.project_root)
-    assert legacy_dir.is_dir()
-    assert final.internal_layout_status == "reconciliation_required"
-    assert final.to_dict()["status"] == "migration_needed"
-
-
-def test_layout6_plan_apply_and_doctor_handoff_to_ledgermigrate(
-    tmp_path: Path,
-) -> None:
-    from dataclasses import replace
-
-    from taskledger.storage.meta import read_storage_meta, write_storage_meta
-
-    context = _canonical_project(tmp_path / "layout6")
-    meta = read_storage_meta(context.project_root)
-    assert meta is not None
-    write_storage_meta(
-        context.project_root,
-        replace(meta, storage_layout_version=6),
+    payload = json.loads(result.stdout)
+    diagnostics = payload["result"]["diagnostics"]
+    layout = next(
+        item
+        for item in diagnostics
+        if item["code"] == "TASKLEDGER_TASK_DIRECTORY_LAYOUT_INVALID"
     )
-    storage_path = context.paths.data_root / "storage.yaml"
-    original_storage = storage_path.read_bytes()
 
-    for subcommand in ("plan", "apply"):
-        result = CliRunner().invoke(
+    assert payload["result"]["healthy"] is False
+    assert layout["remediation"]
+    assert "taskledger migrate" not in str(layout).lower()
+    assert marker.read_bytes() == b"reserved\n"
+
+
+def test_historical_layouts_handoff_without_mutation(tmp_path: Path) -> None:
+    runner = CliRunner()
+    for layout_version in (2, 3, 4, 5, 6):
+        context = _canonical_project(tmp_path / f"layout-{layout_version}")
+        meta = read_storage_meta(context.project_root)
+        assert meta is not None
+        write_storage_meta(
+            context.project_root,
+            replace(meta, storage_layout_version=layout_version),
+        )
+        before = _snapshot(context.project_root)
+
+        mutation = runner.invoke(
             app,
             [
                 "--root",
                 str(context.project_root),
                 "--json",
-                "migrate",
-                subcommand,
+                "task",
+                "create",
+                "must-not-migrate",
             ],
         )
-        assert result.exit_code == 4
-        payload = json.loads(result.stdout)
-        assert payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
-        assert "ledgermigrate plan" in payload["error"]["message"]
-        assert storage_path.read_bytes() == original_storage
+        assert mutation.exit_code == 4, mutation.stdout
+        mutation_payload = json.loads(mutation.stdout)
+        assert mutation_payload["error"]["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+        assert "ledgermigrate inspect" in mutation_payload["error"]["message"]
 
-    doctor = CliRunner().invoke(
-        app,
-        ["--root", str(context.project_root), "--json", "doctor"],
-    )
-    assert doctor.exit_code == 0, doctor.stdout
-    doctor_payload = json.loads(doctor.stdout)
-    diagnostics = doctor_payload["result"]["diagnostics"]
-    assert any(
-        item["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
-        and "ledgermigrate plan" in item["message"]
-        for item in diagnostics
-    )
-    assert storage_path.read_bytes() == original_storage
+        doctor = runner.invoke(
+            app,
+            ["--root", str(context.project_root), "--json", "doctor", "schema"],
+        )
+        doctor_payload = json.loads(doctor.stdout)
+        assert any(
+            item["code"] == "TASKLEDGER_MIGRATION_REQUIRED"
+            for item in doctor_payload["result"]["diagnostics"]
+        )
+        assert _snapshot(context.project_root) == before

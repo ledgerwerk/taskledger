@@ -549,8 +549,8 @@ taskledger doctor
 ```
 
 Taskledger detects layout 6 but does not plan or apply that transition. Source ledger
-refs are retained as migration provenance, not runtime selectors. Legacy namespace
-recovery is available only through explicit migration commands.
+refs are retained as migration provenance, not runtime selectors.
+Historical storage transitions are handled by Ledgermigrate, not Taskledger.
 Canonical Taskledger storage uses the schema-3 Ledgercore mounts:
 
 ```bash
@@ -568,37 +568,19 @@ For a project UUID `PROJECT_UUID`, default data is stored at:
 ../ledger/taskledger/PROJECT_UUID/data
 ````
 
-The cache path is checkout-specific and ends in `/indexes`. Older unregistered
-legacy roots are migrated explicitly with `taskledger migrate status`, `taskledger migrate plan`, and `taskledger migrate apply`.
+The cache path is checkout-specific and ends in `/indexes`. Historical Taskledger
+formats are detected but never mutated by Taskledger. When doctor reports
+`TASKLEDGER_MIGRATION_REQUIRED`, use the Ledgermigrate inspect, plan, and apply
+commands shown above, then rerun `taskledger doctor`.
 
-For ambiguous historical ownership in a layout-6 project, follow the
-`ledgermigrate` attribution workflow. Taskledger does not generate attribution maps
-or mutate layout-6 data.
-`migrate recover --event-map` is separate. It applies only to proof-backed mixed
-numeric/UUID task-directory recovery and validated schema-1 tombstone drift. For that
-workflow, `taskledger migrate recover --ledger-ref main` prints a read-only plan. Use
-`--write-event-map-template PATH` and `--event-map PATH` there. These options do not
-apply to layout-6 to layout-7 migration, which uses ledgermigrate. Resolve an ambiguous
-active pointer only with `--active-task clear`
-or `--active-task-rebind UUID`. Apply recovery with the same reviewed inputs and
-`--action apply --plan-id PLAN_ID --reason ...`. Changed sources invalidate the recovery
-plan; inspect and review a regenerated plan before applying. Active journals expose
-explicit `resume` and `rollback` actions.
-Migration discovery is independent of the current manifest registrations. When a canonical
-`.ledger/ledger.toml` already contains another ledger, Taskledger adopts its project UUID
-and records the legacy UUID as the source identity. Use the same options for inspection
-and apply when recovery needs an explicit source:
+Ambiguous historical ownership is reported as a blocker. Review the exact
+source-bound attribution input in Ledgermigrate and regenerate the plan before
+applying. Taskledger does not infer historical ownership or expose local
+migration and recovery commands.
 
-```bash
-taskledger migrate plan --sibling-ledger-root ../ledger
-taskledger migrate plan --sibling-ledger-root ../ledger --source-data-root ../ledger/taskledger/LEGACY_UUID/data
-taskledger migrate apply --sibling-ledger-root ../ledger
-```
-
-The migration creates automatic backups, preserves other ledger registrations, and
-leaves the legacy source in place. It refuses split-brain or foreign-bound targets.
-Do not manually create bindings or copy task directories. `--create-sibling-store`
-only initializes the sibling root marker.
+For current-format storage setup, use `taskledger init` and the `storage`
+commands. `storage set` changes topology only; it does not relocate or rewrite
+historical data.
 
 ````
 

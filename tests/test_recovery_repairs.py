@@ -41,10 +41,7 @@ from taskledger.services.allocation_recovery import (
     recover_allocation_repair_transaction,
 )
 from taskledger.services.doctor import inspect_locks, inspect_project
-from taskledger.services.lock_inventory import (
-    build_lock_inventory,
-    require_migration_safe_locks,
-)
+from taskledger.services.lock_inventory import build_lock_inventory
 from taskledger.services.task_events import append_task_event
 from taskledger.services.task_lifecycle import activate_task, deactivate_task
 from taskledger.storage.events import load_events
@@ -1565,11 +1562,6 @@ def test_expired_lock_with_ambiguous_legacy_identity_is_not_malformed(
     assert inventory.identity_unresolved_count == 1
     assert inventory.safe_repairable == ()
     assert inventory.identity_blocked_repairable == (entry,)
-    assert inventory.migration_blockers == (entry,)
-
-    with pytest.raises(LaunchError) as exc_info:
-        require_migration_safe_locks(inventory, project_root=workspace)
-    assert exc_info.value.details["identity_unresolved_count"] == 1
 
     bulk_repair = repair_locks(workspace)
     assert bulk_repair["status"] == "blocked_identity"
@@ -1630,7 +1622,6 @@ def test_active_ambiguous_lock_preserves_active_classification(
     assert entry.identity_unresolved
     assert not entry.orphan_missing_task
     assert entry not in inventory.safe_repairable
-    assert entry in inventory.migration_blockers
 
     runs_directory = paths.tasks_dir / "task-0012" / "runs"
     runs_directory.mkdir()

@@ -58,54 +58,6 @@ def deterministic_legacy_task_uuid(
     return parse_uuid7(UUID(int=value))
 
 
-def deterministic_reallocated_task_uuid(
-    *,
-    project_uuid: str,
-    ledger_ref: str,
-    source_legacy_task_id: str,
-    source_path: str,
-    source_fingerprint: str,
-    timestamp_ms: int,
-) -> UUID:
-    """Build a deterministic UUIDv7 after the existing identity inventory.
-
-    Effects:
-    pure
-    """
-    try:
-        project = str(UUID(project_uuid))
-        parts = TASK_ID_FORMAT.parse_parts(source_legacy_task_id)
-    except (ValueError, TypeError, AttributeError) as exc:
-        raise LaunchError(
-            "Invalid project UUID or source legacy task ID for reallocation."
-        ) from exc
-    if TASK_ID_FORMAT.format(parts.number) != source_legacy_task_id:
-        raise LaunchError(f"Non-canonical legacy task ID {source_legacy_task_id!r}.")
-    if parts.number < 1:
-        raise LaunchError("Legacy task numbers must be positive.")
-    if not ledger_ref.strip() or not source_path.strip():
-        raise LaunchError("Task UUID reallocation requires ledger and source identity.")
-    if len(source_fingerprint) != 64 or any(
-        character not in "0123456789abcdef" for character in source_fingerprint
-    ):
-        raise LaunchError(
-            "Task UUID reallocation requires a SHA-256 source fingerprint."
-        )
-    if isinstance(timestamp_ms, bool) or not 0 <= timestamp_ms < 1 << 48:
-        raise LaunchError("Task UUID reallocation timestamp exceeds UUIDv7 capacity.")
-    seed = (
-        f"{project}\0{ledger_ref}\0{source_legacy_task_id}\0"
-        f"{source_path}\0{source_fingerprint}"
-    ).encode()
-    entropy = int.from_bytes(hashlib.sha256(seed).digest(), "big") & (
-        (1 << _UUID7_RANDOM_BITS) - 1
-    )
-    rand_a = entropy >> 62
-    rand_b = entropy & ((1 << 62) - 1)
-    value = (timestamp_ms << 80) | (0x7 << 76) | (rand_a << 64) | (0b10 << 62) | rand_b
-    return parse_uuid7(UUID(int=value))
-
-
 def missing_legacy_task_ids(existing_ids: Iterable[str]) -> tuple[str, ...]:
     """Return unrepresented numeric slots below the highest legacy allocation.
 

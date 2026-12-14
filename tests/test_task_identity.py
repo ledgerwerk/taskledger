@@ -4,11 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
-    import tomli as tomllib
-
 import pytest
 from ledgercore import parse_uuid7
 
@@ -90,32 +85,6 @@ def test_deterministic_legacy_uuid7_distinguishes_divergent_creation_times() -> 
     )
     assert first != second
     assert first.int >> 80 == second.int >> 80
-
-
-def test_deterministic_reallocated_uuid7_is_stable_and_uses_supplied_timestamp() -> (
-    None
-):
-    from taskledger.storage.task_identity import deterministic_reallocated_task_uuid
-
-    args = {
-        "project_uuid": "d1fb158a-6755-4b26-8fbe-aef47f5a6d3a",
-        "ledger_ref": "main",
-        "source_legacy_task_id": "task-0001",
-        "source_path": "tasks/task-0001",
-        "source_fingerprint": "a" * 64,
-        "timestamp_ms": 1_800_000_000_000,
-    }
-
-    first = deterministic_reallocated_task_uuid(**args)
-    same = deterministic_reallocated_task_uuid(**args)
-    different = deterministic_reallocated_task_uuid(
-        **{**args, "source_fingerprint": "b" * 64}
-    )
-
-    assert first == same
-    assert first != different
-    assert first.version == 7
-    assert first.int >> 80 == args["timestamp_ms"]
 
 
 def test_deterministic_legacy_uuid7_rejects_noncanonical_task_ids() -> None:
@@ -270,99 +239,6 @@ def test_legacy_task_directory_allocation_error_has_migration_details(
         "tasks_dir": str(paths.tasks_dir),
     }
     assert caught.value.remediation == [
-        "Run `taskledger migrate status`.",
-        "Run `taskledger migrate apply`.",
-        "Run `taskledger doctor schema` if migration does not converge.",
+        "Run `taskledger doctor schema` and preserve the reported files.",
+        "Restore a verified backup before writing to this ledger.",
     ]
-
-
-def test_legacy_tombstone_canonicalization_preserves_identity_and_provenance(
-    tmp_path: Path,
-) -> None:
-    from taskledger.storage.task_identity import canonicalize_legacy_tombstones
-
-    project = _init(tmp_path)
-    paths = resolve_taskledger_paths(project)
-    quarantine = (
-        paths.ledger_dir / "_recovery" / "incomplete-task-allocations" / "task-0077"
-    )
-    quarantine.mkdir(parents=True)
-    source = write_task_id_tombstone(
-        paths,
-        "task-0077",
-        reason="Quarantine incomplete allocations found during doctor repair.",
-        quarantined_path=quarantine,
-        transaction_id="repair-transaction-0077",
-    )
-    original = tomllib.loads(source.read_text(encoding="utf-8"))
-    before = tuple(
-        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
-        for entry in scan_task_identity_inventory(paths).entries
-    )
-    expected_uuid = deterministic_legacy_task_uuid(
-        project_uuid=str(paths.project_uuid),
-        ledger_ref=paths.source_ledger_ref or "project",
-        legacy_task_id="task-0077",
-        created_at=original["created_at"],
-    )
-    destination = paths.ledger_dir / "tombstones" / f"{expected_uuid}.toml"
-
-    canonicalize_legacy_tombstones(paths, apply=True)
-
-    assert not source.exists()
-    assert destination.is_file()
-    canonical = tomllib.loads(destination.read_text(encoding="utf-8"))
-    assert canonical["schema_version"] == 2
-    assert canonical["object_type"] == "task_identity_tombstone"
-    assert canonical["task_uuid"] == str(expected_uuid)
-    assert canonical["legacy_task_id"] == "task-0077"
-    assert canonical["reason"] == original["reason"]
-    assert canonical["created_at"] == original["created_at"]
-    assert canonical["quarantined_path"] == original["quarantined_path"]
-    assert canonical["transaction_id"] == original["transaction_id"]
-    after = tuple(
-        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
-        for entry in scan_task_identity_inventory(paths).entries
-    )
-    assert after == before
-
-
-def test_legacy_tombstone_canonicalization_collision_refuses_without_mutation(
-    tmp_path: Path,
-) -> None:
-    from taskledger.storage.task_identity import (
-        canonicalize_legacy_tombstones,
-        write_task_identity_tombstone,
-    )
-
-    project = _init(tmp_path)
-    paths = resolve_taskledger_paths(project)
-    quarantine = paths.ledger_dir / "_recovery" / "task-0077"
-    quarantine.mkdir(parents=True)
-    source = write_task_id_tombstone(
-        paths,
-        "task-0077",
-        reason="Original legacy reservation.",
-        quarantined_path=quarantine,
-    )
-    legacy_document = tomllib.loads(source.read_text(encoding="utf-8"))
-    expected_uuid = deterministic_legacy_task_uuid(
-        project_uuid=str(paths.project_uuid),
-        ledger_ref=paths.source_ledger_ref or "project",
-        legacy_task_id="task-0077",
-        created_at=legacy_document["created_at"],
-    )
-    collision = write_task_identity_tombstone(
-        paths,
-        expected_uuid,
-        reason="Conflicting UUID reservation.",
-        quarantined_path="_recovery/conflict",
-    )
-    source_bytes = source.read_bytes()
-
-    for apply in (False, True):
-        with pytest.raises(LaunchError):
-            canonicalize_legacy_tombstones(paths, apply=apply)
-
-    assert source.read_bytes() == source_bytes
-    assert collision.is_file()

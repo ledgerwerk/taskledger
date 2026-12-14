@@ -1,8 +1,8 @@
 """Runtime provenance for Taskledger installations.
 
 Reports executable paths, imported package locations, versions, and
-available migration commands so that operators and agents can verify
-the running code matches the expected source.
+Reports executable paths, imported package locations, and versions so operators can
+verify the running code matches the expected source.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from taskledger.command_inventory import COMMAND_METADATA
 from taskledger.ledgercore_adapter.runtime import (
     LEDGERCORE_REQUIREMENT,
     inspect_ledgercore_version,
@@ -31,7 +30,6 @@ class RuntimeInfo:
     taskledger_commit: str | None
     taskledger_package_file: str
     taskledger_cli_file: str
-    taskledger_migrate_file: str
     python_executable: str
     argv0: str
     console_script: str
@@ -42,11 +40,9 @@ class RuntimeInfo:
     ledgercore_version_mismatch: bool
     ledgercore_required: str
     ledgercore_compatible: bool
-    migration_contract_version: int
-    available_migrate_commands: tuple[str, ...]
 
     def to_dict(self) -> dict[str, object]:
-        """Serialize runtime provenance and migration command metadata.
+        """Serialize runtime provenance.
 
         Effects:
         pure
@@ -57,7 +53,6 @@ class RuntimeInfo:
             "taskledger_commit": self.taskledger_commit,
             "taskledger_package_file": self.taskledger_package_file,
             "taskledger_cli_file": self.taskledger_cli_file,
-            "taskledger_migrate_file": self.taskledger_migrate_file,
             "python_executable": self.python_executable,
             "argv0": self.argv0,
             "console_script": self.console_script,
@@ -68,8 +63,6 @@ class RuntimeInfo:
             "ledgercore_version_mismatch": self.ledgercore_version_mismatch,
             "ledgercore_required": self.ledgercore_required,
             "ledgercore_compatible": self.ledgercore_compatible,
-            "migration_contract_version": self.migration_contract_version,
-            "available_migrate_commands": list(self.available_migrate_commands),
         }
 
     def human_summary(self) -> str:
@@ -85,7 +78,6 @@ class RuntimeInfo:
             f"  version: {self.taskledger_version}",
             f"  package: {self.taskledger_package_file}",
             f"  cli: {self.taskledger_cli_file}",
-            f"  migrate: {self.taskledger_migrate_file}",
             "",
             "Runtime",
             f"  python: {self.python_executable}",
@@ -104,9 +96,6 @@ class RuntimeInfo:
             f"  required: {self.ledgercore_required}",
             f"  compatible: {self.ledgercore_compatible}",
             "",
-            "Migration",
-            f"  contract_version: {self.migration_contract_version}",
-            f"  commands: {', '.join(self.available_migrate_commands)}",
         ]
         return "\n".join(lines)
 
@@ -136,13 +125,6 @@ def collect_runtime_info() -> RuntimeInfo:
     version = taskledger.__version__
     package_file = Path(taskledger.__file__).resolve()
     package_directory = package_file.parent
-    available_commands = tuple(
-        sorted(
-            path.split(" ", 1)[1]
-            for path in COMMAND_METADATA
-            if path.startswith("migrate ")
-        )
-    )
 
     ledgercore_info = inspect_ledgercore_version()
 
@@ -154,7 +136,6 @@ def collect_runtime_info() -> RuntimeInfo:
         taskledger_commit=_resolve_commit(version),
         taskledger_package_file=str(package_file),
         taskledger_cli_file=str((package_directory / "cli.py").resolve()),
-        taskledger_migrate_file=str((package_directory / "cli_migrate.py").resolve()),
         python_executable=sys.executable,
         argv0=argv0,
         console_script=console_script,
@@ -165,8 +146,6 @@ def collect_runtime_info() -> RuntimeInfo:
         ledgercore_version_mismatch=ledgercore_info.version_mismatch,
         ledgercore_required=LEDGERCORE_REQUIREMENT,
         ledgercore_compatible=ledgercore_is_compatible(ledgercore_info),
-        migration_contract_version=3,
-        available_migrate_commands=available_commands,
     )
 
 

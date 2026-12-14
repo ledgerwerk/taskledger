@@ -391,13 +391,19 @@ This scenario describes legacy branch-scoped ledgers only. It applies to project
 
 **Result**: Shared task data follows the canonical Ledgercore mount layout. The physical path is resolved by Ledgercore, not by root `taskledger.toml` or a `.taskledger/` directory. Users control Git network operations; Taskledger does not automate push or pull.
 
-## Migration, reindex, and doctor interaction
+## Historical storage handoff, reindex, and doctor interaction
 
-Use `taskledger migrate inspect` to identify layout changes and blockers before applying a migration. Migration and recovery are explicit operations, not side effects of normal task reads. For interrupted Ledgercore migrations, use the journal status and recovery flow. Without a Ledgercore journal, `taskledger migrate recover` inspects the active ledger for a task-directory recovery plan; apply, resume, and rollback are explicit actions.
+Taskledger detects historical storage layouts and record schemas but does not
+mutate them. Doctor reports `TASKLEDGER_MIGRATION_REQUIRED` with the
+Ledgermigrate inspect, plan, and apply commands. Ambiguous ownership remains a
+blocker until Ledgermigrate receives a reviewed, source-bound attribution.
+Current-format index and storage repairs remain separate from historical
+migration.
 
-Mixed-layout recovery may need a reviewed event-to-source-generation map and an explicit choice to clear or rebind an ambiguous active-task pointer. These inputs are not inferred from task slugs. Keep recovery separate from reindexing: indexes can be rebuilt from canonical records but cannot resolve ambiguous historical ownership. Run doctor again after recovery to verify the resulting state.
-
-**Key source**: `taskledger/cli_migrate.py`, `taskledger/storage/task_directory_migration.py`, `taskledger/storage/mixed_layout_recovery.py`, and `taskledger/storage/event_map.py`.
+**Key source**: `taskledger/storage/migration_handoff.py`, the read-only scanner
+in `taskledger/storage/migrations.py`,
+`taskledger/services/doctor_checks/schema_inspection.py`, and
+`taskledger/storage/task_layout.py`.
 
 ## Worker pipeline guided handoff
 

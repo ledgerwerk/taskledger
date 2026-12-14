@@ -106,18 +106,6 @@ def _write_malformed_lock_yaml(tasks_dir: Path, task_id: str) -> Path:
     return lock_path
 
 
-def _remove_project_uuid(config_path: Path) -> None:
-    """Remove project_uuid line from a TOML config file."""
-    if config_path.exists():
-        text = config_path.read_text(encoding="utf-8")
-        lines = [
-            line
-            for line in text.splitlines()
-            if not line.strip().startswith("project_uuid")
-        ]
-        config_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
 # ---------------------------------------------------------------------------
 # Lock status semantics
 # ---------------------------------------------------------------------------
@@ -239,20 +227,6 @@ class TestLockInventory:
             "active_unverifiable_remote_or_unknown_process",
         }
 
-    def test_lock_inventory_migration_blockers(self, tmp_path: Path) -> None:
-        """Migration blockers include malformed and active non-safe locks."""
-        init_workspace(tmp_path)
-        paths = resolve_taskledger_paths(tmp_path)
-
-        _write_malformed_lock_yaml(paths.tasks_dir, "task-0001")
-        _write_lock_yaml(paths.tasks_dir, "task-0002", expired=True)
-
-        inventory = build_lock_inventory(paths)
-        blockers = inventory.migration_blockers
-        # Malformed is a blocker, expired is not.
-        assert len(blockers) == 1
-        assert blockers[0].is_malformed is True
-
     def test_lock_inventory_safe_repairable(self, tmp_path: Path) -> None:
         """Safe repairable includes expired and dead local process."""
         init_workspace(tmp_path)
@@ -327,40 +301,6 @@ class TestGitPathState:
 
         assert "data" in payload["mounts"]
         assert "git_tracked" not in payload
-
-
-# ---------------------------------------------------------------------------
-# Migration identity
-# ---------------------------------------------------------------------------
-
-
-class TestMigrationIdentity:
-    """Migration inspection remains deterministic for legacy identity input."""
-
-    def test_migration_inspect_missing_uuid_is_blocked(self, tmp_path: Path) -> None:
-        """Missing legacy project UUID produces a migration blocker."""
-        from taskledger.storage.layout_migration import inspect_migration
-
-        init_legacy_project_state(tmp_path)
-        config_path = tmp_path / "taskledger.toml"
-        _remove_project_uuid(config_path)
-
-        result = inspect_migration(tmp_path).to_dict()
-        assert result["status"] == "blocked"
-        issue_codes = [i["code"] for i in result.get("issues", [])]
-        assert "PROJECT_UUID_MISSING" in issue_codes
-        assert result["project"]["uuid"] is None
-
-    def test_migration_inspect_deterministic(self, tmp_path: Path) -> None:
-        """Two consecutive legacy inspections return the same result."""
-        from taskledger.storage.layout_migration import inspect_migration
-
-        init_legacy_project_state(tmp_path)
-        _remove_project_uuid(tmp_path / "taskledger.toml")
-
-        first = inspect_migration(tmp_path).to_dict()
-        second = inspect_migration(tmp_path).to_dict()
-        assert first == second
 
 
 # ---------------------------------------------------------------------------

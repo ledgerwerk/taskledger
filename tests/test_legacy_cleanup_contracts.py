@@ -5,6 +5,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 LEGACY_MODULE_PATHS = {
+    "taskledger/cli_migrate.py",
+    "taskledger/storage/event_map.py",
+    "taskledger/migrations/__init__.py",
+    "taskledger/services/storage_migration.py",
+    "taskledger/storage/layout_migration.py",
+    "taskledger/storage/layout_migration_apply.py",
+    "taskledger/storage/layout_migration_common.py",
+    "taskledger/storage/layout_migration_inspection.py",
+    "taskledger/storage/mixed_layout_active_task.py",
+    "taskledger/storage/mixed_layout_backup.py",
+    "taskledger/storage/mixed_layout_events.py",
+    "taskledger/storage/mixed_layout_journal.py",
+    "taskledger/storage/mixed_layout_journal_paths.py",
+    "taskledger/storage/mixed_layout_recovery.py",
+    "taskledger/storage/task_directory_journal.py",
+    "taskledger/storage/task_directory_migration.py",
+    "taskledger/storage/task_directory_provenance.py",
     "taskledger/api/composition.py",
     "taskledger/api/contexts.py",
     "taskledger/api/execution_requests.py",

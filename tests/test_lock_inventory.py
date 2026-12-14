@@ -163,7 +163,6 @@ def test_lock_inventory_empty(tmp_path: Path) -> None:
     assert inventory.expired_count == 0
     assert inventory.malformed_count == 0
     assert inventory.safe_repairable == ()
-    assert inventory.migration_blockers == ()
 
 
 def test_lock_inventory_safe_repairable(tmp_path: Path) -> None:

@@ -499,6 +499,8 @@ def ledger_doctor_command(ctx: typer.Context) -> None:
         root / "releases",
         root / "active-task.yaml",
     ]
+    from taskledger.storage.migration_handoff import migration_required_handoff
+
     for lp in legacy_paths:
         if lp.exists():
             issues.append(
@@ -507,8 +509,7 @@ def ledger_doctor_command(ctx: typer.Context) -> None:
                     "status": "warn",
                     "message": (
                         f"Legacy unscoped path exists: {lp.relative_to(root)}. "
-                        "Run: taskledger migrate status && "
-                        "taskledger migrate apply --backup"
+                        f"{migration_required_handoff(root)}"
                     ),
                 }
             )

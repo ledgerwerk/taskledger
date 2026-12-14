@@ -96,20 +96,13 @@ def _render_legacy_storage_where(payload: dict[str, object]) -> str:
     else:
         lines.append(f"Git repo: {payload.get('git_root')}")
     lines.extend(_render_lock_breakdown(payload))
-    # Backward-compat warnings.
-    warnings = payload.get("warnings", [])
-    if isinstance(warnings, list) and warnings:
-        lines.append("")
-        lines.append("Warnings:")
-        lines.extend(f"- {item}" for item in warnings if isinstance(item, str))
-    lines.extend(_render_issues_and_next(payload))
-    # Migration guidance for legacy mode
+    from pathlib import Path
+
+    from taskledger.storage.migration_handoff import migration_required_handoff
+
+    error = migration_required_handoff(Path(str(payload.get("workspace_root", "."))))
     lines.append("")
-    lines.append("Migration required: yes")
-    lines.append("")
-    lines.append("Next:")
-    lines.append("1. taskledger migrate plan")
-    lines.append("2. taskledger migrate apply")
+    lines.append(str(error))
     return "\n".join(lines)
 
 
@@ -254,7 +247,8 @@ def register_storage_commands(app: typer.Typer) -> None:
         """Set storage topology for a mount.
 
         This command changes configuration only. It does not copy, move, or
-        delete data. Use `taskledger migrate` for explicit data relocation.
+        delete data. Historical Taskledger formats must be migrated with
+        `ledgermigrate`.
         """
         state = cli_state_from_context(ctx)
 

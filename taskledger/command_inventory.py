@@ -50,10 +50,6 @@ COMMAND_METADATA = build_command_metadata(COMMAND_ROWS)
 
 COMMAND_DISPOSITIONS: dict[str, CommandDisposition] = {
     "plan approve": CommandDisposition("MERGE", "plan accept"),
-    "storage migration": CommandDisposition("MOVE", "migrate journal"),
-    "storage migration status": CommandDisposition("MOVE", "migrate journal status"),
-    "storage migration recover": CommandDisposition("MOVE", "migrate journal recover"),
-    "storage move": CommandDisposition("MOVE", "migrate apply"),
     "search": CommandDisposition("REMOVE"),
     "grep": CommandDisposition("REMOVE"),
     "symbols": CommandDisposition("REMOVE"),

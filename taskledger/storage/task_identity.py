@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib
 import json
-import stat
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -23,7 +21,6 @@ from taskledger.storage.frontmatter import read_markdown_front_matter
 from taskledger.storage.task_identity_legacy import (
     LEGACY_UUID7_EPOCH_MS,
     deterministic_legacy_task_uuid,
-    deterministic_reallocated_task_uuid,
     missing_legacy_task_ids,
 )
 
@@ -53,20 +50,6 @@ class TaskIdentity:
     state: IdentityState
     source_kind: IdentitySourceKind = "uuid_task"
     legacy_task_id: str | None = None
-
-
-def relation_identity_complete(
-    task_id: object, task_uuid: object, target: TaskIdentity
-) -> bool:
-    """Compare persisted relation fields with the target's canonical identity.
-
-    Effects:
-    pure
-
-    post[]: not __return__ or task_id == target.task_id
-    post[]: not __return__ or task_uuid == str(target.task_uuid)
-    """
-    return task_id == target.task_id and task_uuid == str(target.task_uuid)
 
 
 @dataclass(frozen=True, slots=True)
@@ -843,13 +826,29 @@ def allocate_task_identity(
         if any(
             identity.path.name.startswith("task-") for identity in inventory.entries
         ):
+            from taskledger.domain.states import TASKLEDGER_STORAGE_LAYOUT_VERSION
+            from taskledger.storage.meta import read_storage_meta
+
+            meta = read_storage_meta(paths.workspace_root)
+            if (
+                meta is not None
+                and meta.storage_layout_version < TASKLEDGER_STORAGE_LAYOUT_VERSION
+            ):
+                from taskledger.storage.migration_handoff import (
+                    migration_required_handoff,
+                )
+
+                raise migration_required_handoff(
+                    paths.workspace_root,
+                    storage_layout_version=meta.storage_layout_version,
+                )
             raise LaunchError(
-                "Legacy task directories must be migrated before UUID allocation.",
+                "Legacy task directories block UUID allocation in the current "
+                "storage layout.",
                 code="TASKLEDGER_TASK_DIRECTORY_MIGRATION_REQUIRED",
                 remediation=[
-                    "Run `taskledger migrate status`.",
-                    "Run `taskledger migrate apply`.",
-                    "Run `taskledger doctor schema` if migration does not converge.",
+                    "Run `taskledger doctor schema` and preserve the reported files.",
+                    "Restore a verified backup before writing to this ledger.",
                 ],
                 details={
                     "source_ledger_ref": paths.source_ledger_ref,
@@ -931,7 +930,6 @@ def write_task_identity_tombstone(
     filesystem-write
     system-time
     """
-    import json
 
     from taskledger.storage.atomic import atomic_create_text
     from taskledger.timeutils import utc_now_iso
@@ -982,299 +980,6 @@ def write_task_identity_tombstone(
     return tombstone_path
 
 
-def _legacy_tombstone_conversion_plan(
-    paths: TaskledgerStoragePaths,
-) -> tuple[dict[str, object], ...]:
-    tombstones_dir = paths.ledger_dir / "tombstones"
-    if not tombstones_dir.exists():
-        return ()
-    inventory = scan_task_identity_inventory(paths)
-    project_uuid = _project_uuid_for_paths(paths)
-    plans: list[dict[str, object]] = []
-    planned_uuids: set[UUID] = set()
-    for source in sorted(tombstones_dir.iterdir(), key=lambda item: item.name):
-        if not source.name.startswith("task-") or source.suffix != ".toml":
-            continue
-        try:
-            source_stat = source.lstat()
-        except OSError as exc:
-            raise LaunchError(
-                f"Unable to inspect legacy task tombstone {source}: {exc}"
-            ) from exc
-        if not stat.S_ISREG(source_stat.st_mode):
-            raise LaunchError(f"Legacy task tombstone is not a regular file: {source}")
-        task_id, _ = _parse_legacy_task_id(source.stem, source)
-        document = _read_toml(source)
-        if (
-            document.get("schema_version") != 1
-            or document.get("object_type") != "task_id_tombstone"
-            or document.get("id") != task_id
-        ):
-            raise LaunchError(f"Legacy task tombstone {source} has invalid schema.")
-        reason = document.get("reason")
-        created_at = document.get("created_at")
-        quarantined_path = document.get("quarantined_path")
-        transaction_id = document.get("transaction_id")
-        if not isinstance(reason, str) or not reason.strip():
-            raise LaunchError(f"Legacy task tombstone {source} has no valid reason.")
-        if not isinstance(created_at, str) or not created_at.strip():
-            raise LaunchError(
-                f"Legacy task tombstone {source} has no valid created_at."
-            )
-        if quarantined_path is not None and (
-            not isinstance(quarantined_path, str) or not quarantined_path.strip()
-        ):
-            raise LaunchError(
-                f"Legacy task tombstone {source} has an invalid quarantined_path."
-            )
-        if transaction_id is not None and (
-            not isinstance(transaction_id, str) or not transaction_id.strip()
-        ):
-            raise LaunchError(
-                f"Legacy task tombstone {source} has an invalid transaction_id."
-            )
-        task_uuid = deterministic_legacy_task_uuid(
-            project_uuid=project_uuid,
-            ledger_ref=paths.source_ledger_ref or "project",
-            legacy_task_id=task_id,
-            created_at=created_at,
-        )
-        current = inventory.by_uuid.get(task_uuid)
-        if current is not None and current.path != source:
-            raise LaunchError(
-                f"Legacy tombstone {source} collides with task identity "
-                f"{current.path}.",
-                code=TASK_IDENTITY_CONFLICT,
-            )
-        if task_uuid in planned_uuids:
-            raise LaunchError(
-                f"Multiple legacy tombstones resolve to task identity {task_uuid}.",
-                code=TASK_IDENTITY_CONFLICT,
-            )
-        destination = tombstones_dir / f"{task_uuid}.toml"
-        if destination.exists() or destination.is_symlink():
-            raise LaunchError(
-                f"Legacy tombstone destination already exists: {destination}.",
-                code=TASK_IDENTITY_CONFLICT,
-            )
-        planned_uuids.add(task_uuid)
-        raw = source.read_bytes()
-        plans.append(
-            {
-                "source_path": str(source),
-                "destination_path": str(destination),
-                "task_uuid": str(task_uuid),
-                "legacy_task_id": task_id,
-                "reason": reason,
-                "created_at": created_at,
-                "quarantined_path": quarantined_path,
-                "transaction_id": transaction_id,
-                "source_sha256": hashlib.sha256(raw).hexdigest(),
-            }
-        )
-    return tuple(plans)
-
-
-def inspect_legacy_tombstone_drift(
-    paths: TaskledgerStoragePaths,
-) -> tuple[dict[str, object], ...]:
-    """Return validated, collision-free conversions for legacy numeric tombstones.
-
-    Effects:
-    filesystem-read
-    """
-    return _legacy_tombstone_conversion_plan(paths)
-
-
-def plan_legacy_tombstone_canonicalization(
-    paths: TaskledgerStoragePaths,
-) -> dict[str, object]:
-    """Create a deterministic, read-only canonicalization plan.
-
-    Effects:
-    filesystem-read
-    """
-    plans = inspect_legacy_tombstone_drift(paths)
-    inventory_before = _identity_inventory_snapshot(paths)
-    actions = [
-        {
-            "action": "canonicalize_tombstone",
-            **plan,
-        }
-        for plan in plans
-    ]
-    inventory_fingerprint = hashlib.sha256(
-        json.dumps(inventory_before, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-    payload: dict[str, object] = {
-        "source_ledger_ref": paths.source_ledger_ref,
-        "recovery_kind": "legacy_tombstone_canonicalization",
-        "proof_status": "proven",
-        "apply_safe": bool(actions),
-        "blockers": [],
-        "actions": actions,
-        "inventory_before": [list(row) for row in inventory_before],
-        "inventory_fingerprint": inventory_fingerprint,
-    }
-    plan_id = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-    return {**payload, "plan_id": plan_id}
-
-
-def _identity_inventory_snapshot(
-    paths: TaskledgerStoragePaths,
-) -> tuple[tuple[str, str, str, str | None], ...]:
-    inventory = scan_task_identity_inventory(paths)
-    return tuple(
-        (entry.task_id, str(entry.task_uuid), entry.state, entry.legacy_task_id)
-        for entry in inventory.entries
-    )
-
-
-def _verify_legacy_tombstone_review(
-    paths: TaskledgerStoragePaths, plan_id: str | None
-) -> None:
-    if plan_id is None:
-        return
-    current_plan = plan_legacy_tombstone_canonicalization(paths)
-    if current_plan["plan_id"] != plan_id:
-        raise LaunchError(
-            "Legacy tombstone recovery plan changed after review.",
-            code="TASKLEDGER_REPAIR_PLAN_CHANGED",
-            details={
-                "reviewed_plan_id": plan_id,
-                "current_plan_id": current_plan["plan_id"],
-            },
-        )
-
-
-def canonicalize_legacy_tombstones(
-    paths: TaskledgerStoragePaths,
-    *,
-    apply: bool,
-    plan_id: str | None = None,
-) -> tuple[dict[str, object], ...]:
-    """Convert validated schema-1 numeric tombstones without changing identities.
-
-    Effects:
-    filesystem-read
-    filesystem-write
-    """
-    from taskledger.storage.atomic import atomic_create_text
-
-    if not apply:
-        return inspect_legacy_tombstone_drift(paths)
-
-    with identity_mutation_lock(paths):
-        plans = inspect_legacy_tombstone_drift(paths)
-        _verify_legacy_tombstone_review(paths, plan_id)
-        if not plans:
-            return ()
-        before = _identity_inventory_snapshot(paths)
-        conversions: list[tuple[Path, Path, bytes, bytes]] = []
-        try:
-            for plan in plans:
-                source = Path(str(plan["source_path"]))
-                destination = Path(str(plan["destination_path"]))
-                source_bytes = source.read_bytes()
-                if hashlib.sha256(source_bytes).hexdigest() != plan["source_sha256"]:
-                    raise LaunchError(
-                        f"Legacy tombstone changed after inspection: {source}.",
-                        code="TASKLEDGER_REPAIR_PLAN_CHANGED",
-                    )
-                if destination.exists() or destination.is_symlink():
-                    raise LaunchError(
-                        f"Legacy tombstone destination already exists: {destination}.",
-                        code=TASK_IDENTITY_CONFLICT,
-                    )
-                written = write_task_identity_tombstone(
-                    paths,
-                    str(plan["task_uuid"]),
-                    legacy_task_id=str(plan["legacy_task_id"]),
-                    reason=str(plan["reason"]),
-                    created_at=str(plan["created_at"]),
-                    quarantined_path=(
-                        str(plan["quarantined_path"])
-                        if isinstance(plan["quarantined_path"], str)
-                        else None
-                    ),
-                    transaction_id=(
-                        str(plan["transaction_id"])
-                        if plan["transaction_id"] is not None
-                        else None
-                    ),
-                )
-                if written != destination:
-                    raise LaunchError("Canonical tombstone path differs from its plan.")
-                canonical = _read_toml(destination)
-                expected_fields = {
-                    "schema_version": 2,
-                    "object_type": "task_identity_tombstone",
-                    "task_uuid": plan["task_uuid"],
-                    "legacy_task_id": plan["legacy_task_id"],
-                    "reason": plan["reason"],
-                    "created_at": plan["created_at"],
-                    "quarantined_path": plan["quarantined_path"],
-                }
-                for field, expected in expected_fields.items():
-                    if canonical.get(field) != expected:
-                        raise LaunchError(
-                            f"Canonical tombstone verification failed: {destination}."
-                        )
-                if canonical.get("transaction_id") != plan.get("transaction_id"):
-                    raise LaunchError(
-                        f"Canonical tombstone verification failed: {destination}."
-                    )
-                destination_bytes = destination.read_bytes()
-                conversions.append(
-                    (source, destination, source_bytes, destination_bytes)
-                )
-                if source.read_bytes() != source_bytes:
-                    raise LaunchError(
-                        f"Legacy tombstone changed during conversion: {source}.",
-                        code="TASKLEDGER_REPAIR_PLAN_CHANGED",
-                    )
-                source.unlink()
-            invalidate_task_identity_inventory()
-            if _identity_inventory_snapshot(paths) != before:
-                raise LaunchError(
-                    "Tombstone canonicalization changed the task identity inventory.",
-                    code=TASK_IDENTITY_CONFLICT,
-                )
-        except Exception as exc:
-            rollback_errors: list[str] = []
-            for source, destination, source_bytes, destination_bytes in reversed(
-                conversions
-            ):
-                try:
-                    if source.is_symlink() or (
-                        source.exists() and source.read_bytes() != source_bytes
-                    ):
-                        raise LaunchError(
-                            f"Legacy tombstone changed during rollback: {source}."
-                        )
-                    if not source.exists():
-                        atomic_create_text(source, source_bytes.decode("utf-8"))
-                    if destination.exists():
-                        if destination.read_bytes() != destination_bytes:
-                            raise LaunchError(
-                                f"Canonical tombstone changed during rollback: "
-                                f"{destination}."
-                            )
-                        destination.unlink()
-                except (OSError, LaunchError) as rollback_exc:
-                    rollback_errors.append(str(rollback_exc))
-            invalidate_task_identity_inventory()
-            if rollback_errors:
-                raise LaunchError(
-                    f"Tombstone canonicalization failed: {exc}; rollback failed: "
-                    + "; ".join(rollback_errors)
-                ) from exc
-            raise
-    return plans
-
-
 __all__ = [
     "AMBIGUOUS_LEGACY_TASK_REF",
     "LEGACY_UUID7_EPOCH_MS",
@@ -1282,12 +987,9 @@ __all__ = [
     "TaskIdentity",
     "TaskIdentityInventory",
     "allocate_task_identity",
-    "canonicalize_legacy_tombstones",
     "deterministic_legacy_task_uuid",
-    "deterministic_reallocated_task_uuid",
     "identity_mutation_lock",
     "inspect_legacy_identity_claims",
-    "inspect_legacy_tombstone_drift",
     "inspect_task_identity_conflicts",
     "invalidate_task_identity_inventory",
     "legacy_task_identity_for_ref",

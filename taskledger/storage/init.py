@@ -105,23 +105,16 @@ def init_canonical_project_state(
     if discovered is not None and discovered.is_legacy:
         legacy = load_project_locator(root)
         task_count = _count_legacy_tasks(legacy.taskledger_dir)
-        raise LaunchError(
-            f"Legacy Taskledger project detected at {legacy.taskledger_dir}. "
-            "Run `taskledger migrate plan`, then `taskledger migrate apply`.",
-            code="TASKLEDGER_MIGRATION_REQUIRED",
-            details={
+        from taskledger.storage.migration_handoff import migration_required_handoff
+
+        raise migration_required_handoff(
+            root,
+            source_format="taskledger:pre-storage-meta",
+            additional_details={
                 "legacy_config": str(legacy.config_path),
                 "legacy_data_root": str(legacy.taskledger_dir),
                 "task_count": task_count,
-                "next_commands": [
-                    "taskledger migrate plan",
-                    "taskledger migrate apply",
-                ],
             },
-            remediation=(
-                "Run `taskledger migrate plan`, review it, then run "
-                "`taskledger migrate apply`."
-            ),
         )
     selected_uuid = project_uuid or str(uuid.uuid4())
     effective_name = project_name or root.name
