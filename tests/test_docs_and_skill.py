@@ -690,7 +690,7 @@ def test_contractledger_is_development_only_and_ci_checks_are_read_only() -> Non
     runtime_config = pyproject.split("[project.optional-dependencies]", 1)[0]
     dev_config = pyproject.split("[project.optional-dependencies]", 1)[1]
     assert "contractledger" not in runtime_config.lower()
-    assert '"contractledger>=0.2,<0.3"' in dev_config
+    assert '"contractledger>=0.1.3,<0.2"' in dev_config
 
     workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(
         encoding="utf-8"
