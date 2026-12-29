@@ -18,14 +18,29 @@ from taskledger.storage.project_context import load_project_context
 
 
 def storage_where(workspace_root: Path) -> dict[str, object]:
-    """Return the resolved storage location report."""
+    """Return the resolved storage location report.
+
+    post[]: __return__["kind"] == "storage_location_report"
+    post[]: __return__["schema_version"] == 2
+    Effects:
+        filesystem-read
+        process-execution
+        process-identity
+        system-time
+    """
     return build_storage_location_report(
         workspace_root, require_initialized=False
     ).to_dict()
 
 
 def storage_path(workspace_root: Path, mount: str) -> dict[str, object]:
-    """Resolve one canonical storage mount path."""
+    """Resolve one canonical storage mount path.
+
+    post[]: __return__["kind"] == "storage_path"
+    post[]: __return__["mount"] == mount
+    Effects:
+        filesystem-read
+    """
     if mount not in {"data", "runtime", "logs", "indexes"}:
         raise LaunchError(
             "Unknown mount. Expected one of: data, runtime, logs, indexes."
@@ -52,7 +67,13 @@ def storage_validate(
     *,
     strict: bool = False,
 ) -> dict[str, object]:
-    """Validate storage configuration, optionally checking mount accessibility."""
+    """Validate storage configuration, optionally checking mount accessibility.
+
+    post[]: __return__["kind"] == "storage_validation"
+    post[]: __return__["strict"] is strict
+    Effects:
+        filesystem-read
+    """
     bundle = load_taskledger_ledger_layout(workspace_root)
     report = bundle.validation_report
     results = []
@@ -111,7 +132,18 @@ def storage_set(
     external_root: str | None = None,
     mode: str = "copy",
 ) -> dict[str, object]:
-    """Change a mutable ledger mount through Ledgercore storage operations."""
+    """Change a mutable ledger mount through Ledgercore storage operations.
+
+    post[]: __return__["kind"] == "storage_location_report"
+    post[]: __return__["schema_version"] == 2
+    raises: LaunchError
+    Effects:
+        filesystem-read
+        filesystem-write
+        process-execution
+        process-identity
+        system-time
+    """
     if mode not in {"copy", "move"}:
         raise LaunchError("mode must be copy or move")
     del mode
@@ -154,7 +186,18 @@ def storage_set(
 def storage_clear_override(
     workspace_root: Path, *, mount: str, mode: str = "copy"
 ) -> dict[str, object]:
-    """Remove a local mount override using the selected copy or move policy."""
+    """Remove a local mount override using the selected copy or move policy.
+
+    post[]: __return__["kind"] == "storage_location_report"
+    post[]: __return__["schema_version"] == 2
+    raises: LaunchError
+    Effects:
+        filesystem-read
+        filesystem-write
+        process-execution
+        process-identity
+        system-time
+    """
     bundle = load_taskledger_ledger_layout(workspace_root, validate_storage=False)
     base_mount = bundle.loaded_project.manifest.ledgers["taskledger"].mounts[mount]
     if mode not in {"copy", "move"}:
@@ -182,17 +225,43 @@ def storage_clear_override(
 
 
 def sync_preflight(workspace_root: Path) -> dict[str, object]:
-    """Build a preflight report for data-mount synchronization."""
+    """Build a preflight report for data-mount synchronization.
+
+    post[]: __return__["kind"] == "storage_sync_preflight"
+    Effects:
+        filesystem-read
+        process-execution
+        process-identity
+        system-time
+    """
     return build_sync_preflight_report(workspace_root).to_dict()
 
 
 def sync_status(workspace_root: Path) -> dict[str, object]:
-    """Return Git status for the canonical data mount."""
+    """Return Git status for the canonical data mount.
+
+    post[]: __return__["kind"] == "storage_sync_status"
+    Effects:
+        filesystem-read
+        process-execution
+        process-identity
+        system-time
+    """
     return build_sync_status_report(workspace_root).to_dict()
 
 
 def sync_commit(workspace_root: Path, *, message: str) -> dict[str, object]:
-    """Commit local data-mount changes to its configured Git repository."""
+    """Commit local data-mount changes to its configured Git repository.
+
+    post[]: __return__["kind"] == "storage_sync_commit"
+    raises: LaunchError
+    Effects:
+        filesystem-read
+        filesystem-write
+        process-execution
+        process-identity
+        system-time
+    """
     return sync_commit_storage(workspace_root, message=message).to_dict()
 
 

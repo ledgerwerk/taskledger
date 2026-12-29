@@ -1715,7 +1715,7 @@ def test_task_uncancel_restores_cancelled_task_to_approved(tmp_path: Path) -> No
 
 
 # specmason: req=REQ-0064 ac=AC-0705
-def test_next_action_after_uncancel_running_implementation_recommends_resume(
+def test_next_action_after_uncancelled_cancelled_run_recommends_implementation_start(
     tmp_path: Path,
 ) -> None:
     _, run_id = _prepare_resumable_implementation_task(tmp_path)
@@ -1751,25 +1751,20 @@ def test_next_action_after_uncancel_running_implementation_recommends_resume(
     )
     assert uncancel.exit_code == 0, uncancel.stdout
 
-    result = runner.invoke(app, ["--root", str(tmp_path), "--json", "next-action"])
+    result = runner.invoke(
+        app,
+        ["--root", str(tmp_path), "--json", "next-action", "--task", "resume-task"],
+    )
     payload = _json(result)["result"]
+    run = resolve_run(tmp_path, "task-0001", run_id)
 
     assert payload["status_stage"] == "approved"
-    assert payload["action"] == "implement-resume"
-    assert payload["next_command"] == (
-        "taskledger implement resume --task task-0001 "
-        '--reason "Reacquire implementation lock for existing running run."'
-    )
-    assert any(
-        blocker["message"] == f"Missing active implementation lock for run {run_id}."
-        for blocker in payload["blocking"]
-    )
+    assert payload["action"] == "implement"
+    assert run.status == "aborted"
 
 
 # specmason: req=REQ-0064 ac=AC-0683
-def test_can_implement_blocks_existing_running_run_after_uncancel(
-    tmp_path: Path,
-) -> None:
+def test_can_implement_after_uncancelled_cancelled_run(tmp_path: Path) -> None:
     _prepare_resumable_implementation_task(tmp_path)
     assert (
         runner.invoke(
@@ -1807,19 +1802,25 @@ def test_can_implement_blocks_existing_running_run_after_uncancel(
         == 0
     )
 
-    result = runner.invoke(app, ["--root", str(tmp_path), "--json", "can", "implement"])
+    result = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "--json",
+            "can",
+            "implement",
+            "--task",
+            "resume-task",
+        ],
+    )
     payload = _json(result)["result"]
 
-    assert payload["ok"] is False
-    assert any(
-        "running implementation run" in blocker["message"]
-        and "taskledger implement resume" in blocker["command_hint"]
-        for blocker in payload["blocking"]
-    )
+    assert payload["ok"] is True
 
 
 # specmason: req=REQ-0064 ac=AC-0699
-def test_can_implement_resume_after_uncancel_running_implementation(
+def test_implement_resume_is_not_available_after_cancelled_run_was_aborted(
     tmp_path: Path,
 ) -> None:
     _prepare_resumable_implementation_task(tmp_path)
@@ -1861,15 +1862,24 @@ def test_can_implement_resume_after_uncancel_running_implementation(
 
     result = runner.invoke(
         app,
-        ["--root", str(tmp_path), "--json", "can", "implement-resume"],
+        [
+            "--root",
+            str(tmp_path),
+            "--json",
+            "can",
+            "implement-resume",
+            "--task",
+            "resume-task",
+        ],
     )
     payload = _json(result)["result"]
 
-    assert payload["ok"] is True
-    assert payload["reason"] == "Implementation resume is ready."
+    assert payload["ok"] is False
 
 
 # specmason: req=REQ-0064 ac=AC-0721
+
+
 def test_uncancel_non_cancelled_orphan_hints_resume(tmp_path: Path) -> None:
     _prepare_resumable_implementation_task(tmp_path)
     _break_task_lock(tmp_path)

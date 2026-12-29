@@ -55,7 +55,7 @@ def sync_git_commit(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     """
     return _git_sync_commit(
         workspace_root,

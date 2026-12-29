@@ -53,7 +53,7 @@ def create_handoff(
     filesystem-read
     filesystem-write
     process-identity
-    process_exec
+    process-execution
     system-time
     """
     from taskledger.ids import next_project_id
@@ -391,7 +391,7 @@ def create_review_handoff(
     filesystem-read
     filesystem-write
     process-identity
-    process_exec
+    process-execution
     system-time
     """
     task = resolve_task(workspace_root, task_ref)

@@ -374,10 +374,16 @@ def _primary_command_for_next_item(
                 return _implement_resume_command(item_id)
             if action == "repair-run-state":
                 run_id = next_item.get("run_id")
+                run_type = next_item.get("run_type")
                 if isinstance(run_id, str):
+                    reason = (
+                        "Abandon orphaned implementation run before planning."
+                        if run_type == "implementation"
+                        else "Finish orphaned planning run."
+                    )
                     return (
                         f"taskledger repair run --task {item_id} --run {run_id} "
-                        '--reason "Finish orphaned planning run."'
+                        f'--reason "{reason}"'
                     )
         if action == "repair-active-stage" and isinstance(task_id, str):
             return f"taskledger task show --task {task_id}"
@@ -596,11 +602,12 @@ def _commands_for_next_item(  # noqa: C901
             ]
         if action == "repair-run-state":
             primary = _primary_command_for_next_item(action, next_item)
-            label = (
-                "Finish orphaned planning run"
-                if next_item.get("run_type") == "planning"
-                else "Inspect orphaned run state"
-            )
+            if next_item.get("run_type") == "planning":
+                label = "Finish orphaned planning run"
+            elif next_item.get("run_type") == "implementation":
+                label = "Abandon orphaned implementation run"
+            else:
+                label = "Inspect orphaned run state"
             return [
                 _command(
                     "repair",

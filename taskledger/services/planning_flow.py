@@ -21,6 +21,8 @@ from taskledger.domain.states import (
     EXIT_CODE_BAD_INPUT,
     EXIT_CODE_GENERIC_FAILURE,
     EXIT_CODE_INVALID_TRANSITION,
+    EXIT_CODE_LOCK_CONFLICT,
+    require_transition,
 )
 from taskledger.errors import LaunchError
 from taskledger.services.next_action_payload import (
@@ -816,7 +818,7 @@ def revise_plan(
     actor: ActorRef | None = None,
     harness: HarnessRef | None = None,
 ) -> dict[str, object]:
-    """Start a new planning run to revise the current plan.
+    """Start planning from plan review or safely stop implementation first.
 
     Effects:
     filesystem-read
@@ -826,9 +828,63 @@ def revise_plan(
     """
     task = resolve_task(workspace_root, task_ref)
     _ensure_not_archived(task, operation="revise plan for")
-    _enforce_decision(
-        plan_revise_decision(task, _current_lock(workspace_root, task.id))
+    lock = _lock_for_mutation(workspace_root, task.id)
+    run = (
+        _optional_run(workspace_root, task, task.latest_implementation_run)
+        if task.status_stage == "implementing"
+        else None
     )
+    _enforce_decision(plan_revise_decision(task, lock, run=run))
+
+    if task.status_stage == "implementing":
+        assert lock is not None
+        assert run is not None
+        resolved_actor = actor or _default_actor()
+        holder = lock.holder
+        holder_harness = lock.harness
+        session_id = (
+            harness.session_id if harness is not None else resolved_actor.session_id
+        )
+        if (
+            holder.actor_type != resolved_actor.actor_type
+            or holder.actor_name != resolved_actor.actor_name
+            or (
+                holder_harness is not None
+                and harness is not None
+                and holder_harness.name.casefold() != harness.name.casefold()
+            )
+            or (
+                holder_harness is not None
+                and holder_harness.session_id is not None
+                and holder_harness.session_id != session_id
+            )
+        ):
+            raise _cli_error(
+                f"Current actor or harness does not own implementation lock "
+                f"for {task.id}.",
+                EXIT_CODE_LOCK_CONFLICT,
+            )
+        require_transition(task.status_stage, "plan_review")
+        save_run(
+            workspace_root,
+            replace(
+                run,
+                status="aborted",
+                finished_at=utc_now_iso(),
+                summary="Implementation stopped to revise the accepted plan.",
+            ),
+        )
+        _release_lock(
+            workspace_root,
+            task=task,
+            expected_stage="implementing",
+            run_id=run.run_id,
+            target_stage="plan_review",
+            event_name="stage.failed",
+            extra_data={"reason": "plan revision started"},
+            expected_lock_id=lock.lock_id,
+        )
+
     return start_planning(
         workspace_root,
         task_ref,

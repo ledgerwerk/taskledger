@@ -54,7 +54,7 @@ def build_git_sync_config(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     """
     context = load_project_context(workspace_root, require_initialized=False)
     assert context.layout is not None
@@ -112,7 +112,7 @@ def git_sync_paths(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     """
     config = build_git_sync_config(
         workspace_root,
@@ -144,7 +144,7 @@ def git_sync_status(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     process-identity
     system-time
     """
@@ -218,7 +218,7 @@ def init_git_sync_repo(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     process-identity
     system-time
     """
@@ -437,7 +437,7 @@ def git_sync_commit(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     process-identity
     system-time
     """
@@ -496,7 +496,7 @@ def git_sync_pull(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     process-identity
     system-time
     """
@@ -551,7 +551,7 @@ def git_sync_push(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     process-identity
     system-time
     """
@@ -599,7 +599,7 @@ def git_sync(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     process-identity
     system-time
     """
@@ -649,7 +649,7 @@ def install_git_hooks(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     """
     config = build_git_sync_config(
         workspace_root,
@@ -723,7 +723,7 @@ def git_hooks_status(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     """
     config = build_git_sync_config(
         workspace_root,
@@ -768,7 +768,7 @@ def uninstall_git_hooks(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     """
     config = build_git_sync_config(
         workspace_root,

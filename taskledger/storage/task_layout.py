@@ -14,7 +14,11 @@ TaskDirectoryLayoutKind = Literal["empty", "legacy", "uuid", "mixed", "invalid"]
 
 @dataclass(frozen=True, slots=True)
 class LedgerTaskDirectoryLayout:
-    """Read-only task-directory facts for one canonical ledger."""
+    """Read-only task-directory facts for one canonical ledger.
+
+    Effects:
+        pure
+    """
 
     ledger_ref: str | None
     tasks_dir: Path
@@ -26,6 +30,18 @@ class LedgerTaskDirectoryLayout:
 
     @property
     def is_current(self) -> bool:
+        """Return whether the ledger has only current task-directory entries.
+
+        post[]: (
+            __return__ == (
+                self.kind in {"empty", "uuid"}
+                and not self.legacy_tombstones
+                and not self.invalid_entries
+            )
+        )
+        Effects:
+            pure
+        """
         return (
             self.kind in {"empty", "uuid"}
             and not self.legacy_tombstones
@@ -33,6 +49,13 @@ class LedgerTaskDirectoryLayout:
         )
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize the directory facts and current-layout status.
+
+        post[]: __return__["current"] == self.is_current
+        post[]: __return__["repairable"] is False
+        Effects:
+            pure
+        """
         return {
             "source_ledger_ref": self.ledger_ref,
             "tasks_dir": str(self.tasks_dir),
@@ -48,7 +71,11 @@ class LedgerTaskDirectoryLayout:
 
 @dataclass(frozen=True, slots=True)
 class TaskDirectoryLayoutInspection:
-    """Project-level read-only task-directory inspection."""
+    """Project-level read-only task-directory inspection.
+
+    Effects:
+        pure
+    """
 
     declared_version: int | None
     target_version: int
@@ -60,6 +87,14 @@ class TaskDirectoryLayoutInspection:
     repairable: bool = False
 
     def to_dict(self) -> dict[str, object]:
+        """Serialize project inspection status and reconciliation guidance.
+
+        post[]: __return__["current"] == self.current
+        post[]: __return__["repairable"] is False
+        post[]: __return__["requires_reconciliation"] == (not self.current)
+        Effects:
+            pure
+        """
         return {
             "declared_version": self.declared_version,
             "expected_version": self.target_version,
@@ -133,7 +168,20 @@ def _inspect_ledger_task_directory_layout(
 def inspect_task_directory_layout(
     workspace_root: Path,
 ) -> TaskDirectoryLayoutInspection:
-    """Inspect physical task paths without offering local migration or recovery."""
+    """Inspect physical task paths without offering local migration or recovery.
+
+    post[]: __return__.target_version == TASKLEDGER_STORAGE_LAYOUT_VERSION
+    post[]: (
+        __return__.current
+        == (
+            __return__.declared_version == __return__.target_version
+            and __return__.ledgers[0].is_current
+        )
+    )
+    post[]: __return__.repairable is False
+    Effects:
+        filesystem-read
+    """
     from taskledger.storage.meta import read_storage_meta
     from taskledger.storage.project_context import load_project_context
     from taskledger.storage.workspace_paths import taskledger_paths_from_context

@@ -312,6 +312,54 @@ def test_task_cancel_accepts_positional_task_ref_and_active_flag(
     active_payload = json.loads(cancel_active.stdout)
     assert active_payload["result"]["target"]["selection"] == "active_explicit"
 
+    conflict = runner.invoke(
+        app,
+        [
+            "--root",
+            str(tmp_path),
+            "task",
+            "cancel",
+            "--task",
+            "task-a",
+            "--active",
+            "--reason",
+            "duplicate",
+        ],
+    )
+    assert conflict.exit_code == 2
+    assert "received both a task ref and --active" in conflict.stderr
+    assert "Select one target" in conflict.stderr
+
+
+def test_lifecycle_help_explains_recovery_stages() -> None:
+    cancel_help = runner.invoke(app, ["task", "cancel", "--help"])
+    assert cancel_help.exit_code == 0
+    assert "TASK_REF, --task, or --active" in cancel_help.stdout
+    assert "mutually exclusive" in cancel_help.stdout
+
+    uncancel_help = runner.invoke(app, ["task", "uncancel", "--help"])
+    assert uncancel_help.exit_code == 0
+    for stage in (
+        "draft",
+        "plan_review",
+        "approved",
+        "implemented",
+        "failed_validation",
+    ):
+        assert stage in uncancel_help.stdout
+    assert "orphaned" in uncancel_help.stdout
+
+    revise_help = runner.invoke(app, ["plan", "revise", "--help"])
+    assert revise_help.exit_code == 0
+    assert "owned implementation run" in revise_help.stdout
+    assert "renewed approval" in revise_help.stdout
+
+    repair_help = runner.invoke(app, ["repair", "run", "--help"])
+    assert repair_help.exit_code == 0
+    assert "required when the task is" in repair_help.stdout
+    assert "cancelled" in repair_help.stdout
+    assert "orphaned task run" in repair_help.stdout
+
 
 # specmason: req=REQ-0007 ac=AC-0084
 def test_global_json_only_for_task_show(tmp_path: Path) -> None:

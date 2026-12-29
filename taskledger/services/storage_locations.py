@@ -266,7 +266,7 @@ def build_storage_location_report(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     process-identity
     system-time
     """
@@ -367,7 +367,7 @@ def build_sync_preflight_report(workspace_root: Path) -> SyncPreflightReport:
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     system-time
     """
     location = build_storage_location_report(workspace_root)
@@ -419,7 +419,7 @@ def build_sync_status_report(workspace_root: Path) -> SyncStatusReport:
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     system-time
     """
     location = build_storage_location_report(workspace_root)
@@ -459,7 +459,7 @@ def sync_commit_storage(workspace_root: Path, *, message: str) -> SyncCommitRepo
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     system-time
     """
     location = build_storage_location_report(workspace_root)

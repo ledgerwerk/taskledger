@@ -144,7 +144,11 @@ If any `taskledger ...` command fails with a Python traceback before taskledger 
 5. If the health probe succeeds, rerun the failed command once, then continue.
 6. For repeated setup mutations, prefer batch commands such as `question add-many` when available.
 7. If a command fails with a usage/parse error, do not retry a mutating command by dropping the target selector. Inspect `--help` and use explicit targeting:
-   - task-resource commands: `taskledger task show TASK_REF`, `taskledger task cancel TASK_REF --reason "..."`, `taskledger task uncancel TASK_REF --reason "..."`
+   - task-resource commands: `taskledger task show TASK_REF`,
+     `taskledger task cancel TASK_REF --reason "..."`, and
+     `taskledger task uncancel --task TASK_REF --reason "..."`
+   - cancellation uses exactly one target selector: positional `TASK_REF`,
+     `--task TASK_REF`, or `--active`; never combine selectors
    - workflow commands: `taskledger plan start --task TASK_REF`, `taskledger implement start --task TASK_REF`, `taskledger validate start --task TASK_REF`
 
 ## Project-scoped storage protocol
@@ -219,7 +223,12 @@ not create changelog entries, render changelog context, or edit `CHANGELOG.md`.
 - Submit only the checked draft with `taskledger plan upsert --auto-revise --file ./plan.revision.md`.
 - Inspect the diff and review the proposed version before asking the user to approve it.
 - If an edited `./plan.md` already exists, check and submit it directly with `taskledger plan check --file ./plan.md` and `taskledger plan upsert --auto-revise --file ./plan.md`.
-- Do not run `plan revise` merely to prepare an export; that opens a planning run before export/edit/check can fail.
+- Do not run `plan revise` merely to prepare an export from `plan_review`; prepare
+  and check the draft first. From active implementation, run `plan revise` only as
+  a deliberate replanning transition. It stops the matching owned implementation
+  run, returns the task to planning, and preserves todo evidence. Then prepare and
+  submit a new plan without `--auto-revise`; explicit approval is required again
+  before implementation.
 - Auto-revision proposes a version; it does not accept or approve it. Preserve the explicit user approval gate.
 - For simple structured removals, prefer `taskledger plan amend ... --reason "..."`.
 
@@ -539,9 +548,14 @@ Lock recovery decision tree:
 `--repair-expired-lock` is not a general stale-lock takeover flag. It only handles locks whose `expires_at` is in the past. For non-expired active locks, use the classification returned by `lock show` or `next-action`.
 
 - If breaking an implementation lock leaves a running implementation run behind, use `taskledger implement resume --reason "..."` instead of `implement start`.
-- If a cancelled task is restored with `task uncancel`, run `taskledger next-action` before starting work. If the task still has a running implementation run, resume that run instead of starting a new one.
+- If a cancelled task still has a nonterminal orphaned run, inspect doctor
+  diagnostics and the run/lock state. Use `taskledger repair run --task TASK --run RUN --reason "..."` only for the diagnosed orphan, then uncancel to a
+  durable stage. Do not resume a run belonging to a cancelled task.
 - If `taskledger next-action` recommends a command but `taskledger can <action>` rejects it, treat this as a lifecycle inconsistency. Run `taskledger doctor` and follow the repair guidance.
-- Use `taskledger repair run --task TASK --run RUN --reason "..."` only when diagnostics identify an orphaned running planning run with no matching active lock.
+- Use `taskledger repair run --task TASK --run RUN --reason "..."` only when
+  diagnostics identify an orphaned running planning run, an orphaned nonterminal
+  run on a cancelled task, or an orphaned implementation run on a task reopened for
+  planning. Never repair a run with a matching active lock.
 - If doctor reports a running implementation run with no matching lock and the task is still resumable, run `taskledger implement resume --task TASK --run RUN --reason "Reacquire implementation lock."`.
 - Never use repair to bypass approval, validation, or active implementation locks.
 - If validation fails, record the failure and return to implementation or replanning.
@@ -552,7 +566,13 @@ Lock recovery decision tree:
 - If indexes are stale or an unusual cache-binding problem needs explicit
   repair, run `taskledger repair index`. Do not tell users to manually create
   `.ledger-project.toml`.
-- If a task is truly cancelled and the user wants to continue, use `taskledger task uncancel --task TASK_REF --reason "..." [--to STAGE]` to restore a safe durable stage before re-entering an active stage.
+- If a task is truly cancelled and the user wants to continue, use
+  `taskledger task uncancel --task TASK_REF --reason "..." [--to STAGE]` to
+  restore one durable non-active stage: `draft`, `plan_review`, `approved`,
+  `implemented`, or `failed_validation`. `plan_review` needs a proposed plan,
+  `approved` an accepted plan, `implemented` a finished implementation run, and
+  `failed_validation` accepted-plan plus failed/blocked validation evidence.
+  Repair diagnosed nonterminal orphaned runs first.
 - If dependencies must be bypassed, only a user waiver may unblock implementation.
 
 ## Transcript review mode

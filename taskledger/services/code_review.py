@@ -61,7 +61,7 @@ def record_code_review(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     system-time
     """
     task = resolve_task(workspace_root, task_ref)

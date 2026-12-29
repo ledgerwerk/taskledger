@@ -93,7 +93,14 @@ def inspect_schema(
     *,
     inspect_project: Callable[[Path], dict[str, object]] | None = None,
 ) -> dict[str, object]:
-    """Inspect record schemas, storage metadata, and physical task paths."""
+    """Inspect record schemas, storage metadata, and physical task paths.
+
+    post[]: __return__["kind"] == "taskledger_schema_inspection"
+    post[]: __return__["healthy"] == (not __return__["errors"])
+    Effects:
+        callback-execution
+        filesystem-read
+    """
     try:
         load_project_context(workspace_root, require_initialized=False)
     except LaunchError as exc:

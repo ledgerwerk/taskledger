@@ -88,7 +88,7 @@ def apply_with_rollback(
     """Run an operation and invoke rollback when it raises.
 
     Effects:
-    callback
+    callback-execution
     """
     try:
         apply()
@@ -114,7 +114,7 @@ def rollback_actions(
 
     Effects:
     in-memory-mutation
-    callback
+    callback-execution
     """
     errors: list[str] = []
     for action in reversed(actions):

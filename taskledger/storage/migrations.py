@@ -12,7 +12,11 @@ from taskledger.storage.migration_handoff import migration_required_handoff
 
 @dataclass(frozen=True)
 class MigrationNeeded:
-    """Record whose persisted schema is below the current target."""
+    """Record whose persisted schema is below the current target.
+
+    Effects:
+        pure
+    """
 
     path: Path
     object_type: str
@@ -22,7 +26,11 @@ class MigrationNeeded:
 
 @dataclass(frozen=True)
 class MigrationScanIssue:
-    """Malformed durable record found during a read-only schema scan."""
+    """Malformed durable record found during a read-only schema scan.
+
+    Effects:
+        pure
+    """
 
     path: Path
     object_type: str
@@ -47,7 +55,17 @@ def _migration_taskledger_paths(workspace_root: Path) -> Any:
 
 
 def scan_records_for_migration(workspace_root: Path) -> list[MigrationNeeded]:
-    """List records with schemas below the current target schema."""
+    """List records with schemas below the current target schema.
+
+    post[]: (
+        all(
+            item.current_version < item.target_version
+            for item in __return__
+        )
+    )
+    Effects:
+        filesystem-read
+    """
     needed, _issues = inspect_records_for_migration(workspace_root)
     return needed
 
@@ -55,7 +73,23 @@ def scan_records_for_migration(workspace_root: Path) -> list[MigrationNeeded]:
 def inspect_records_for_migration(
     workspace_root: Path,
 ) -> tuple[list[MigrationNeeded], list[MigrationScanIssue]]:
-    """Scan current task records for outdated schemas and malformed Markdown."""
+    """Scan current task records for outdated schemas and malformed Markdown.
+
+    post[]: (
+        all(
+            item.current_version < item.target_version
+            for item in __return__[0]
+        )
+    )
+    post[]: (
+        all(
+            isinstance(item, MigrationScanIssue)
+            for item in __return__[1]
+        )
+    )
+    Effects:
+        filesystem-read
+    """
     paths = _migration_taskledger_paths(workspace_root)
     needed: list[MigrationNeeded] = []
     issues: list[MigrationScanIssue] = []

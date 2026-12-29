@@ -331,7 +331,7 @@ class AgentCommandRecorder:
         """Record the command's error status and summary.
 
         Effects:
-        pure
+        in-memory-mutation
         """
         self.status = "failed"
         self.exit_code = exit_code if exit_code is not None else 1
@@ -537,7 +537,7 @@ def note_error(error: Exception | str, *, exit_code: int | None = None) -> None:
     """Attach an error and exit status to the current recorder.
 
     Effects:
-    pure
+    in-memory-mutation
     """
     recorder = _current_recorder.get()
     if recorder is None:

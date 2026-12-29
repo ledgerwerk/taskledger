@@ -909,7 +909,7 @@ def cancel_task(
     *,
     reason: str | None = None,
 ) -> dict[str, object]:
-    """Cancel a task and release its active run lock when present.
+    """Cancel a task and terminate any run owned by its active stage.
 
     Effects:
     filesystem-read
@@ -924,6 +924,68 @@ def cancel_task(
 
     lock_path = task_lock_path(resolve_taskledger_paths(workspace_root), task.id)
     lock = read_lock(lock_path)
+    active_runs = [
+        run
+        for run in list_runs(workspace_root, task.id)
+        if run.status in {"running", "paused"}
+    ]
+    expected_run_type = {
+        "planning": "planning",
+        "implementing": "implementation",
+        "validating": "validation",
+    }.get(task.status_stage)
+    if len(active_runs) > 1:
+        raise _cli_error(
+            "Task cancellation found multiple nonterminal runs. "
+            "Run `taskledger doctor` before retrying",
+            EXIT_CODE_INVALID_TRANSITION,
+        )
+    run = active_runs[0] if active_runs else None
+    if run is not None and run.run_type != expected_run_type:
+        raise _cli_error(
+            (
+                f"Task cancellation found a nonterminal {run.run_type} run "
+                f"inconsistent with stage {task.status_stage}. "
+                "Run `taskledger doctor` before retrying."
+            ),
+            EXIT_CODE_INVALID_TRANSITION,
+        )
+    if lock is not None and (
+        run is None
+        or run.status != "running"
+        or lock.run_id != run.run_id
+        or lock.stage != task.status_stage
+    ):
+        raise _cli_error(
+            "Task cancellation found a lock/run mismatch. "
+            "Run `taskledger doctor` before retrying.",
+            EXIT_CODE_LOCK_CONFLICT,
+        )
+
+    cancellation_reason = reason.strip() if reason and reason.strip() else "cancelled"
+    if run is not None:
+        now = utc_now_iso()
+        save_run(
+            workspace_root,
+            replace(
+                run,
+                status="aborted",
+                finished_at=now,
+                summary=f"Task cancelled: {cancellation_reason}",
+            ),
+        )
+        if lock is None:
+            _append_event(
+                workspace_root,
+                task.id,
+                "stage.failed",
+                {
+                    "stage": task.status_stage,
+                    "run_id": run.run_id,
+                    "reason": cancellation_reason,
+                },
+            )
+
     if lock is not None:
         _release_lock(
             workspace_root,
@@ -932,7 +994,8 @@ def cancel_task(
             run_id=lock.run_id,
             target_stage="cancelled",
             event_name="stage.failed",
-            extra_data={"reason": reason or "cancelled"},
+            extra_data={"reason": cancellation_reason},
+            expected_lock_id=lock.lock_id,
         )
         task = resolve_task(workspace_root, ref)
     updated = replace(task, status_stage="cancelled", updated_at=utc_now_iso())
@@ -943,6 +1006,13 @@ def cancel_task(
         "task.cancelled",
         {"reason": reason},
     )
+    active_state = load_active_task_state(workspace_root)
+    if active_state is not None and active_state.task_id == updated.id:
+        deactivate_task(
+            workspace_root,
+            reason=reason or "Task cancelled.",
+            actor_type="agent",
+        )
     return _lifecycle_payload(
         "task cancel",
         updated,
@@ -990,6 +1060,28 @@ def uncancel_task(
             "Cancelled task has an active lock; repair the lock first.",
             EXIT_CODE_LOCK_CONFLICT,
         )
+    orphaned_run = next(
+        (
+            run
+            for run in list_runs(workspace_root, task.id)
+            if run.status in {"running", "paused"}
+        ),
+        None,
+    )
+    if orphaned_run is not None:
+        command = (
+            f"taskledger repair run --task {task.id} --run {orphaned_run.run_id} "
+            '--reason "Abandon orphaned run after task cancellation."'
+        )
+        error = LaunchError(
+            f"Cancelled task {task.id} has a nonterminal {orphaned_run.run_type} run.",
+            remediation=[command],
+            details={"run_id": orphaned_run.run_id, "status": orphaned_run.status},
+            task_id=task.id,
+        )
+        error.taskledger_exit_code = EXIT_CODE_INVALID_TRANSITION
+        error.taskledger_error_code = "INVALID_TRANSITION"
+        raise error
     uncancel_reason = reason.strip()
     if not uncancel_reason:
         raise _cli_error("Uncancel requires --reason.", EXIT_CODE_BAD_INPUT)

@@ -711,7 +711,10 @@ def revise_command(
     ctx: typer.Context,
     task_ref: TaskOption = None,
 ) -> None:
-    """Restart planning to revise the current proposal.
+    """Start planning to revise an existing proposal.
+
+    From implementation, stop the owned implementation run first. Existing todo
+    evidence is preserved, and a revised proposal requires renewed approval.
 
     Effects:
     filesystem-read

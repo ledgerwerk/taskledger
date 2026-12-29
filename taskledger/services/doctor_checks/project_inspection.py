@@ -1081,6 +1081,64 @@ def inspect_project(workspace_root: Path) -> dict[str, object]:
     return _inspect_project_with_boundary(workspace_root)
 
 
+def _is_reopened_implementation_orphan(
+    task: TaskRecord | None,
+    run: TaskRunRecord,
+) -> bool:
+    return (
+        task is not None
+        and task.status_stage in {"draft", "plan_review"}
+        and run.run_id == task.latest_implementation_run
+    )
+
+
+def _has_unmatched_running_run(
+    running_runs: Sequence[TaskRunRecord],
+    active_stage: str | None,
+    supported_cancelled_run: bool,
+) -> bool:
+    return bool(running_runs) and active_stage is None and not supported_cancelled_run
+
+
+def _implementation_run_mismatch_hint(
+    task: TaskRecord | None,
+    task_id: str,
+    run: TaskRunRecord,
+) -> tuple[str, str]:
+    if (
+        task is not None
+        and run.run_id == task.latest_implementation_run
+        and task.status_stage in {"approved", "implementing", "failed_validation"}
+    ):
+        return (
+            (
+                "taskledger implement resume "
+                f"--task {task_id} --run {run.run_id} "
+                '--reason "Reacquire implementation lock."'
+            ),
+            "Reacquire the missing implementation lock for this running run.",
+        )
+    if _is_reopened_implementation_orphan(task, run):
+        return (
+            (
+                "taskledger repair run "
+                f"--task {task_id} --run {run.run_id} "
+                '--reason "Abandon orphaned implementation run before planning."'
+            ),
+            (
+                "This orphaned implementation run can be explicitly abandoned "
+                "before planning resumes."
+            ),
+        )
+    return (
+        "taskledger doctor locks",
+        (
+            "Historical or non-resumable implementation run. "
+            "Inspect run state before repair."
+        ),
+    )
+
+
 def _run_lock_mismatches(
     paths: TaskledgerStoragePaths, inventory: LockInventory
 ) -> tuple[list[dict[str, object]], list[str]]:
@@ -1159,7 +1217,10 @@ def _run_lock_mismatches(
             errors.append(f"Unable to inspect runs in {task_directory}: {exc}")
     mismatches: list[dict[str, object]] = []
     for task_ref in sorted(candidate_task_ids):
-        task = physical_task_records.get(task_ref) or task_summaries.get(task_ref)
+        task = cast(
+            TaskRecord | None,
+            physical_task_records.get(task_ref) or task_summaries.get(task_ref),
+        )
         task_id = task.id if task is not None else task_ref
         runs = physical_runs_by_directory.get(task_ref, [])
         running_runs = [run for run in runs if run.status == "running"]
@@ -1175,7 +1236,9 @@ def _run_lock_mismatches(
             and running_runs[0].run_id == task.latest_implementation_run
             and lock is None
         )
-        if running_runs and active_stage is None and not supported_cancelled_run:
+        if _has_unmatched_running_run(
+            running_runs, active_stage, supported_cancelled_run
+        ):
             errors.append(
                 f"Task {task_id} has a running run without a matching active lock."
             )
@@ -1206,27 +1269,9 @@ def _run_lock_mismatches(
                         "will be preserved."
                     )
                 elif run.run_type == "implementation":
-                    if (
-                        task is not None
-                        and run.run_id == task.latest_implementation_run
-                        and task.status_stage
-                        in {"approved", "implementing", "failed_validation"}
-                    ):
-                        next_command = (
-                            "taskledger implement resume "
-                            f"--task {task_id} --run {run.run_id} "
-                            '--reason "Reacquire implementation lock."'
-                        )
-                        note = (
-                            "Reacquire the missing implementation lock for this "
-                            "running run."
-                        )
-                    else:
-                        next_command = "taskledger doctor locks"
-                        note = (
-                            "Historical or non-resumable implementation run. "
-                            "Inspect run state before repair."
-                        )
+                    next_command, note = _implementation_run_mismatch_hint(
+                        task, task_id, run
+                    )
                 mismatches.append(
                     {
                         "kind": "running_run_without_matching_lock",

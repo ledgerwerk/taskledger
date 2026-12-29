@@ -137,7 +137,7 @@ def evaluate_implementation_check_reuse(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     """
     if check.status != "passed" or check.exit_code != 0:
         return _evaluation(
@@ -229,7 +229,7 @@ def reusable_implementation_checks(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     """
     return [
         evaluate_implementation_check_reuse(

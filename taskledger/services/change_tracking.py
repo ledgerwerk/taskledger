@@ -199,7 +199,7 @@ def scan_changes(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     system-time
     """
     if not from_git:
@@ -240,7 +240,7 @@ def run_planning_command(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     system-time
     """
     from taskledger.services.agent_logging import record_managed_shell_command

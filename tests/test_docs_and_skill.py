@@ -244,6 +244,10 @@ def test_plan_revision_docs_and_skill_rules_are_present() -> None:
     assert "Never edit `.taskledger/` files directly." in skill
     assert "taskledger plan review --version N" in skill
     assert "taskledger plan upsert --auto-revise --file ./plan.revision.md" in skill
+    assert "From active implementation" in skill
+    assert "preserves todo evidence" in skill
+    assert "Cancellation requires exactly one selector" in command_contract
+    assert "failed_validation" in command_contract
     assert "taskledger plan revise" not in skill
     assert "taskledger plan export --version latest --file ./plan.md" not in skill
     assert "explicit user approval" in skill

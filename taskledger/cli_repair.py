@@ -1274,13 +1274,21 @@ def repair_task_command(
 def repair_run_command(
     ctx: typer.Context,
     reason: Annotated[str, typer.Option("--reason")],
-    run_id: Annotated[str | None, typer.Option("--run")] = None,
+    run_id: Annotated[
+        str | None,
+        typer.Option(
+            "--run", help="Run to recover; required when the task is cancelled."
+        ),
+    ] = None,
     task_ref: Annotated[
         str | None,
         typer.Option("--task", help="Task ref. Defaults to the active task."),
     ] = None,
 ) -> None:
-    """Finish an orphaned task run through the explicit repair flow.
+    """Recover a diagnosed orphaned task run through explicit repair.
+
+    This can finish an orphaned planning run, or abandon an orphaned run when
+    restoring a cancelled task or reopening planning from implementation.
 
     Effects:
     filesystem-read
@@ -1307,7 +1315,7 @@ def repair_run_command(
         ctx,
         payload,
         human=(
-            f"finished orphaned {payload['run_type']} run {payload['run_id']} "
+            f"recovered orphaned {payload['run_type']} run {payload['run_id']} "
             f"for {payload['task_id']}\nnext: {payload['next_command']}"
         ),
     )

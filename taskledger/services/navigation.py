@@ -209,6 +209,9 @@ def next_action_for_task(
         orphaned_validation_run = _optional_run(
             workspace_root, task, task.latest_validation_run
         )
+        orphaned_implementation_run = _optional_run(
+            workspace_root, task, task.latest_implementation_run
+        )
         if (
             task.status_stage == "implemented"
             and lock is None
@@ -238,6 +241,34 @@ def next_action_for_task(
             )
             action = "validate-resume"
             reason = f"Validation run {run_id} is running without its validating lock."
+        elif (
+            task.status_stage in {"draft", "plan_review"}
+            and orphaned_implementation_run is not None
+            and orphaned_implementation_run.run_type == "implementation"
+            and orphaned_implementation_run.status == "running"
+            and not _lock_matches_run(lock, orphaned_implementation_run)
+        ):
+            run_id = orphaned_implementation_run.run_id
+            recovery_command = (
+                f"taskledger repair run --task {task.id} --run {run_id} "
+                '--reason "Abandon orphaned implementation run before planning."'
+            )
+            next_item = _task_next_item(task)
+            next_item.update({"run_id": run_id, "run_type": "implementation"})
+            run_details = _running_run_details(task, orphaned_implementation_run, lock)
+            run_details["suggested_command"] = recovery_command
+            blockers.append(
+                {
+                    "kind": "running_run",
+                    "message": (
+                        f"Implementation run {run_id} is still marked running but has "
+                        "no matching active lock. Repair it before planning."
+                    ),
+                    **run_details,
+                }
+            )
+            action = "repair-run-state"
+            reason = f"Implementation run {run_id} is orphaned and blocks planning."
         elif orphaned_planning_run is not None:
             run_id = orphaned_planning_run.run_id
             recovery_command = (

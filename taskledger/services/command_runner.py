@@ -156,7 +156,7 @@ def run_command(
     """Run a non-interactive evidence command with an optional child environment.
 
     Effects:
-    process_exec
+    process-execution
     """
     kwargs: dict[str, object] = {
         "cwd": cwd,
@@ -194,7 +194,7 @@ def run_managed_command(
     Effects:
     environment-read
     filesystem-read
-    process_exec
+    process-execution
     """
     resolved = build_managed_command_environment(
         workspace_root=workspace_root,

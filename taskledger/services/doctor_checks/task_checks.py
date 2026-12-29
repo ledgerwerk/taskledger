@@ -272,6 +272,20 @@ def _scan_run_lock_integrity_for_task(
                             "Reacquire the missing implementation lock for this "
                             "running run."
                         )
+                    elif (
+                        run.run_id == task.latest_implementation_run
+                        and task.status_stage in {"draft", "plan_review"}
+                    ):
+                        next_command = (
+                            "taskledger repair run "
+                            f"--task {task.id} --run {run.run_id} "
+                            '--reason "Abandon orphaned implementation run '
+                            'before planning."'
+                        )
+                        note = (
+                            "This orphaned implementation run can be explicitly "
+                            "abandoned before planning resumes."
+                        )
                     else:
                         next_command = "taskledger doctor locks"
                         note = (

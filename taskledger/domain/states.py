@@ -156,7 +156,7 @@ ALLOWED_STAGE_TRANSITIONS: dict[TaskStatusStage, frozenset[TaskStatusStage]] = {
     "planning": frozenset({"plan_review", "cancelled"}),
     "plan_review": frozenset({"draft", "approved", "cancelled"}),
     "approved": frozenset({"implemented", "cancelled"}),
-    "implementing": frozenset({"implemented", "cancelled"}),
+    "implementing": frozenset({"implemented", "plan_review", "cancelled"}),
     "implemented": frozenset({"done", "failed_validation", "cancelled"}),
     "validating": frozenset({"done", "failed_validation", "cancelled"}),
     "failed_validation": frozenset(

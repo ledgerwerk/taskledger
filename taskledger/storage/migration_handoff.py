@@ -16,7 +16,12 @@ def migration_required_handoff(
     source_format: str | None = None,
     additional_details: dict[str, object] | None = None,
 ) -> LaunchError:
-    """Build the stable external handoff for supported historical formats."""
+    """Build the stable external handoff for supported historical formats.
+
+    post[]: __return__.code == "TASKLEDGER_MIGRATION_REQUIRED"
+    Effects:
+        filesystem-read
+    """
     project_root = workspace_root.resolve()
     project_arg = quote(str(project_root))
     if source_format is None:

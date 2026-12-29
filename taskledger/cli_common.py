@@ -239,8 +239,9 @@ def resolve_task_target(
 
     if active and (arg_supplied or option_supplied):
         raise LaunchError(
-            f"{command} received both an explicit task ref and --active. "
-            "Use only one target selector.",
+            f"{command} received both a task ref and --active. Select one target: "
+            f"`taskledger {command} TASK_REF`, `taskledger {command} --task "
+            f"TASK_REF`, or `taskledger {command} --active`.",
             code="USAGE_ERROR",
             exit_code=2,
         )

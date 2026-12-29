@@ -494,7 +494,7 @@ def capture_workspace_content_snapshot(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     system-time
     """
     root = git_root(workspace_root)
@@ -551,7 +551,7 @@ def capture_current_workspace_state(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     """
     root = git_root(workspace_root)
     if root is None:
@@ -622,7 +622,7 @@ def save_workspace_snapshot_manifest(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     """
     path = workspace_snapshot_manifest_path(workspace_root, task_id, run_id)
     snapshot_root = git_root(workspace_root)
@@ -770,7 +770,7 @@ def compare_implementation_snapshot(
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     system-time
     """
     if current is not None and current.git_root is not None:
@@ -990,7 +990,7 @@ def refresh_implementation_snapshot(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     system-time
     """
     reason_text = reason.strip()

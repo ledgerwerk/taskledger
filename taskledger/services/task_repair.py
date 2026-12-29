@@ -11,7 +11,7 @@ import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from taskledger.domain.states import (
     EXIT_CODE_BAD_INPUT,
@@ -128,7 +128,10 @@ def repair_orphaned_planning_run(
     run_id: str | None = None,
     reason: str,
 ) -> dict[str, object]:
-    """Finish an orphaned planning run after checking lock consistency.
+    """Recover an orphaned run without taking over an active lock.
+
+    Planning runs may be explicitly finished. Runs left running on a cancelled
+    task may be explicitly abandoned, which makes the task safe to uncancel.
 
     Effects:
     filesystem-read
@@ -139,45 +142,74 @@ def repair_orphaned_planning_run(
     if not repair_reason:
         raise _cli_error("Run repair requires --reason.", EXIT_CODE_BAD_INPUT)
     task = resolve_task(workspace_root, task_ref)
+    if task.status_stage == "cancelled" and run_id is None:
+        raise _cli_error(
+            "Repairing an orphaned run on a cancelled task requires --run.",
+            EXIT_CODE_BAD_INPUT,
+        )
     selected_run_id = run_id or task.latest_planning_run
     run = _require_run(workspace_root, task, selected_run_id)
-    if run.run_type != "planning":
+    if run.status != "running" and not (
+        task.status_stage in {"cancelled", "draft", "plan_review"}
+        and run.status == "paused"
+    ):
         raise _cli_error(
-            "Run repair only supports planning runs.",
-            EXIT_CODE_INVALID_TRANSITION,
-        )
-    if run.status != "running":
-        raise _cli_error(
-            "Run repair requires a running planning run.",
+            "Run repair requires a running run.",
             EXIT_CODE_INVALID_TRANSITION,
         )
     active_lock = _current_lock(workspace_root, task.id)
-    if _lock_matches_run(active_lock, run):
-        raise _cli_error(
-            (
-                "Run repair refuses to finish a planning run "
-                "with a matching active lock."
-            ),
-            EXIT_CODE_LOCK_CONFLICT,
-        )
     if active_lock is not None:
+        if _lock_matches_run(active_lock, run):
+            raise _cli_error(
+                "Run repair refuses to change a run with a matching active lock.",
+                EXIT_CODE_LOCK_CONFLICT,
+            )
         raise _running_run_conflict_error(
             task,
             run,
             active_lock,
             message=(
-                "Run repair requires no active lock for the selected "
-                "planning run. Run `taskledger doctor`."
+                "Run repair requires no active lock for the selected run. "
+                "Run `taskledger doctor`."
             ),
         )
-    now = utc_now_iso()
+
+    new_status: Literal["aborted", "finished"]
+    if task.status_stage == "cancelled":
+        new_status = "aborted"
+        action = "abandoned_cancelled_orphan"
+        summary = f"Abandoned after task cancellation: {repair_reason}"
+        next_command = (
+            f"taskledger task uncancel --task {task.id} --to draft "
+            '--reason "Restore the cancelled task to draft."'
+        )
+    elif run.run_type == "implementation" and task.status_stage in {
+        "draft",
+        "plan_review",
+    }:
+        new_status = "aborted"
+        action = "abandoned_orphan_run"
+        summary = f"Abandoned orphaned implementation run: {repair_reason}"
+        next_command = f"taskledger next-action --task {task.id}"
+    elif run.run_type == "planning":
+        new_status = "finished"
+        action = "finished_orphan_run"
+        summary = f"Repaired orphaned planning run: {repair_reason}"
+        next_command = f"taskledger next-action --task {task.id}"
+    else:
+        raise _cli_error(
+            "Only orphaned planning runs, implementation runs on draft or "
+            "plan_review tasks, or runs on cancelled tasks can be repaired.",
+            EXIT_CODE_INVALID_TRANSITION,
+        )
+
     save_run(
         workspace_root,
         replace(
             run,
-            status="finished",
-            finished_at=now,
-            summary=(f"Repaired orphaned planning run: {repair_reason}"),
+            status=new_status,
+            finished_at=utc_now_iso(),
+            summary=summary,
         ),
     )
     _append_event(
@@ -185,24 +217,24 @@ def repair_orphaned_planning_run(
         task.id,
         "repair.run",
         {
-            "action": "finished_orphan_run",
+            "action": action,
             "run_id": run.run_id,
             "run_type": run.run_type,
             "previous_status": run.status,
-            "new_status": "finished",
+            "new_status": new_status,
             "reason": repair_reason,
         },
     )
     rebuild_taskledger_indexes(resolve_taskledger_paths(workspace_root))
     return {
         "kind": "run_repair",
-        "action": "finished_orphan_run",
+        "action": action,
         "task_id": task.id,
         "run_id": run.run_id,
         "run_type": run.run_type,
         "previous_status": run.status,
-        "new_status": "finished",
-        "next_command": f"taskledger next-action --task {task.id}",
+        "new_status": new_status,
+        "next_command": next_command,
     }
 
 

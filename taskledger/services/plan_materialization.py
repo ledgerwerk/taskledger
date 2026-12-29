@@ -86,19 +86,12 @@ def materialize_plan_todos(
     task = _task_with_sidecars(workspace_root, resolve_task(workspace_root, task_ref))
     plan = resolve_plan(workspace_root, task.id, version=version)
     existing_keys = {
-        (
-            todo.source_plan_id,
-            _normalize_todo_text(todo.text),
-        )
-        for todo in task.todos
+        _normalize_todo_text(todo.text) for todo in task.todos if todo.source == "plan"
     }
     new_todos: list[TaskTodo] = []
     next_ids = [todo.id for todo in task.todos]
     for plan_todo in plan.todos:
-        key = (
-            plan.plan_id,
-            _normalize_todo_text(plan_todo.text),
-        )
+        key = _normalize_todo_text(plan_todo.text)
         if key in existing_keys:
             continue
         todo_id = next_project_id(

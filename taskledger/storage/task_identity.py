@@ -817,7 +817,7 @@ def allocate_task_identity(
     filesystem-read
     filesystem-write
     system-time
-    random
+    system-random
     """
     if max_attempts < 1:
         raise ValueError("max_attempts must be positive")

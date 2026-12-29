@@ -323,7 +323,7 @@ def run_validation_command(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     system-time
     """
     from taskledger.services.agent_logging import record_managed_shell_command

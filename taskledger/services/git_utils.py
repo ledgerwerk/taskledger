@@ -30,7 +30,7 @@ def capture_workspace_snapshot(workspace_root: Path) -> WorkspaceSnapshot:
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     system-time
     """
     import hashlib
@@ -80,7 +80,7 @@ def run_git(
     Effects:
     filesystem-read
     filesystem-write
-    process_exec
+    process-execution
     """
     command_env = dict(env) if env is not None else None
     if suppress_taskledger_hooks:
@@ -108,7 +108,7 @@ def git_root(path: Path) -> Path | None:
 
     Effects:
     filesystem-read
-    process_exec
+    process-execution
     """
     candidate = path if path.exists() else path.parent
     result = subprocess.run(

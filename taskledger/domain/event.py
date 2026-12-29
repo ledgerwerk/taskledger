@@ -22,7 +22,7 @@ class TaskEvent:
 
     Effects:
     system-time
-    random
+    system-random
     """
 
     ts: str

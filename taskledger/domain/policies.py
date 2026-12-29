@@ -463,31 +463,81 @@ def plan_approve_decision(task: TaskRecord, lock: TaskLock | None) -> Decision:
     return _policy_decision(True, "Plan can be approved.", 0)
 
 
-def plan_revise_decision(task: TaskRecord, lock: TaskLock | None) -> Decision:
-    """Decide whether the plan can be revised.
+def _plan_revision_ready(
+    task: TaskRecord,
+    lock: TaskLock | None,
+    run: TaskRunRecord | None,
+) -> bool:
+    if task.status_stage == "plan_review":
+        return lock is None
+    return (
+        task.status_stage == "implementing"
+        and task.latest_implementation_run is not None
+        and lock is not None
+        and lock.stage == "implementing"
+        and run is not None
+        and run.task_id == task.id
+        and run.run_id == task.latest_implementation_run
+        and run.run_type == "implementation"
+        and run.status == "running"
+        and lock.run_id == run.run_id
+    )
+
+
+def plan_revise_decision(
+    task: TaskRecord,
+    lock: TaskLock | None,
+    *,
+    run: TaskRunRecord | None = None,
+) -> Decision:
+    """Decide whether a proposed plan can be revised safely.
 
     Effects:
     pure
 
-    post[]: __return__.allowed == (task.status_stage == "plan_review" and lock is None)
+    post[]: __return__.allowed == _plan_revision_ready(task, lock, run)
     """
-    ctx = build_policy_context(task, lock)
-    if ctx.task.status_stage != "plan_review":
+    ctx = build_policy_context(task, lock, run=run)
+    if ctx.task.status_stage == "plan_review":
+        if ctx.active_stage is not None:
+            return _policy_decision(
+                False,
+                (
+                    f"Task {ctx.task.id} still has a {ctx.active_stage} lock. "
+                    "Break it before revising the plan."
+                ),
+                EXIT_CODE_LOCK_CONFLICT,
+            )
+        return _policy_decision(True, "Plan can be revised.", 0)
+    if ctx.task.status_stage != "implementing":
         return _policy_decision(
             False,
-            "Plan revision requires plan_review state.",
+            "Plan revision requires plan_review or active implementation state.",
             EXIT_CODE_INVALID_TRANSITION,
         )
-    if ctx.active_stage is not None:
+    if (
+        ctx.run is None
+        or ctx.run.run_type != "implementation"
+        or ctx.run.status != "running"
+        or ctx.task.latest_implementation_run != ctx.run.run_id
+    ):
         return _policy_decision(
             False,
-            (
-                f"Task {ctx.task.id} still has a {ctx.active_stage} lock. "
-                "Break it before revising the plan."
-            ),
+            "Implementation plan revision requires the latest running "
+            "implementation run.",
+            EXIT_CODE_INVALID_TRANSITION,
+        )
+    if (
+        ctx.lock is None
+        or ctx.lock.stage != "implementing"
+        or ctx.lock.run_id != ctx.run.run_id
+    ):
+        return _policy_decision(
+            False,
+            "Implementation plan revision requires its matching active lock.",
             EXIT_CODE_LOCK_CONFLICT,
         )
-    return _policy_decision(True, "Plan can be revised.", 0)
+    return _policy_decision(True, "Plan can be revised from implementation.", 0)
 
 
 def implementation_mutation_decision(

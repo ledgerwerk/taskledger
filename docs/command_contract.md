@@ -114,6 +114,12 @@ When an edited `./plan.md` already exists, check and submit it directly with
 proposes a version only. Explicit user approval is still required before
 implementation.
 
+`taskledger plan revise --task TASK_REF` also supports a deliberate transition from
+implementation. It stops the matching owned implementation run, releases its
+lock, preserves todo history, and returns the task to planning. Submit and
+explicitly approve the revised proposal again before implementation. Do not use
+this transition merely to prepare an export.
+
 Plan proposal commands that accept `--file` reject file paths under
 `.taskledger/` because that directory is private durable ledger state.
 
@@ -424,6 +430,16 @@ Truly cancelled tasks recover through
 `taskledger task uncancel --task TASK_REF --reason "..."`
 to a durable non-active stage rather than directly re-entering an active stage.
 
+Cancellation requires exactly one selector: positional `TASK_REF`, `--task TASK_REF`,
+or `--active`. Combining a task reference with `--active` is a usage error.
+
+`task uncancel --to` accepts `draft`, `plan_review`, `approved`, `implemented`, or
+`failed_validation`. It restores only durable, non-active stages. `plan_review`
+requires a proposed plan, `approved` an accepted plan, `implemented` a finished
+implementation run, and `failed_validation` accepted-plan plus failed or blocked
+validation evidence. Repair any diagnosed nonterminal orphaned run before
+restoring a stage.
+
 ### Compact mutation output
 
 Mutation commands emit compact acknowledgements instead of full task or run records.
@@ -661,7 +677,7 @@ taskledger repair run --task TASK_REF --run RUN_ID --reason "Planning was alread
 ```
 
 The repair command refuses to finish non-planning runs, non-running runs, or
-runs that still have a matching active lock.
+The repair command refuses to change a run that still has a matching active lock. It finishes only orphaned planning runs. It can explicitly abandon a diagnosed nonterminal orphaned run for a cancelled task or a task reopened for planning; select the run with `--run` when required. This recovery does not approve plans or bypass lifecycle gates.
 
 ## Post-completion follow-up deltas
 

@@ -693,15 +693,27 @@ def edit_command(
 
 def cancel_command(
     ctx: typer.Context,
-    task_arg: TaskRefArgument = None,
-    task_ref: TaskOption = None,
+    task_arg: Annotated[
+        str | None,
+        typer.Argument(help="Select one target: TASK_REF, --task, or --active."),
+    ] = None,
+    task_ref: Annotated[
+        str | None,
+        typer.Option(
+            "--task",
+            help="Task ref. Mutually exclusive with TASK_REF and --active.",
+        ),
+    ] = None,
     reason: Annotated[str | None, typer.Option("--reason")] = None,
     active: Annotated[
         bool,
-        typer.Option("--active", help="Explicitly cancel the active task."),
+        typer.Option(
+            "--active",
+            help="Target the active task, mutually exclusive with TASK_REF and --task.",
+        ),
     ] = False,
 ) -> None:
-    """Cancel the selected task.
+    """Cancel using exactly one target selector: TASK_REF, --task, or --active.
 
     Effects:
     filesystem-read
@@ -709,6 +721,7 @@ def cancel_command(
     process-io
     system-time
     """
+
     state = cli_state_from_context(ctx)
     try:
         target = resolve_task_target(
@@ -738,12 +751,31 @@ def cancel_command(
 
 def uncancel_command(
     ctx: typer.Context,
-    task_arg: TaskRefArgument = None,
-    task_ref: TaskOption = None,
+    task_arg: Annotated[
+        str | None,
+        typer.Argument(help="Select one target: TASK_REF, --task, or --active."),
+    ] = None,
+    task_ref: Annotated[
+        str | None,
+        typer.Option(
+            "--task",
+            help="Task ref. Mutually exclusive with TASK_REF and --active.",
+        ),
+    ] = None,
     reason: Annotated[str, typer.Option("--reason")] = "",
     target_stage: Annotated[
         str | None,
-        typer.Option("--to", help="Target durable stage to restore."),
+        typer.Option(
+            "--to",
+            help=(
+                "Targets: draft, plan_review, approved, implemented, or "
+                "failed_validation. plan_review needs a proposed plan; approved "
+                "needs an accepted plan; implemented needs a finished "
+                "implementation run; failed_validation needs accepted plan and "
+                "failed/blocked validation evidence. Repair nonterminal orphaned "
+                "runs before restoring a stage."
+            ),
+        ),
     ] = None,
     actor: Annotated[
         str | None,
@@ -766,10 +798,17 @@ def uncancel_command(
     ] = None,
     active: Annotated[
         bool,
-        typer.Option("--active", help="Explicitly uncancel the active task."),
+        typer.Option(
+            "--active",
+            help="Target the active task, mutually exclusive with TASK_REF and --task.",
+        ),
     ] = False,
 ) -> None:
     """Restore a cancelled task with explicit actor and stage metadata.
+
+    Select exactly one task target: TASK_REF, --task, or --active. Restored
+    stages are durable, non-active stages. Use repair run first when diagnostics
+    identify a nonterminal orphaned run that blocks restoration.
 
     Effects:
     filesystem-read
