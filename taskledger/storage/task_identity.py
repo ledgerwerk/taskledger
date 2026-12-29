@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import importlib
 import json
+import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -899,10 +899,6 @@ def _project_uuid_for_paths(paths: TaskledgerStoragePaths) -> str:
 
 
 def _read_toml(path: Path) -> dict[str, object]:
-    try:
-        tomllib = importlib.import_module("tomllib")
-    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-        tomllib = importlib.import_module("tomli")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:

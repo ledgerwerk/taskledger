@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import importlib
 import re
+import tomllib
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -37,11 +37,6 @@ class _ProjectConfigPaths(Protocol):
     @property
     def config_path(self) -> Path: ...
 
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
-    tomllib = importlib.import_module("tomli")
 
 WORKFLOW_CONFIG_KEYS = frozenset(
     {

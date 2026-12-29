@@ -17,7 +17,7 @@ import platform
 import socket
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from taskledger.domain.actor import ActorRef, HarnessRef
@@ -210,7 +210,7 @@ def _seconds_until_expiry(lock: TaskLock, now: datetime) -> int | None:
     except ValueError:
         return None
     if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
     delta = (expires_at - now).total_seconds()
     return int(delta)
 
@@ -420,7 +420,7 @@ def diagnose_lock(
     if lock is None:
         return _empty_diagnostics(host)
 
-    reference = now or datetime.now(timezone.utc)
+    reference = now or datetime.now(UTC)
     expired = lock_is_expired(lock, now=reference)
     seconds = _seconds_until_expiry(lock, reference)
     expiry_label = _format_expiry_delta(seconds)

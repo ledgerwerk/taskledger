@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import importlib
+import tomllib
 from pathlib import Path
 
 from taskledger.errors import LaunchError
@@ -14,11 +14,6 @@ from taskledger.storage.project_context import (
     load_project_context,
     resolve_project_paths,
 )
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
-    tomllib = importlib.import_module("tomli")
 
 
 def config_list(workspace_root: Path) -> dict[str, object]:

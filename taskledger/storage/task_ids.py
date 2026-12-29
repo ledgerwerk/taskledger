@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import stat
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -262,10 +262,6 @@ def _scan_task_allocations(
                 raise LaunchError(f"Malformed task tombstone path: {entry}")
             task_id, number = _parse_canonical_task_id(entry.stem, path=entry)
             try:
-                tomllib = importlib.import_module("tomllib")
-            except ModuleNotFoundError:  # pragma: no cover
-                tomllib = importlib.import_module("tomli")
-            try:
                 document = tomllib.loads(entry.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 raise LaunchError(f"Invalid task tombstone {entry}: {exc}") from exc
@@ -348,10 +344,6 @@ def write_task_id_tombstone(
     ).as_posix()
     with identity_mutation_lock(paths):
         if tombstone_path.exists():
-            try:
-                tomllib = importlib.import_module("tomllib")
-            except ModuleNotFoundError:  # pragma: no cover
-                tomllib = importlib.import_module("tomli")
             try:
                 existing = tomllib.loads(tombstone_path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:

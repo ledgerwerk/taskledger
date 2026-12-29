@@ -698,6 +698,9 @@ def test_contractledger_is_development_only_and_ci_checks_are_read_only() -> Non
     contract_checks = workflow.split("name: Check public contracts", 1)[1].split(
         "name: Run tests", 1
     )[0]
+    contracts_job = workflow.split("  contracts:\n", 1)[1].split("  run:\n", 1)[0]
+    assert 'python-version: "3.13"' in contracts_job
+    assert "name: Check public contracts" in contracts_job
     assert "contractledger scan --json" in contract_checks
     assert "contractledger check --json" in contract_checks
     assert "contractledger baseline diff --json" in contract_checks

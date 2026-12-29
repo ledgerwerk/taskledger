@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -73,7 +73,7 @@ def test_todo_done_renews_owned_implementation_lease(
 ) -> None:
     task_id, lock_path = _start_implementation(tmp_path)
     lock = _read_lock(lock_path)
-    acquired_at = datetime.now(timezone.utc) - timedelta(hours=1)
+    acquired_at = datetime.now(UTC) - timedelta(hours=1)
     completed_at = acquired_at + timedelta(hours=1)
     lock = replace(
         lock,
@@ -188,7 +188,7 @@ def test_expired_implementation_lock_is_not_resurrected(tmp_path: Path) -> None:
     lock = _read_lock(lock_path)
     expired_lock = replace(
         lock,
-        expires_at=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+        expires_at=(datetime.now(UTC) - timedelta(hours=1)).isoformat(),
     )
     update_lock(lock_path, expired_lock)
 

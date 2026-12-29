@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -138,7 +138,7 @@ def has_recoverable_unbound_indexes_cache(
 
 
 def _unique_quarantine_path(root: Path) -> Path:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     while True:
         candidate = root.with_name(f"{root.name}.quarantine-{stamp}-{uuid4().hex[:8]}")
         if not candidate.exists() and not candidate.is_symlink():

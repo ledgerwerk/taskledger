@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import importlib
+import tomllib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 from taskledger.errors import LaunchError
 from taskledger.storage.atomic import atomic_create_text
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:  # pragma: no cover
-    tomllib = importlib.import_module("tomli")
 
 BINDING_FILENAME = ".ledger-project.toml"
 

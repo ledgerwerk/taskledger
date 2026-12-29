@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from taskledger.domain.models import TaskLock
@@ -81,7 +81,7 @@ def lock_is_expired(lock: TaskLock, *, now: datetime | None = None) -> bool:
             f"Invalid lock expiration on {lock.task_id} "
             f"({lock.lock_id}): {lock.expires_at}"
         ) from exc
-    reference = now or datetime.now(timezone.utc)
+    reference = now or datetime.now(UTC)
     return expires_at < reference
 
 

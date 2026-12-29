@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib
+import tomllib
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -120,10 +120,6 @@ def _load_schema2_layout(start: Path) -> TaskledgerLedgerLayout:
     manifest = _call(lambda: read_ledger_manifest(locator.manifest_path))
     local_document: dict[str, object] = {}
     if locator.local_config_path.exists():
-        try:
-            tomllib = importlib.import_module("tomllib")
-        except ModuleNotFoundError:  # pragma: no cover
-            tomllib = importlib.import_module("tomli")
         local_document = tomllib.loads(
             locator.local_config_path.read_text(encoding="utf-8")
         )

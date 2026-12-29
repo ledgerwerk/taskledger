@@ -12,7 +12,7 @@ Covers acceptance criteria from the storage-where-repair brief:
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -33,7 +33,7 @@ from tests.support.legacy_layout import init_legacy_project_state
 # Helpers
 # ---------------------------------------------------------------------------
 
-_NOW = datetime.now(timezone.utc)
+_NOW = datetime.now(UTC)
 
 
 def _make_lock_payload(
@@ -45,7 +45,7 @@ def _make_lock_payload(
     actor_name: str = "test-agent",
 ) -> dict:
     """Build a valid lock YAML payload."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expires_at = (
         (now - timedelta(hours=1)).isoformat()
         if expired
@@ -118,7 +118,7 @@ class TestLockStatusSemantics:
         """Active lock returns active=True, expired=False."""
         from taskledger.domain.actor import ActorRef
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         lock = TaskLock(
             lock_id="lock-1",
             task_id="task-0001",
@@ -143,7 +143,7 @@ class TestLockStatusSemantics:
         """Expired lock returns active=False, expired=True."""
         from taskledger.domain.actor import ActorRef
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         lock = TaskLock(
             lock_id="lock-1",
             task_id="task-0001",

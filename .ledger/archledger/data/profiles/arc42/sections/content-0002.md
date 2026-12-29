@@ -8,12 +8,12 @@ order: 20
 status: accepted
 body_format: markdown
 kind: content
-version: 5
+version: 6
 ---
 
 Taskledger operates under several fixed constraints that shape its architecture:
 
-- **Python 3.10+ with minimal dependencies**: The runtime depends only on `typer`, `click`, `PyYAML`, `tomli` (Python <3.11), and `ledgercore` for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing. No database, no network server, no external service is required.
+- **Python 3.11+ with minimal dependencies**: The runtime depends on `typer`, `click`, `PyYAML`, and `ledgercore` for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing. No database, no network server, no external service is required.
 - **File-system canonical storage**: All durable state lives in the project Ledgercore mounts configured by `.ledger/ledger.toml`, as Markdown files with YAML front matter. This makes state inspectable, diffable, and version-controllable alongside source code.
 - **CLI-first with machine-readable JSON output**: The primary interface is the `taskledger` CLI command. Every command supports `--json` for structured output. The JSON envelope shape and exit codes are part of the public contract.
 - **Skills outside the package**: Agent skill files (for example `skills/taskledger/SKILL.md`) live outside the Python package and are never packaged as Python package data. The package provides the CLI and library; skill distribution is separate.

@@ -6,7 +6,7 @@ import re
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Protocol
 from uuid import uuid4
@@ -578,7 +578,7 @@ def garbage_collect(
 
     candidates: list[GCCandidate] = []
     unsafe_paths: list[str] = []
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     retention_report = {
         candidate_scope: _duration_label(
             override
@@ -686,7 +686,7 @@ def garbage_collect(
     for candidate in candidates:
         _validate_candidate(candidate)
 
-    report_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    report_stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     report_id = f"{report_stamp}-{uuid4().hex[:8]}"
     report_path = paths.ledger_dir / "maintenance" / "gc" / f"gc-{report_id}.yaml"
     report = {

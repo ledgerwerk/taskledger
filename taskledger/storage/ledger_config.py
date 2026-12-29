@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import importlib
 import re
+import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from taskledger.errors import LaunchError
 from taskledger.storage.toml_edit import is_toml_key_line as _is_toml_key_line
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
-    tomllib = importlib.import_module("tomli")
 
 LEDGER_REF_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
 LEDGER_REF_MAX_LENGTH = 80
@@ -107,7 +103,7 @@ def load_ledger_config(config_path: Path) -> LedgerConfig:
     return _ledger_config_from_dict(data)
 
 
-def _ledger_config_from_dict(data: dict[object, object]) -> LedgerConfig:
+def _ledger_config_from_dict(data: Mapping[str, object]) -> LedgerConfig:
     ref = data.get("ledger_ref")
     if ref is not None:
         if not isinstance(ref, str):

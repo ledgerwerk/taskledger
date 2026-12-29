@@ -3,13 +3,9 @@ from __future__ import annotations
 import base64
 import json
 import re
+import tomllib
 from dataclasses import replace
 from pathlib import Path
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
-    import tomli as tomllib
 
 import pytest
 

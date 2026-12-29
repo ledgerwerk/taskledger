@@ -1,11 +1,7 @@
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
-    import tomli as tomllib
 
 from taskledger.ids import next_project_id, slugify_project_ref
 from taskledger.ledgercore_adapter.runtime import LEDGERCORE_REQUIREMENT

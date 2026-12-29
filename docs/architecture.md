@@ -1,7 +1,7 @@
 ---
 title: "Architecture Documentation"
-version: 15
-generator: "archledger 0.4.1.dev1+g67b8cac44.d19800101"
+version: 18
+generator: "archledger 0.4.1.dev3+gebfeff07e"
 arc42_template_version: "9.0-EN"
 ---
 
@@ -58,16 +58,16 @@ This workflow is the product contract, not decoration. Deviations from this flow
 
 Taskledger operates under several fixed constraints that shape its architecture:
 
-- **Python 3.10+ with minimal dependencies**: The runtime depends only on `typer`, `click`, `PyYAML`, `tomli` (Python <3.11), and `ledgercore` for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing. No database, no network server, no external service is required.
+- **Python 3.11+ with minimal dependencies**: The runtime depends on `typer`, `click`, `PyYAML`, and `ledgercore` for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing. No database, no network server, no external service is required.
 - **File-system canonical storage**: All durable state lives in the project Ledgercore mounts configured by `.ledger/ledger.toml`, as Markdown files with YAML front matter. This makes state inspectable, diffable, and version-controllable alongside source code.
 - **CLI-first with machine-readable JSON output**: The primary interface is the `taskledger` CLI command. Every command supports `--json` for structured output. The JSON envelope shape and exit codes are part of the public contract.
 - **Skills outside the package**: Agent skill files (for example `skills/taskledger/SKILL.md`) live outside the Python package and are never packaged as Python package data. The package provides the CLI and library; skill distribution is separate.
 - **Project-local configuration**: Each project has its Ledgercore manifest at `.ledger/ledger.toml` and ledger-specific configuration under `.ledger/`. There is no global state or central server.
 - **Source-first architecture records**: Arc42 architecture records are stored in `.ledger/archledger/data` and are the source of truth for `docs/architecture.md`. `docs/architecture_taskledger_split.md` is a concise human-maintained summary. Skills stay outside both the Python package and the archledger build output.
 
-- **Python 3.10+ with minimal ledgercore-backed dependencies**
+- **Python 3.11+ with minimal ledgercore-backed dependencies**
   - Impact: Runtime stays independent of repository verification tools; dev and CI validate contracts without changing runtime dependencies or user-only workflow gates.
-  - Notes: Runtime support remains Python 3.10+ with minimal Ledgercore-backed runtime dependencies. ContractLedger is repository-development tooling, supplied through the optional `dev` extra; production Taskledger modules do not import or depend on it. Public behavioral contracts live in Python docstrings and are checked with a package-scoped managed baseline. Intentional contract changes within an approved Taskledger task may synchronize this repository's baseline without a second human approval. CI runs scan, check, and baseline-diff commands without synchronizing. `Effects:` declarations are descriptive metadata, and CrossHair remains optional for pure, trusted targets only. Managed baseline synchronization does not change Taskledger's user-only plan approval gate.
+  - Notes: Runtime support is Python 3.11+ with minimal Ledgercore-backed runtime dependencies. ContractLedger is repository-development tooling, supplied through the optional dev extra; production Taskledger modules do not import or depend on it. Public behavioral contracts live in Python docstrings and are checked with a package-scoped managed baseline. Intentional contract changes within an approved Taskledger task may synchronize this repository's baseline without a second human approval. CI runs scan, check, and baseline-diff commands without synchronizing. Effects declarations are descriptive metadata, and CrossHair remains optional for pure, trusted targets only. Managed baseline synchronization does not change Taskledger's user-only plan approval gate.
 - **File-system canonical storage with sidecar summary index**
   - Impact: State is file-based; query performance depends on index rebuilds.
   - Notes: Canonical task state is stored as Markdown records with YAML front matter in the Ledgercore-resolved Taskledger `data` mount, organized by the Taskledger ledger and task-bundle layout. This keeps state human-readable and diffable without tying the architecture to a checkout-local storage path. Rebuildable task and sidecar indexes live in the resolved cache `indexes` mount and can be reconstructed from canonical records. Query performance therefore depends on file scanning and derived-index rebuilding rather than a database engine.
@@ -391,19 +391,13 @@ This scenario describes legacy branch-scoped ledgers only. It applies to project
 
 **Result**: Shared task data follows the canonical Ledgercore mount layout. The physical path is resolved by Ledgercore, not by root `taskledger.toml` or a `.taskledger/` directory. Users control Git network operations; Taskledger does not automate push or pull.
 
-## Historical storage handoff, reindex, and doctor interaction
+## Migration, reindex, and doctor interaction
 
-Taskledger detects historical storage layouts and record schemas but does not
-mutate them. Doctor reports `TASKLEDGER_MIGRATION_REQUIRED` with the
-Ledgermigrate inspect, plan, and apply commands. Ambiguous ownership remains a
-blocker until Ledgermigrate receives a reviewed, source-bound attribution.
-Current-format index and storage repairs remain separate from historical
-migration.
+Use `taskledger migrate inspect` to identify layout changes and blockers before applying a migration. Migration and recovery are explicit operations, not side effects of normal task reads. For interrupted Ledgercore migrations, use the journal status and recovery flow. Without a Ledgercore journal, `taskledger migrate recover` inspects the active ledger for a task-directory recovery plan; apply, resume, and rollback are explicit actions.
 
-**Key source**: `taskledger/storage/migration_handoff.py`, the read-only scanner
-in `taskledger/storage/migrations.py`,
-`taskledger/services/doctor_checks/schema_inspection.py`, and
-`taskledger/storage/task_layout.py`.
+Mixed-layout recovery may need a reviewed event-to-source-generation map and an explicit choice to clear or rebind an ambiguous active-task pointer. These inputs are not inferred from task slugs. Keep recovery separate from reindexing: indexes can be rebuilt from canonical records but cannot resolve ambiguous historical ownership. Run doctor again after recovery to verify the resulting state.
+
+**Key source**: `taskledger/cli_migrate.py`, `taskledger/storage/task_directory_migration.py`, `taskledger/storage/mixed_layout_recovery.py`, and `taskledger/storage/event_map.py`.
 
 ## Worker pipeline guided handoff
 
@@ -438,7 +432,7 @@ Taskledger is a single-node, file-system-based tool. Deployment consists of:
 
 **Software**:
 
-- Python 3.10+
+- Python 3.11+
 - taskledger (pip installed)
 - Host project registered with Ledgercore
 
@@ -526,7 +520,7 @@ Key architecture decisions documented as ADR records:
 
 ## Markdown/YAML front matter as canonical format
 
-**Document version:** 15
+**Document version:** 18
 
 ## Context
 
@@ -551,7 +545,7 @@ Store all records as Markdown files with YAML front matter (`---` delimited). Me
 
 ## Sidecar summary index as derived rebuildable cache
 
-**Document version:** 15
+**Document version:** 18
 
 ## Context
 
@@ -576,7 +570,7 @@ Maintain JSON index files in the Ledgercore-resolved Taskledger `indexes` mount 
 
 ## Explicit lifecycle gates with policy decisions
 
-**Document version:** 15
+**Document version:** 18
 
 ## Context
 
@@ -600,7 +594,7 @@ Implement lifecycle gates as pure policy functions in `taskledger/domain/policie
 
 ## Typer CLI framework
 
-**Document version:** 15
+**Document version:** 18
 
 ## Context
 
@@ -624,7 +618,7 @@ Use Typer (built on Click) for the CLI. Typer provides type-annotated parameters
 
 ## Task bundle directory layout
 
-**Document version:** 15
+**Document version:** 18
 
 ## Context
 
@@ -654,7 +648,7 @@ Storage layout 6 migrates layout-5 numeric task bundles to deterministic UUIDv7 
 
 ## External skill packaging
 
-**Document version:** 15
+**Document version:** 18
 
 ## Context
 
@@ -705,12 +699,12 @@ Quality requirements that gate architectural decisions:
 
 Known risks and areas of technical debt:
 
-- **Storage scaling with many tasks**: Each task is a directory with multiple sidecar files. Very large projects (hundreds of tasks) may see slowdowns in list and query operations because the `task_sidecars.json` summary index is rebuilt from file scans on miss and updated on writes. The per-task sidecar index keeps the common read path fast but does not eliminate directory overhead.
-- **Migration surface between storage versions**: The storage layout is currently v3 (`TASKLEDGER_STORAGE_LAYOUT_VERSION` in `taskledger/domain/states.py`). Migration code in `taskledger/storage/migrations.py` adds complexity. Future format changes must maintain backward compatibility or ship migration steps.
-- **Service boundary erosion**: Some service modules (notably `tasks.py` and a few focused modules) have grown large. The service layer has no formal interface contracts; boundaries are enforced by convention and the `tests/test_service_boundaries.py` whitelist in `docs/service_boundary_whitelist.md`.
-- **Implementation snapshot drift**: Workspace snapshots are a strong invariant but require explicit refresh after environment changes. `taskledger next-action` and `validate start` surface mismatch diagnostics; the recovery path is `implement snapshot refresh --reason ...`.
-- **Editable plan input compatibility**: `description` is accepted as an alias for `text` on acceptance criteria; strict mode promotes unknown-field findings to errors to prevent silent structured-data loss.
-- **Growing dependency surface**: The runtime dependency set is small (`typer`, `click`, `PyYAML`, `tomli`, `ledgercore`) but new dependencies must be justified by core features rather than optional presentations.
+- **Storage scaling with many tasks**: Each task is a directory with multiple sidecar files. Very large projects (hundreds of tasks) may see slowdowns in list and query operations because the task_sidecars.json summary index is rebuilt from file scans on miss and updated on writes. The per-task sidecar index keeps the common read path fast but does not eliminate directory overhead.
+- **Migration surface between storage versions**: The storage layout is currently v3 (TASKLEDGER_STORAGE_LAYOUT_VERSION in taskledger/domain/states.py). Migration code in taskledger/storage/migrations.py adds complexity. Future format changes must maintain backward compatibility or ship migration steps.
+- **Service boundary erosion**: Some service modules (notably tasks.py and a few focused modules) have grown large. The service layer has no formal interface contracts; boundaries are enforced by convention and the tests/test_service_boundaries.py whitelist in docs/service_boundary_whitelist.md.
+- **Implementation snapshot drift**: Workspace snapshots are a strong invariant but require explicit refresh after environment changes. taskledger next-action and validate start surface mismatch diagnostics; the recovery path is implement snapshot refresh --reason.
+- **Editable plan input compatibility**: description is accepted as an alias for text on acceptance criteria; strict mode promotes unknown-field findings to errors to prevent silent structured-data loss.
+- **Growing dependency surface**: The runtime dependency set is small (typer, click, PyYAML, and ledgercore) but new dependencies must be justified by core features rather than optional presentations.
 
 ## Risk Overview
 
@@ -719,7 +713,7 @@ Known risks and areas of technical debt:
 | Storage scaling with many tasks            | medium   | medium      | Run reindex after bulk changes; consider task archival for completed work.                        | Each task is a directory with multiple sidecar files. Projects with hundreds of tasks may see slowdowns in list and query operations due to file system scanning. The `task_sidecars.json` summary index is updated in place by per-task sidecar writes and is rebuilt on miss, which keeps the common read path fast. Mitigation: run `taskledger reindex` after bulk changes; consider task archival for completed work; rely on the sidecar summary index for navigation.                                                                                                                                  |
 | Migration surface between storage versions | medium   | medium      | Doctor checks detect version mismatches; migration checks flag incompatible records.              | The current storage layout is v6 (`TASKLEDGER_STORAGE_LAYOUT_VERSION` in `taskledger/domain/states.py`). Layout-5-to-6 migration introduces a UUIDv7 identity inventory, deterministic conversion of numeric task bundles, and derived aliases; incomplete or mixed states must remain recoverable and must not reuse identities. Mitigation: migration performs safety preflight and preserves recovery data, read-only access does not migrate, and doctor checks validate layout and identity consistency. Future format changes must maintain backward compatibility or provide explicit migration steps. |
 | Service boundary erosion                   | medium   | medium      | test_service_boundaries.py whitelist tracks allowed cross-module imports and fails on violations. | Service boundaries remain convention-based and are enforced by `tests/test_service_boundaries.py`, with temporary exceptions documented in `docs/service_boundary_whitelist.md`. The former monolithic task service has been removed, and doctor inspection has been split into focused checks. Remaining import and size debt is reported by `scripts/check_architecture.py`; whitelist entries require a specific reason and should be removed when their budget or exception no longer applies.                                                                                                            |
-| Growing dependency count                   | medium   | medium      | Small dependency set (typer, PyYAML, tomli); each justified by a core feature.                    | The runtime dependency set is small (`typer`, `click`, `PyYAML`, `tomli` on Python <3.11, and `ledgercore` for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). Each dependency is justified by a core feature. Risk is low as long as new dependencies are not introduced without explicit justification, and as long as `ledgercore` remains the boundary for low-level primitives.                                                                                                                                                                                     |
+| Growing dependency count                   | medium   | medium      | Small dependency set (typer, PyYAML); each justified by a core feature.                           | The runtime dependency set is small (typer, click, PyYAML, and ledgercore for atomic I/O, JSON I/O, YAML I/O, front matter parsing, and cross-ledger ref parsing). Each dependency is justified by a core feature. Risk is low as long as new dependencies are not introduced without explicit justification, and as long as ledgercore remains the boundary for low-level primitives.                                                                                                                                                                                                                        |
 
 # Glossary
 

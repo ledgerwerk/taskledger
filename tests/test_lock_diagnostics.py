@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -24,7 +24,7 @@ from taskledger.services.lock_diagnostics import (
     diagnostics_from_payload,
 )
 
-NOW = datetime(2026, 6, 4, 20, 49, 47, tzinfo=timezone.utc)
+NOW = datetime(2026, 6, 4, 20, 49, 47, tzinfo=UTC)
 HOST_LOCAL = "wsl"
 HOST_REMOTE = "build-server-01"
 

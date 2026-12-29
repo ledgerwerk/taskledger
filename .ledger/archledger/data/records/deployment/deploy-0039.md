@@ -12,14 +12,14 @@ environment: development
 maps_building_blocks: []
 body_format: markdown
 kind: deploy
-version: 3
+version: 4
 ---
 
 **Node**: Developer workstation or CI runner.
 
 **Software**:
 
-- Python 3.10+
+- Python 3.11+
 - taskledger (pip installed)
 - Host project registered with Ledgercore
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -145,7 +146,6 @@ def _assert_unprotected(
 
 
 def _verify_local_action(paths: TaskledgerStoragePaths, action: dict[str, Any]) -> None:
-    import importlib
 
     from taskledger.storage.task_identity import inspect_task_identity_sources
 
@@ -187,10 +187,6 @@ def _verify_local_action(paths: TaskledgerStoragePaths, action: dict[str, Any]) 
         raise LaunchError("Unsupported allocation repair mode in transaction journal.")
     tombstone_path = Path(tombstone_value)
     _ensure_ledger_path(paths, tombstone_path, must_exist=True)
-    try:
-        tomllib = importlib.import_module("tomllib")
-    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-        tomllib = importlib.import_module("tomli")
     try:
         document = tomllib.loads(tombstone_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -236,12 +232,6 @@ def _conflict_identity_payload(
 
 
 def _read_conflict_tombstone(path: Path) -> dict[str, object]:
-    import importlib
-
-    try:
-        tomllib = importlib.import_module("tomllib")
-    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-        tomllib = importlib.import_module("tomli")
     try:
         document = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -752,7 +742,6 @@ def _remaining_conflicts(
 def _rollback_transaction(
     paths: TaskledgerStoragePaths, journal_path: Path, journal: dict[str, Any]
 ) -> list[str]:
-    import importlib
 
     from taskledger.storage.task_identity import invalidate_task_identity_inventory
 
@@ -790,10 +779,6 @@ def _rollback_transaction(
             if tombstone is not None:
                 _ensure_ledger_path(paths, tombstone, must_exist=None)
                 if tombstone.exists():
-                    try:
-                        tomllib = importlib.import_module("tomllib")
-                    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-                        tomllib = importlib.import_module("tomli")
                     document = tomllib.loads(tombstone.read_text(encoding="utf-8"))
                     if document.get("transaction_id") != transaction_id:
                         raise LaunchError(

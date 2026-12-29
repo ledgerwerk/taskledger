@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from taskledger.domain.models import FileLink, LinkCollection
@@ -64,7 +64,7 @@ def _sha256_file(path: Path) -> str:
 
 def _mtime_iso(path: Path) -> str:
     stat = path.stat()
-    return datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
+    return datetime.fromtimestamp(stat.st_mtime, UTC).isoformat()
 
 
 def snapshot_path(path: Path) -> FileSnapshot:
@@ -88,7 +88,7 @@ def snapshot_path(path: Path) -> FileSnapshot:
             target_type="file",
             hash=_sha256_file(path),
             size=stat.st_size,
-            mtime=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+            mtime=datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
         )
     if path.is_dir():
         return FileSnapshot(
@@ -96,14 +96,14 @@ def snapshot_path(path: Path) -> FileSnapshot:
             target_type="dir",
             hash=None,
             size=None,
-            mtime=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+            mtime=datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
         )
     return FileSnapshot(
         exists=True,
         target_type="other",
         hash=None,
         size=None,
-        mtime=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+        mtime=datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
     )
 
 

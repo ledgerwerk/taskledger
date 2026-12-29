@@ -10,8 +10,8 @@ default archive filenames. It is never used for import safety checks.
 
 from __future__ import annotations
 
-import importlib
 import re
+import tomllib
 import uuid as _uuid
 from pathlib import Path
 
@@ -23,11 +23,6 @@ from taskledger.storage.toml_edit import (
 from taskledger.storage.toml_edit import (
     join_toml_lines as _join_lines,
 )
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-    tomllib = importlib.import_module("tomli")
 
 PROJECT_UUID_KEY = "project_uuid"
 PROJECT_NAME_KEY = "project_name"
@@ -236,7 +231,7 @@ def insert_or_append_project_uuid(text: str, value: str) -> str:
     return _join_lines(lines)
 
 
-def _load_toml(path: Path) -> dict[object, object]:
+def _load_toml(path: Path) -> dict[str, object]:
     text = path.read_text(encoding="utf-8").strip()
     if not text:
         return {}

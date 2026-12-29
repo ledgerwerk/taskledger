@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import importlib
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from ledgercore.refs import normalize_ref_token
 
 from taskledger.errors import LaunchError
-
-try:
-    tomllib = importlib.import_module("tomllib")
-except ModuleNotFoundError:  # pragma: no cover
-    tomllib = importlib.import_module("tomli")
 
 DEFAULT_LEDGER_CODE = "tl"
 DEFAULT_LEDGER_NAME = "taskledger"

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, cast
 
@@ -449,7 +449,7 @@ def _acquire_lock(
         raise _cli_error(
             _lock_conflict_message(task.id, existing), EXIT_CODE_LOCK_CONFLICT
         )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     resolved_actor = actor or default_actor()
     lock = TaskLock(
         lock_id=_next_lock_id(workspace_root, now),
@@ -734,7 +734,7 @@ def renew_lock_lease(
             EXIT_CODE_LOCK_CONFLICT,
         )
 
-    renewed_at = now or datetime.now(timezone.utc)
+    renewed_at = now or datetime.now(UTC)
     renewed_lock = replace(
         current_lock,
         last_heartbeat_at=renewed_at.isoformat(),

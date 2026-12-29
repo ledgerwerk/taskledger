@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -949,12 +950,6 @@ def recover_allocation_repair_transaction(
 
 
 def _read_allocation_tombstone(path: Path) -> dict[str, object]:
-    import importlib
-
-    try:
-        tomllib = importlib.import_module("tomllib")
-    except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-        tomllib = importlib.import_module("tomli")
     try:
         document = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:

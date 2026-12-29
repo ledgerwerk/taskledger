@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -134,7 +134,7 @@ def test_usage_reports_expired_lock_in_inbox(tmp_path: Path) -> None:
     assert lock is not None
     expired = replace(
         lock,
-        expires_at=(datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
+        expires_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
     )
     update_lock(lock_path, expired)
 
