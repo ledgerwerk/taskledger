@@ -8,7 +8,6 @@ from taskledger.domain.models import (
     ActorRef,
     HarnessRef,
     PlanRecord,
-    TaskHandoffRecord,
     TaskLock,
     TaskRecord,
     TaskRunRecord,
@@ -38,6 +37,10 @@ from taskledger.services.next_action_logic import (
     _todo_next_item,
     _validation_progress,
 )
+from taskledger.services.next_action_review import (
+    _claimed_review_handoff_action,
+    _lock_warning_for_action,
+)
 from taskledger.services.plan_template import _planning_template_hints
 from taskledger.services.run_store import (
     _current_lock,
@@ -60,7 +63,6 @@ from taskledger.services.worker_pipeline import determine_next_worker_step
 from taskledger.services.worker_pipeline_config import load_worker_pipeline_config
 from taskledger.storage.locks import lock_is_expired
 from taskledger.storage.task_store import (
-    list_handoffs,
     list_plans,
     list_questions,
     list_runs,
@@ -94,6 +96,33 @@ def _archived_next_action_payload(task: TaskRecord) -> dict[str, object]:
             "progress": {},
         }
     )
+
+
+def _dead_local_lock_repair(
+    task: TaskRecord,
+    lock: TaskLock | None,
+    lock_diagnostics: dict[str, object] | None,
+) -> tuple[str, str, list[dict[str, object]], dict[str, object]] | None:
+    if (
+        lock is None
+        or lock_diagnostics is None
+        or lock_diagnostics.get("classification") != "active_dead_local_process"
+    ):
+        return None
+    stage_label = {
+        "planning": "Planning",
+        "implementing": "Implementation",
+        "validating": "Validation",
+    }.get(lock.stage, "Task")
+    reason = (
+        f"{stage_label} lock is active but the recorded holder process is not running."
+    )
+    blocker: dict[str, object] = {
+        "kind": "lock",
+        "message": str(lock_diagnostics.get("summary", "")),
+        "diagnostics": lock_diagnostics,
+    }
+    return "repair-lock", reason, [blocker], _lock_next_item(task, lock)
 
 
 def next_action_for_task(
@@ -147,41 +176,20 @@ def next_action_for_task(
     if is_archived_task(task):
         return _archived_next_action_payload(task)
 
-    review_handoff = _claimed_review_handoff_for_current_worker(workspace_root, task.id)
-    if review_handoff is not None:
-        handoff_id = review_handoff.handoff_id
-        run_id = review_handoff.focus_run_id or "latest implementation run"
-        review_item: dict[str, object] = {
-            "kind": "handoff",
-            "id": handoff_id,
-            "handoff_id": handoff_id,
-            "mode": "review",
-            "context_for": review_handoff.context_for or "reviewer",
-            "scope": review_handoff.scope,
-            "run_id": review_handoff.focus_run_id,
-            "todo_id": review_handoff.todo_id,
-        }
+    review_action = _claimed_review_handoff_action(workspace_root, task.id, lock)
+    if review_action is not None:
         return _build_next_action_payload(
             workspace_root,
             task,
             action="review-work",
-            reason=f"Review handoff {handoff_id} is claimed; implementation ownership remains with its current holder.",  # noqa: E501
-            next_item=review_item,
+            reason=review_action.reason,
+            next_item=review_action.next_item,
             blockers=[],
-            progress={
-                "review_handoff": {
-                    "handoff_id": handoff_id,
-                    "run_id": review_handoff.focus_run_id,
-                }
-            },
+            progress=review_action.progress,
             active_stage=active_stage,
             runs=runs,
             lock_diagnostics_dict=lock_diagnostics_dict,
-            lock_warning=(
-                f"Implementation run {run_id} may remain locked by another harness; this does not block read-only review."  # noqa: E501
-                if lock is not None
-                else None
-            ),
+            lock_warning=review_action.lock_warning,
         )
     if active_stage == "planning":
         action, reason, next_item, blockers, progress = _planning_next_action(
@@ -339,32 +347,10 @@ def next_action_for_task(
             action = "repair-lock"
             reason = "A stale or broken lock must be repaired before work can continue."
             next_item = _lock_next_item(task, lock)
-    # If diagnostics prove an orphaned local holder, override the chosen
-    # action with an explicit repair-lock recommendation. This must run
-    # after the main branches so we don't drop blockers/progress they set.
-    if (
-        lock is not None
-        and isinstance(lock_diagnostics_dict, dict)
-        and lock_diagnostics_dict.get("classification") == "active_dead_local_process"
-    ):
-        action = "repair-lock"
-        stage_label = {
-            "planning": "Planning",
-            "implementing": "Implementation",
-            "validating": "Validation",
-        }.get(lock.stage, "Task")
-        reason = (
-            f"{stage_label} lock is active but the recorded holder "
-            "process is not running."
-        )
-        blockers.append(
-            {
-                "kind": "lock",
-                "message": str(lock_diagnostics_dict.get("summary", "")),
-                "diagnostics": lock_diagnostics_dict,
-            }
-        )
-        next_item = _lock_next_item(task, lock)
+    dead_local_repair = _dead_local_lock_repair(task, lock, lock_diagnostics_dict)
+    if dead_local_repair is not None:
+        action, reason, dead_lock_blockers, next_item = dead_local_repair
+        blockers.extend(dead_lock_blockers)
     return _build_next_action_payload(
         workspace_root,
         task,
@@ -378,36 +364,6 @@ def next_action_for_task(
         lock_diagnostics_dict=lock_diagnostics_dict,
         lock_warning=lock_warning,
     )
-
-
-def _claimed_review_handoff_for_current_worker(
-    workspace_root: Path, task_id: str
-) -> TaskHandoffRecord | None:
-    actor, harness = resolve_effective_identity(workspace_root, cwd=workspace_root)
-    for handoff in reversed(list_handoffs(workspace_root, task_id)):
-        if handoff.status != "claimed" or handoff.mode != "review":
-            continue
-        if handoff.claimed_by is None or handoff.claimed_in_harness is None:
-            continue
-        if (handoff.claimed_by.actor_type, handoff.claimed_by.actor_name) != (
-            actor.actor_type,
-            actor.actor_name,
-        ):
-            continue
-        if (
-            handoff.claimed_by.session_id
-            and handoff.claimed_by.session_id != actor.session_id
-        ):
-            continue
-        if handoff.claimed_in_harness.name != harness.name:
-            continue
-        if (
-            handoff.claimed_in_harness.session_id
-            and handoff.claimed_in_harness.session_id != harness.session_id
-        ):
-            continue
-        return handoff
-    return None
 
 
 def _planning_next_action(
@@ -1073,36 +1029,6 @@ def task_dossier(
 def _latest_plan_or_none(workspace_root: Path, task_id: str) -> PlanRecord | None:
     plans = list_plans(workspace_root, task_id)
     return plans[-1] if plans else None
-
-
-def _lock_warning_for_action(
-    lock: TaskLock | None,
-    diagnostics_dict: dict[str, object] | None,
-) -> str | None:
-    """One-line human warning for non-dead active locks.
-
-    The dead-PID case is handled by overriding the action to repair-lock;
-    we only need a warning for live or unverifiable holders.
-    """
-    if lock is None or diagnostics_dict is None:
-        return None
-    classification = diagnostics_dict.get("classification")
-    if classification in {
-        "active_dead_local_process",
-        "expired",
-        "active_current_execution",
-        "active_same_actor",
-    }:
-        return None
-    holder = lock.holder
-    pid_part = f" pid={holder.pid}" if holder.pid else ""
-    host_part = f" host={holder.host}" if holder.host else ""
-    return (
-        f"Warning: task has an active lock held by "
-        f"{holder.actor_type}:{holder.actor_name}{host_part}{pid_part}. "
-        "Do not take over from another live holder; inspect with "
-        "taskledger lock show or use a handoff."
-    )
 
 
 def _guided_worker_pipeline_payload(

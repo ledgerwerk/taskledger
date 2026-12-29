@@ -215,6 +215,25 @@ class WorkspaceContentSnapshot:
         )
 
 
+def workspace_snapshot_fingerprint(snapshot: WorkspaceContentSnapshot) -> str:
+    """Return a stable fingerprint of content and Git identity, excluding capture time.
+
+    Effects:
+    pure
+    """
+    identity = "\0".join(
+        (
+            SNAPSHOT_FORMAT,
+            snapshot.git_commit or "",
+            str(snapshot.dirty),
+            snapshot.content_hash or "",
+            snapshot.paths_hash or "",
+            str(snapshot.entry_count),
+        )
+    )
+    return "sha256:" + hashlib.sha256(identity.encode()).hexdigest()
+
+
 @dataclass(slots=True, frozen=True)
 class ImplementationSnapshotEvaluation:
     """Comparison result for an implementation workspace baseline.

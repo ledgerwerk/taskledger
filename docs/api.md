@@ -13,6 +13,7 @@ This repository exposes a task-first public API. The supported modules are:
 - `taskledger.api.locks`
 - `taskledger.api.handoff`
 - `taskledger.api.releases`
+- `taskledger.api.work_history`
 - `taskledger.api.repair`
 - `taskledger.api.storage`
 - `taskledger.api.sync`
@@ -161,6 +162,7 @@ payload = plan_guidance(Path.cwd(), "task-0001")
 ### `taskledger.api.task_runs`
 
 - `start_implementation`
+- `touch_external_work`
 - `restart_implementation`
 - `resume_implementation`
 - `refresh_implementation_snapshot`
@@ -263,6 +265,16 @@ details in JSON context payloads.
 - `list_release_records`
 - `show_release`
 - `tag_release`
+
+### `taskledger.api.work_history`
+
+- `list_work_history`: local completed tasks and independent ExternalWork records,
+  without resolving origin projects
+- `release_work_history`: completed local-work projection for one release interval,
+  with incomplete external work omitted
+
+The history projection is read-only and does not change task, active-task, todo,
+or dependency collections.
 
 ### `taskledger.api.storage`
 

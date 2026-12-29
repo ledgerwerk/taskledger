@@ -18,6 +18,7 @@ from taskledger.services.task_report_rendering import (
     _append_command_log,
     _append_description,
     _append_events,
+    _append_external_work,
     _append_files,
     _append_implementation,
     _append_locks,
@@ -61,6 +62,7 @@ VALID_SECTIONS = (
     "validation",
     "locks",
     "events",
+    "external-work",
     "next-action",
 )
 
@@ -133,6 +135,7 @@ FULL_SECTIONS = (
     "command-log",
     "validation",
     "locks",
+    "external-work",
     "next-action",
 )
 
@@ -193,6 +196,21 @@ def resolve_report_sections(
     return tuple(s for s in result if s not in excluded)
 
 
+def _prime_external_work(
+    data: dict[str, object],
+    sections: tuple[str, ...],
+    workspace_root: Path,
+    task: object,
+) -> None:
+    if "external-work" not in sections:
+        return
+    from taskledger.domain.models import TaskRecord
+    from taskledger.services.work_history import task_external_work_runs
+
+    assert isinstance(task, TaskRecord)
+    data["external_work"] = task_external_work_runs(workspace_root, task)
+
+
 def build_task_report_payload(
     workspace_root: Path,
     task_ref: str,
@@ -239,6 +257,7 @@ def build_task_report_payload(
     )
 
     _data: dict[str, object] = {}
+    _prime_external_work(_data, resolved_sections, workspace_root, task)
 
     def _load(key: str) -> object:
         if key in _data:
@@ -350,6 +369,7 @@ def render_task_report_markdown(payload: dict[str, object]) -> str:
         "todos": _append_todos,
         "implementation": _append_implementation,
         "changes": _append_changes,
+        "external-work": _append_external_work,
         "checks": _append_checks,
         "code-reviews": _append_code_reviews,
         "command-log": _append_command_log,

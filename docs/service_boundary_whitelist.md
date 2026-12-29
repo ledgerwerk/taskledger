@@ -93,9 +93,9 @@ Current sanctioned imports:
   transcript rendering lives in services.
 
 - `taskledger/cli_task.py:taskledger.services.agent_logging` — Task CLI records direct UUID show diagnostics through the agent logger.
-- `taskledger/cli_task.py:taskledger.services.task_reports` — Task report
+- `taskledger/cli_task_outputs.py:taskledger.services.task_reports` — Task report
   rendering and options are service-owned.
-- `taskledger/cli_task.py:taskledger.services.task_export` — Task export service
+- `taskledger/cli_task_outputs.py:taskledger.services.task_export` — Task export service
   for compiled LLM-ready Markdown.
 
 - `taskledger/cli_task.py:taskledger.services.change_tracking` — Task event history reads from the change-tracking service.

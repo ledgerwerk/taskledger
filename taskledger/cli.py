@@ -33,6 +33,7 @@ from taskledger.cli_entrypoint import (
 from taskledger.cli_file import register_file_commands
 from taskledger.cli_handoff import register_handoff_commands
 from taskledger.cli_help import register_help_command
+from taskledger.cli_history import register_history_commands
 from taskledger.cli_implement import register_implement_commands
 from taskledger.cli_intro import register_intro_commands
 from taskledger.cli_link import register_link_commands
@@ -158,6 +159,7 @@ register_help_command(app)
 register_archive_commands(app)
 register_command_inventory_command(app)
 register_monitor_commands(app)
+register_history_commands(app)
 register_navigation_commands(app)
 register_project_commands(app)
 register_repair_commands(repair_app, doctor_app)

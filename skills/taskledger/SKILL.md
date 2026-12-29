@@ -175,7 +175,10 @@ not create changelog entries, render changelog context, or edit `CHANGELOG.md`.
 3. When machine output is needed, `--json` is root-level:
    - correct: `taskledger --json release show 0.4.1`
    - incorrect: `taskledger release show 0.4.1 --json`
-4. Do not create changelog entries or edit `CHANGELOG.md` with taskledger. When the
+4. `release show` includes a read-only `work_projection` of completed local work for
+   the release interval. It includes local ExternalWork evidence once, omits
+   incomplete work, and is not a changelog entry.
+5. Do not create changelog entries or edit `CHANGELOG.md` with taskledger. When the
    user asks for release notes, changelog entries, or `CHANGELOG.md` updates, use
    the `releaseledger` skill and releaseledger commands. Load both the taskledger
    and releaseledger skills when cross-ledger release notes need task context.
@@ -289,11 +292,16 @@ The plan file should use version ids like `plan-v1`, `plan-v2` in references. Do
 3. `taskledger implement checklist` - review the mandatory and optional todo checklist before starting.
 4. If no todos exist, create a concrete checklist: `taskledger todo add --text "..."`. Todo source is inferred automatically from the active lock: `implementer` during implementation, `planner` during planning, `user` otherwise.
 5. Work one todo at a time:
+   - Before the first direct editor write in another repository, run `taskledger implement touch --path ../B` from the origin project. Keep the origin task and implementation run active, and repeat for each target before editing.
+   - `implement touch` resolves the exact initialized Ledgercore project, captures its baseline, and idempotently creates a target-local ExternalWork record. It is not a workspace registration command.
+   - If touch reports an uninitialized, incompatible, read-only, ambiguous, or truncated target, do not initialize it or silently continue under another ledger. Keep origin evidence and report the limitation.
+   - For managed commands in another repository, use `taskledger implement command --cwd ../B -- ...` or `taskledger validate command --cwd ../B -- ...`. Taskledger resolves the exact target and records target-local evidence before returning; do not rely on arbitrary shell `cd` text for attribution.
+   - Failed external validation attempts remain in the target record. A target change after validation makes that evidence stale, so rerun the target validation before `validate finish`.
    - Make the code changes
    - `taskledger implement change --path ... --kind edit --summary "..."`
    - Run verification through `taskledger implement command -- ...` so exit code and output are recorded.
-   - Managed `plan command` and `implement command` pass argv after `--` without a shell and run from the CLI invocation directory, or explicit `--root` directory. Workspace discovery does not change the child cwd.
-   - Use normal project commands such as `python -m pytest`, `pytest`, `ruff`, or `mypy` inside managed commands. Taskledger resolves a usable inherited or workspace-local virtualenv for child executable lookup; do not hard-code an absolute virtualenv interpreter path unless the project explicitly requires it.
+   - Managed `plan command`, `implement command`, and `validate command` pass argv after `--` without a shell. `implement command` and `validate command` accept command-local `--cwd PATH`; otherwise the child uses the CLI invocation directory or explicit `--root`. Workspace discovery does not change the child cwd.
+   - Use normal project commands such as `python -m pytest`, `pytest`, `ruff`, or `mypy` inside managed commands. Origin commands use the inherited or workspace-local environment; an external `--cwd` prefers the target's `.venv` or `venv` and does not inherit the origin virtualenv activation.
    - Human mode emits captured child stdout/stderr before the summary. JSON mode keeps stdout/stderr and the actual child cwd inside the result envelope.
    - Both wrappers mirror the inner command exit code by default. Use `--allow-failure` when you intentionally want to record a non-zero inner command without failing the wrapper command; the recorded child failure remains unchanged.
    - Mark each todo done only after the relevant command or inspection evidence exists: `taskledger todo done <todo-id> --evidence "check-NNNN exited 0"`.
@@ -372,11 +380,17 @@ Rules for agents:
 | Storage location          | `storage where`                                     |
 | Sync safety check         | `sync preflight`                                    |
 | Human dashboard           | `monitor`                                           |
+| Offline work history      | `history`                                           |
 | Reviewable report         | `task report`                                       |
 | LLM/agent compiled export | `task export`                                       |
 | Fresh worker context      | `context` or durable `handoff show`                 |
 | Command audit             | `task transcript`                                   |
 
+`taskledger history` works without an active task and reads only the current
+project's local records. It does not resolve origin repositories or alter
+task-only counts. Use `task report TASK_REF --section external-work` for origin run
+projections. Handoff context also carries local ExternalWork records and target
+finalization state.
 `task dossier` and root `view` remain advanced read surfaces. Prefer `context --for planner|implementer|validator` and `handoff show` for agent protocols. Use `file status TASK_REF` when you need linked-file drift checks.
 
 ## Validation protocol

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import getpass
+import os
 import shlex
 from dataclasses import replace
 from pathlib import Path
@@ -286,6 +287,27 @@ def validation_status(
             evaluation.to_dict()
             for evaluation in reusable_implementation_checks(workspace_root, task, run)
         ]
+        if run.based_on_implementation_run is not None:
+            from taskledger.services.external_work_tracking import (
+                external_work_validation_issues,
+            )
+            from taskledger.storage.external_work import find_external_work_run
+
+            manifest = find_external_work_run(
+                workspace_root, run.based_on_implementation_run
+            )
+            if manifest is not None and manifest.targets:
+                implementation_run = _require_run(
+                    workspace_root, task, run.based_on_implementation_run
+                )
+                issues = external_work_validation_issues(
+                    workspace_root, task, implementation_run, run
+                )
+                report["external_work_validation"] = {
+                    "target_count": len(manifest.targets),
+                    "current": not issues,
+                    "issues": issues,
+                }
     return {"kind": "validation_status", "result": report}
 
 
@@ -318,7 +340,7 @@ def run_validation_command(
     argv: tuple[str, ...],
     command_cwd: Path | None = None,
 ) -> dict[str, object]:
-    """Run and durably record a command during an active validation run.
+    """Run and durably record origin and target evidence during validation.
 
     Effects:
     filesystem-read
@@ -326,18 +348,78 @@ def run_validation_command(
     process-execution
     system-time
     """
+    import time
+
+    from taskledger.domain.external_work import ExternalWorkValidation
+    from taskledger.ids import uuid7
     from taskledger.services.agent_logging import record_managed_shell_command
+    from taskledger.services.external_work_tracking import (
+        prepare_external_validation_record,
+        redact_external_work_output,
+    )
+    from taskledger.services.workspace_snapshot import (
+        capture_workspace_content_snapshot,
+        workspace_snapshot_fingerprint,
+    )
+    from taskledger.storage.external_work import (
+        append_external_work_validation,
+        write_external_work_artifact,
+    )
 
     if not argv:
         raise _cli_error(
             "validate command requires a command to run.", EXIT_CODE_BAD_INPUT
         )
     task, run = _require_running_validation_with_decision(workspace_root, task_ref)
-    execution_cwd = (command_cwd or workspace_root).expanduser().resolve()
+    if task.latest_implementation_run is None:
+        raise LaunchError("Validation command has no implementation run basis.")
+    implementation_run = _require_run(
+        workspace_root, task, task.latest_implementation_run
+    )
+    execution_cwd = Path(os.path.abspath((command_cwd or workspace_root).expanduser()))
+    external = prepare_external_validation_record(
+        workspace_root, task, implementation_run, execution_cwd
+    )
+    external_target = external[0] if external is not None else None
+    external_record = external[1] if external is not None else None
+    execution_workspace_root = (
+        external_target.root if external_target is not None else workspace_root
+    )
+    pending_external_validation: ExternalWorkValidation | None = None
+    if external_target is not None and external_record is not None:
+        target_initial_snapshot = capture_workspace_content_snapshot(
+            external_target.root
+        )
+        pending_external_validation = ExternalWorkValidation(
+            evidence_id=f"val-{uuid7()}",
+            timestamp=utc_now_iso(),
+            argv=argv,
+            cwd=execution_cwd.relative_to(external_target.root).as_posix(),
+            result="unknown",
+            origin_validation_run=run.run_id,
+            actor=run.actor,
+            harness=run.harness,
+            snapshot_fingerprint=workspace_snapshot_fingerprint(
+                target_initial_snapshot
+            ),
+        )
+        append_external_work_validation(
+            external_target.root,
+            external_record.external_work_id,
+            pending_external_validation,
+        )
+    started = time.monotonic()
     completed = command_runner.run_managed_command(
         argv,
         cwd=execution_cwd,
-        workspace_root=workspace_root,
+        workspace_root=execution_workspace_root,
+        prefer_workspace_virtualenv=external_target is not None,
+    )
+    duration_ms = max(0, int((time.monotonic() - started) * 1000))
+    target_snapshot = (
+        capture_workspace_content_snapshot(external_target.root)
+        if external_target is not None
+        else None
     )
     record_managed_shell_command(
         workspace_root,
@@ -370,18 +452,57 @@ def run_validation_command(
         workspace_root,
         replace(task, updated_at=utc_now_iso()),
     )
+    event_data: dict[str, object] = {
+        "run_id": run.run_id,
+        "command": shlex.join(argv),
+        "exit_code": completed.returncode,
+        "artifact_ref": artifact_ref,
+    }
+    if external_target is not None and external_record is not None:
+        event_data["external_work_id"] = external_record.external_work_id
     _append_event(
         workspace_root,
         task.id,
         "validation.command",
-        {
-            "run_id": run.run_id,
-            "command": shlex.join(argv),
-            "exit_code": completed.returncode,
-            "artifact_ref": artifact_ref,
-        },
+        event_data,
     )
-    return {
+
+    external_artifact = None
+    external_validation_id = (
+        pending_external_validation.evidence_id
+        if pending_external_validation is not None
+        else None
+    )
+    if (
+        external_target is not None
+        and external_record is not None
+        and target_snapshot is not None
+        and pending_external_validation is not None
+    ):
+        target_output = redact_external_work_output(
+            workspace_root, external_target.root, output
+        )
+        artifact = write_external_work_artifact(
+            external_target.root,
+            external_record.external_work_id,
+            pending_external_validation.evidence_id,
+            target_output,
+        )
+        external_artifact = artifact
+        validation = replace(
+            pending_external_validation,
+            result="passed" if completed.returncode == 0 else "failed",
+            exit_code=completed.returncode,
+            duration_ms=duration_ms,
+            snapshot_fingerprint=workspace_snapshot_fingerprint(target_snapshot),
+            artifact_ref=artifact.ref,
+        )
+        append_external_work_validation(
+            external_target.root,
+            external_record.external_work_id,
+            validation,
+        )
+    result: dict[str, object] = {
         "kind": "validation_command",
         "task_id": task.id,
         "run_id": run.run_id,
@@ -401,6 +522,21 @@ def run_validation_command(
         "stdout": completed.stdout,
         "stderr": completed.stderr,
     }
+    if external_target is not None and external_record is not None:
+        result.update(
+            {
+                "external_work_id": external_record.external_work_id,
+                "external_target_project_uuid": external_target.project_uuid,
+                "external_validation_id": external_validation_id,
+                "external_artifact_path": (
+                    external_artifact.ref if external_artifact else None
+                ),
+                "external_artifact_truncated": (
+                    external_artifact.truncated if external_artifact else False
+                ),
+            }
+        )
+    return result
 
 
 def add_validation_check(
@@ -617,8 +753,40 @@ def finish_validation(
         expected_stage="validating",
         run_id=run.run_id,
     )
+    if normalized_result == "passed" and run.based_on_implementation_run is not None:
+        from taskledger.services.external_work_tracking import (
+            external_work_validation_issues,
+        )
+
+        implementation_run = _require_run(
+            workspace_root, task, run.based_on_implementation_run
+        )
+        external_issues = external_work_validation_issues(
+            workspace_root, task, implementation_run, run
+        )
+        if external_issues:
+            raise LaunchError(
+                "External target validation is missing, failed, or stale.",
+                code="EXTERNAL_WORK_VALIDATION_NOT_CURRENT",
+                exit_code=EXIT_CODE_INVALID_TRANSITION,
+                details={"issues": external_issues},
+            )
     if normalized_result == "passed":
         _ensure_validation_can_pass(workspace_root, task, run)
+    if normalized_result == "passed" and run.based_on_implementation_run is not None:
+        from taskledger.services.external_work_tracking import (
+            finish_external_work_records,
+        )
+
+        implementation_run = _require_run(
+            workspace_root, task, run.based_on_implementation_run
+        )
+        finish_external_work_records(
+            workspace_root,
+            implementation_run,
+            status="completed",
+            summary=summary,
+        )
     target_stage: TaskStatusStage = (
         "done" if normalized_result == "passed" else "failed_validation"
     )

@@ -11,6 +11,16 @@ from taskledger.domain.change import AgentCommandLogRecord, CodeChangeRecord
 # Changelog domain model removed; changelog belongs to releaseledger.
 from taskledger.domain.check import ImplementationCheckRecord
 from taskledger.domain.event import TaskEvent
+from taskledger.domain.external_work import (
+    ExternalWorkBaselineSource,
+    ExternalWorkChange,
+    ExternalWorkCommand,
+    ExternalWorkOrigin,
+    ExternalWorkRecord,
+    ExternalWorkRunManifest,
+    ExternalWorkTargetBaseline,
+    ExternalWorkValidation,
+)
 from taskledger.domain.handoff import TaskHandoffRecord
 from taskledger.domain.lock import TaskLock
 from taskledger.domain.plan import PlanRecord

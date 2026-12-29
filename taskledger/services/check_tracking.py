@@ -50,6 +50,8 @@ def add_check(
     workspace_paths_hash: str | None = None,
     workspace_entry_count: int | None = None,
     workspace_snapshot_format: str | None = None,
+    external_target_project_uuid: str | None = None,
+    external_target_snapshot_fingerprint: str | None = None,
 ) -> ImplementationCheckRecord:
     """Record an implementation check and attach it to the active run.
 
@@ -99,6 +101,8 @@ def add_check(
         workspace_paths_hash=workspace_paths_hash,
         workspace_entry_count=workspace_entry_count,
         workspace_snapshot_format=workspace_snapshot_format,
+        external_target_project_uuid=external_target_project_uuid,
+        external_target_snapshot_fingerprint=external_target_snapshot_fingerprint,
     )
     save_check(workspace_root, check)
     save_run(

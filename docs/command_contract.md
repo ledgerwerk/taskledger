@@ -12,7 +12,7 @@ taskledger [--root PATH] [--json] <area> <verb> [RESOURCE_REF] [--task TASK_REF]
 - `--json` is root-level only and must appear before the command group.
 - Command-local `--json` options are not part of the public contract.
 
-`--cwd` was removed in v0.7.0; use `--root` to select the workspace root.
+The global `--cwd` option was removed in v0.7.0. `--cwd PATH` is command-local and supported only by `implement command` and `validate command`; `--root` still selects the origin workspace.
 
 ## Task Scoping
 
@@ -38,6 +38,7 @@ taskledger task cancel task-0001 --reason "Duplicate"
 taskledger task archive task-0001 --reason "Hide historical task"
 taskledger task unarchive task-0001 --reason "Restore task"
 taskledger task report task-0001
+taskledger task report task-0001 --section external-work
 taskledger task show tl:task-0001
 taskledger task show tl-task-0001
 ```
@@ -55,8 +56,14 @@ Fresh-session and monitoring commands are top-level read surfaces:
 taskledger usage [TASK_REF] [--task TASK_REF] [-q]
 taskledger --json usage
 taskledger monitor [TASK_REF] [--task TASK_REF] [--refresh-seconds 2] [--once] [--max-events 10] [--max-ready 10] [--plain] [--no-clear]
+taskledger history
 ```
 
+`taskledger history` is project-scoped and does not require an active task.
+It combines local completed tasks with ExternalWork records. Each item includes
+provenance and evidence references. It never opens an origin project.
+ExternalWork remains outside task lists, active-task selection, todo selection,
+dependencies, and task-only counts.
 Optional positional task refs are not supported for workflow commands.
 
 ## Plan guidance command
@@ -283,6 +290,11 @@ taskledger release show 0.4.1
 Taskledger does not provide changelog entry, changelog context, or
 [docs/changelog.md](changelog.md) build commands; those belong to the separate `releaseledger`
 tool. Load both skills when cross-ledger release notes need task context.
+
+`release show` and the `release tag` result also include a read-only
+`work_projection`. It contains completed local task and ExternalWork evidence
+within that release boundary. Incomplete ExternalWork is excluded, and successive
+release projections do not count the same completed ExternalWork twice.
 
 ## Project-scoped storage
 
@@ -608,20 +620,14 @@ shell. They execute the child from the CLI invocation directory, or the explicit
 `--root` directory, even when Taskledger discovers an ancestor workspace root for
 ledger state, artifacts, and logs.
 
+`implement command` and `validate command` accept a command-local `--cwd PATH` before `--`. It overrides only the child working directory. Relative paths resolve from the CLI invocation directory; `--root` continues to select the origin Taskledger project.
+
+When `--cwd` resolves to another repository, Taskledger requires its exact root to be an initialized, unambiguous project. Implementation commands capture the target baseline and create or reuse its local ExternalWork record before execution. Validation commands retain each target-local attempt and bounded, redacted output. Target-local virtualenvs take precedence over the caller's inherited virtualenv. Missing or ambiguous targets fail before command execution. Direct editor writes still require `implement touch --path PATH` before the first write.
+
 Managed command artifacts are bounded by the project `artifact_max_bytes` setting, defaulting to the 20,000,000-byte hard ceiling. Oversized persisted evidence is marked and retains both its beginning and end; only the durable artifact is truncated, not the child command's exit code or CLI stdout/stderr contract.
 `validate command` uses the same managed execution behavior during an active validation run, but records command evidence only. It never automatically maps a non-zero child exit to a criterion result.
 
-Managed commands preserve the caller environment, but resolve child executable lookup
-deterministically. A usable inherited `VIRTUAL_ENV` takes precedence. Otherwise
-Taskledger checks `<command-cwd>/.venv`, `<command-cwd>/venv`, then the workspace
-root's `.venv` and `venv`, in that order. A candidate must contain `pyvenv.cfg` and
-a platform-appropriate Python executable. For an auto-detected environment, only
-the child environment is changed: its scripts directory is prepended to `PATH`,
-`VIRTUAL_ENV` is set, and inherited `PYTHONHOME` is removed. If no candidate is
-valid, the inherited environment is used unchanged. `PYTHONPATH` is preserved.
-This does not rewrite argv, invoke a shell, change the parent environment, or
-activate project environments for Taskledger's internal subprocesses. Portable
-commands such as `python -m pytest`, `pytest`, `ruff`, and `mypy` remain valid.
+Managed commands preserve the caller environment, but resolve child executable lookup deterministically. For origin-project commands, a usable inherited `VIRTUAL_ENV` takes precedence. For explicit external targets, Taskledger removes the inherited virtualenv activation and checks `<command-cwd>/.venv`, `<command-cwd>/venv`, then the target root's `.venv` and `venv`. A candidate must contain `pyvenv.cfg` and a platform-appropriate Python executable. For an auto-detected environment, only the child environment is changed: its scripts directory is prepended to `PATH`, `VIRTUAL_ENV` is set, and inherited `PYTHONHOME` is removed. If no target-local candidate is valid, the remaining inherited environment is used. `PYTHONPATH` is preserved. No environment values are stored in ExternalWork evidence. This does not rewrite argv, invoke a shell, change the parent environment, or activate project environments for Taskledger's internal subprocesses. Portable commands such as `python -m pytest`, `pytest`, `ruff`, and `mypy` remain valid.
 
 Captured stdout and stderr are included in the command result. Human mode emits
 those streams before the recorded-command summary, while JSON mode keeps them only
@@ -639,6 +645,28 @@ taskledger implement command -- ruff check --config=.ruff.toml .
 taskledger implement command --allow-failure -- python -c "raise SystemExit(7)"
 taskledger validate command -- pytest tests/ -q
 taskledger validate command --allow-failure -- python -c "raise SystemExit(7)"
+taskledger --root /A implement touch --path /B
+
+taskledger --root /A implement command --cwd /B -- pytest tests/ -q
+taskledger --root /A validate command --cwd /B -- pytest tests/ -q
+```
+
+The subprocess fixture `tests/external_work/test_subprocess_workflow.py` exercises the A/B/C/D case. It prepares one approved task and plan in A, touches B and C, records target validation, then renames A before reading B history:
+
+```text
+$ taskledger --root /A implement touch --path ../B
+$ taskledger --root /A implement touch --path ../C
+$ taskledger --root /A todo done todo-0001 --task task-0001 --evidence "Created the explicitly touched target changes."
+$ taskledger --root /A implement finish --task task-0001 --summary "Completed the explicitly touched external work."
+$ taskledger --root /A validate start --task task-0001
+$ taskledger --root /A validate command --cwd /B -- python -c "from pathlib import Path; assert Path('src/b-change.py').is_file()"
+$ taskledger --root /A validate command --cwd /C -- python -c "from pathlib import Path; assert Path('src/c-change.py').is_file()"
+$ taskledger --root /A validate check --task task-0001 --criterion ac-0001 --status pass --evidence "pytest confirms the origin and external-work contract."
+$ taskledger --root /A validate finish --task task-0001 --result passed --summary "The origin and external-work changes passed validation."
+$ mv /A /A-offline
+$ taskledger --root /B --json history
+
+Observed local records: A has 1 TaskRecord and 1 PlanRecord; B has 0 TaskRecords and 1 ExternalWork; C has 0 TaskRecords and 1 ExternalWork; D has 0 TaskRecords and 0 ExternalWork. B history succeeds with A unavailable and reports 0 tasks and 1 ExternalWork.
 ```
 
 ## Transcript review modes

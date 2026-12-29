@@ -326,7 +326,9 @@ def test_managed_runner_receives_workspace_and_command_cwd(
         *,
         cwd: Path,
         workspace_root: Path,
+        prefer_workspace_virtualenv: bool = False,
     ) -> CommandResult:
+        del prefer_workspace_virtualenv
         calls.update(argv=argv, cwd=cwd, workspace_root=workspace_root)
         return CommandResult(0, "", "")
 
@@ -490,7 +492,9 @@ def test_task_transcript_failures_mode_renders_failed_rows_only(
         *,
         cwd: Path,
         workspace_root: Path,
+        prefer_workspace_virtualenv: bool = False,
     ) -> CommandResult:
+        del prefer_workspace_virtualenv
         return CommandResult(returncode=3, stdout="", stderr="")
 
     monkeypatch.setattr(

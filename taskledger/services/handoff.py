@@ -355,6 +355,14 @@ def build_handoff_payload(
         validation_status_report = build_validation_gate_report(workspace_root, task)
     relationships = build_task_relationship_payload(workspace_root, task)
 
+    from taskledger.services.work_history import task_external_work_runs
+
+    external_work_runs = task_external_work_runs(workspace_root, task)
+    from taskledger.storage.external_work import list_external_work
+
+    external_work_records = [
+        record.to_dict() for record in list_external_work(workspace_root)
+    ]
     payload = {
         "kind": "task_handoff",
         "mode": request.mode,
@@ -386,6 +394,8 @@ def build_handoff_payload(
         },
         "lock": lock.to_dict() if lock is not None else None,
         "lock_status": lock_status(lock),
+        "external_work_runs": external_work_runs,
+        "external_work_records": external_work_records,
         "changes": [change.to_dict() for change in changes],
         "checks": check_payload,
         "focused_changes": focus["focused_changes"],
@@ -471,6 +481,7 @@ def render_markdown_handoff(payload: dict[str, object]) -> str:
                 _append_focused_todo(lines, focus)
             _append_todos(lines, payload["todos"])
         _append_lock_and_runs(lines, payload)
+        _append_external_work(lines, payload)
         _append_required_commands(lines, payload.get("accepted_plan"))
         _append_required_output(lines, context_for)
     elif context_for == "validator":
@@ -480,6 +491,7 @@ def render_markdown_handoff(payload: dict[str, object]) -> str:
         _append_checks_log(lines, payload.get("checks"), payload["changes"])
         _append_validation_status(lines, payload.get("validation_status"))
         _append_validation_history(lines, payload["validation_history"])
+        _append_external_work(lines, payload)
         _append_required_commands(
             lines,
             payload.get("accepted_plan"),
@@ -515,6 +527,7 @@ def render_markdown_handoff(payload: dict[str, object]) -> str:
         _append_checks_log(lines, payload.get("checks"), payload["changes"])
         _append_validation_status(lines, payload.get("validation_status"))
         _append_validation_history(lines, payload["validation_history"])
+        _append_external_work(lines, payload)
         _append_required_commands(
             lines,
             payload.get("accepted_plan"),
@@ -623,6 +636,58 @@ def _append_plans(lines: list[str], plans: object) -> None:
             lines.append(f"- v{item['plan_version']} {item['status']}")
     if not plans:
         lines.append("- none")
+    lines.append("")
+
+
+def _append_external_work(lines: list[str], payload: object) -> None:
+    if not isinstance(payload, dict):
+        return
+    raw_manifests = payload.get("external_work_runs")
+    raw_records = payload.get("external_work_records")
+    manifests = raw_manifests if isinstance(raw_manifests, list) else []
+    records = raw_records if isinstance(raw_records, list) else []
+    if not manifests and not records:
+        return
+    lines.extend(["## External Work", ""])
+    for manifest in manifests:
+        if not isinstance(manifest, dict):
+            continue
+        lines.append(f"- Implementation run: {manifest.get('implementation_run', '?')}")
+        targets = manifest.get("targets")
+        if not isinstance(targets, list) or not targets:
+            lines.append("  - no external targets")
+            continue
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            label = target.get("project_name") or target.get("target_project_uuid", "?")
+            state = target.get("finalization_state", "unknown")
+            lines.append(f"  - {label}: {state}")
+            error = target.get("finalization_error")
+            if error:
+                lines.append(f"    unresolved: {error}")
+    if records:
+        lines.append("Local external work:")
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            lines.append(
+                f"- {record.get('external_work_id', '?')} "
+                f"({record.get('status', 'unknown')}): {record.get('summary') or ''}"
+            )
+            origin = record.get("origin")
+            if isinstance(origin, dict):
+                lines.append(
+                    f"  origin: {origin.get('project_name', '?')} / "
+                    f"{origin.get('task_alias') or origin.get('task_uuid', '?')}"
+                )
+            changes = record.get("changes")
+            change_count = len(changes) if isinstance(changes, list) else 0
+            validations = record.get("validations")
+            validation_count = len(validations) if isinstance(validations, list) else 0
+            lines.append(
+                f"  changes: {change_count}; validation attempts: {validation_count}"
+            )
     lines.append("")
 
 

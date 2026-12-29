@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any, cast
 
 import typer
@@ -132,6 +133,12 @@ def _render_validation_status(payload: dict[str, Any]) -> str:
 
 def validation_command_command(
     ctx: typer.Context,
+    cwd: Annotated[
+        Path | None,
+        typer.Option(
+            "--cwd", help="Command working directory, including an external project."
+        ),
+    ] = None,
     allow_failure: Annotated[bool, typer.Option("--allow-failure")] = False,
     task_ref: TaskOption = None,
 ) -> None:
@@ -151,7 +158,7 @@ def validation_command_command(
             state.cwd,
             resolve_cli_task(state.cwd, task_ref).id,
             argv=argv,
-            command_cwd=state.managed_command_cwd,
+            command_cwd=cwd or state.managed_command_cwd,
         ),
     )
     emit_managed_command_streams(ctx, payload)

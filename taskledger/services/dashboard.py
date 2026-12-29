@@ -45,6 +45,9 @@ def dashboard(
     changes = list_changes(workspace_root, task.id)
     checks = list_checks(workspace_root, task.id)
 
+    from taskledger.services.work_history import task_external_work_runs
+    from taskledger.storage.external_work import list_external_work
+
     active_stage: str | None = None
     if lock is not None and not lock_is_expired(lock):
         active_stage = derive_active_stage(lock, runs)
@@ -62,6 +65,12 @@ def dashboard(
     # files
     files = task.file_links
 
+    external_work_payload = {
+        "local_records": [
+            record.to_dict() for record in list_external_work(workspace_root)
+        ],
+        "origin_runs": task_external_work_runs(workspace_root, task),
+    }
     return {
         "kind": "dashboard",
         "task": {
@@ -97,6 +106,7 @@ def dashboard(
         "runs": [r.to_dict() for r in runs],
         "changes": [c.to_dict() for c in changes],
         "checks": [c.to_dict() for c in checks],
+        "external_work": external_work_payload,
         "validation": build_validation_gate_report(workspace_root, task),
         "events": _recent_task_events(workspace_root, task.id),
         "lock": lock.to_dict() if lock is not None else None,
@@ -304,6 +314,32 @@ def render_dashboard_text(payload: dict[str, object]) -> str:  # noqa: C901
         lines.append(f"Lock: {lock.get('stage', '?')} ({lock.get('run_id', '?')})")
     else:
         lines.append("Lock: none")
+
+    external_work = payload.get("external_work")
+    if isinstance(external_work, dict):
+        records = external_work.get("local_records")
+        runs = external_work.get("origin_runs")
+        record_items = records if isinstance(records, list) else []
+        run_items = runs if isinstance(runs, list) else []
+        lines.append(
+            f"External work: {len(record_items)} local records, "
+            f"{len(run_items)} origin runs"
+        )
+        for record in record_items:
+            if isinstance(record, dict):
+                lines.append(
+                    f"  {record.get('external_work_id', '?')} "
+                    f"{record.get('status', 'unknown')} {record.get('summary') or ''}"
+                )
+        for manifest in run_items:
+            if not isinstance(manifest, dict):
+                continue
+            for target in manifest.get("targets", []):
+                if isinstance(target, dict):
+                    lines.append(
+                        f"  target {target.get('target_project_uuid', '?')} "
+                        f"{target.get('finalization_state', 'unknown')}"
+                    )
 
     return "\n".join(lines)
 

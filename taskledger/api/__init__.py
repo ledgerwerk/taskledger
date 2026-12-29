@@ -15,4 +15,5 @@ __all__ = [
     "sync",
     "task_runs",
     "tasks",
+    "work_history",
 ]

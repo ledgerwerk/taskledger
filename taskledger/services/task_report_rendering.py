@@ -589,6 +589,44 @@ def _append_changes(
     lines.append("")
 
 
+def _append_external_work(
+    lines: list[str],
+    task: object,
+    _load: object,
+    accepted_plan: object,
+    options: TaskReportOptions,
+) -> None:
+    del task, accepted_plan, options
+    lines.append("## External Work")
+    lines.append("")
+    manifests = _load("external_work")  # type: ignore[operator]
+    if not isinstance(manifests, list) or not manifests:
+        lines.extend(["- none", ""])
+        return
+    for manifest in manifests:
+        if not isinstance(manifest, dict):
+            continue
+        lines.append(
+            f"- Implementation run `{manifest.get('implementation_run', '?')}`"
+        )
+        targets = manifest.get("targets")
+        if not isinstance(targets, list) or not targets:
+            lines.append("  - no external targets")
+            continue
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            target_name = target.get("project_name") or target.get(
+                "target_project_uuid", "?"
+            )
+            target_state = target.get("finalization_state", "unknown")
+            lines.append(f"  - {target_name}: {target_state}")
+            error = target.get("finalization_error")
+            if error:
+                lines.append(f"    unresolved: {error}")
+    lines.append("")
+
+
 def _append_code_reviews(
     lines: list[str],
     task: object,

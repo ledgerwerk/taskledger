@@ -98,6 +98,7 @@ def build_managed_command_environment(
     workspace_root: Path,
     command_cwd: Path,
     environ: Mapping[str, str] | None = None,
+    prefer_workspace_virtualenv: bool = False,
 ) -> ManagedCommandEnvironment:
     """Build a child environment using inherited or workspace virtualenv settings.
 
@@ -108,7 +109,7 @@ def build_managed_command_environment(
     source_env = os.environ if environ is None else environ
     child_env = dict(source_env)
     active_raw = child_env.get("VIRTUAL_ENV")
-    if active_raw:
+    if active_raw and not prefer_workspace_virtualenv:
         active = Path(active_raw).expanduser()
         if _is_usable_virtualenv(active, require_pyvenv_cfg=False):
             return _with_virtualenv(
@@ -119,6 +120,17 @@ def build_managed_command_environment(
                 virtualenv_value=active_raw,
             )
 
+    if prefer_workspace_virtualenv and active_raw:
+        active = Path(active_raw).expanduser()
+        active_scripts_key = _normalized_path_key(str(_virtualenv_scripts_dir(active)))
+        path_entries = child_env.get("PATH", "").split(os.pathsep)
+        child_env["PATH"] = os.pathsep.join(
+            entry
+            for entry in path_entries
+            if _normalized_path_key(entry) != active_scripts_key
+        )
+        child_env.pop("VIRTUAL_ENV", None)
+        child_env.pop("PYTHONHOME", None)
     cwd = command_cwd.expanduser().resolve()
     workspace = workspace_root.expanduser().resolve()
     candidates: list[tuple[str, Path]] = [
@@ -188,6 +200,7 @@ def run_managed_command(
     *,
     cwd: Path,
     workspace_root: Path,
+    prefer_workspace_virtualenv: bool = False,
 ) -> CommandResult:
     """Resolve a managed environment and execute a command in the workspace.
 
@@ -199,6 +212,7 @@ def run_managed_command(
     resolved = build_managed_command_environment(
         workspace_root=workspace_root,
         command_cwd=cwd,
+        prefer_workspace_virtualenv=prefer_workspace_virtualenv,
     )
     return run_command(argv, cwd=cwd, env=resolved.env)
 

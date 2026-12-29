@@ -1,0 +1,1018 @@
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import replace
+from pathlib import Path
+
+from taskledger.domain.external_work import (
+    ExternalWorkBaselineSource,
+    ExternalWorkFinalizationState,
+    ExternalWorkOrigin,
+    ExternalWorkRecord,
+    ExternalWorkRunManifest,
+    ExternalWorkStatus,
+    ExternalWorkTargetBaseline,
+)
+from taskledger.domain.run import TaskRunRecord
+from taskledger.domain.task import TaskRecord
+from taskledger.errors import LaunchError
+from taskledger.ids import uuid7
+from taskledger.services.external_work_diff import (
+    _observed_changes,
+    _snapshot_summary,
+)
+from taskledger.services.external_work_discovery import (
+    ExternalProjectCandidate,
+    ExternalProjectDiscovery,
+    discover_external_projects,
+    resolve_external_project,
+)
+from taskledger.services.git_utils import git_root, run_git
+from taskledger.services.implementation_flow import (
+    _require_running_implementation_with_decision,
+)
+from taskledger.services.workspace_snapshot import (
+    WorkspaceContentSnapshot,
+    capture_workspace_content_snapshot,
+    workspace_snapshot_fingerprint,
+)
+from taskledger.storage.external_work import (
+    append_external_work_command,
+    delete_empty_external_work,
+    find_external_work,
+    find_external_work_run,
+    get_or_create_external_work,
+    list_external_work,
+    load_external_work,
+    save_external_work,
+    save_external_work_run,
+    write_external_work_artifact,
+)
+from taskledger.storage.project_context import (
+    TaskledgerProjectContext,
+    load_project_context,
+)
+from taskledger.timeutils import utc_now_iso
+
+
+def _origin_task_uuid(task: TaskRecord) -> str:
+    if task.task_uuid is None:
+        raise LaunchError("External work requires the origin task's canonical UUID.")
+    return task.task_uuid
+
+
+def _target_locator(origin_root: Path, target_root: Path) -> str:
+    try:
+        return Path(os.path.relpath(target_root, origin_root)).as_posix()
+    except ValueError as exc:
+        raise LaunchError(
+            "External target cannot be represented as a "
+            "portable origin-relative locator."
+        ) from exc
+
+
+def _target_baseline(
+    candidate: ExternalProjectCandidate,
+    origin_root: Path,
+    *,
+    source: ExternalWorkBaselineSource,
+) -> ExternalWorkTargetBaseline:
+    if candidate.project_uuid is None:
+        raise LaunchError("External target has no initialized project UUID.")
+    snapshot = capture_workspace_content_snapshot(candidate.root)
+    return ExternalWorkTargetBaseline(
+        target_project_uuid=candidate.project_uuid,
+        target_locator=_target_locator(origin_root, candidate.root),
+        project_name=candidate.project_name,
+        source=source,
+        snapshot=snapshot.to_dict(),
+    )
+
+
+def capture_external_work_baselines(
+    workspace_root: Path, task: TaskRecord, run: TaskRunRecord
+) -> list[str]:
+    """Capture eligible discovered targets before implementation changes.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-execution
+    system-time
+    """
+    context = load_project_context(workspace_root)
+    if context.project_uuid is None:
+        return ["External work baselines require a stable origin project UUID."]
+    if git_root(context.project_root) is None:
+        return []
+    origin_root = context.project_root
+    warnings: list[str] = []
+    try:
+        discovery = discover_external_projects(origin_root)
+    except LaunchError as exc:
+        return [
+            f"External work discovery failed; no target baselines were captured: {exc}"
+        ]
+    if discovery.truncated:
+        warnings.append(
+            "External project discovery was truncated; it is not exhaustive."
+        )
+    targets: list[ExternalWorkTargetBaseline] = []
+    for candidate in discovery.candidates:
+        if candidate.root == origin_root:
+            continue
+        if not candidate.eligible:
+            warnings.append(
+                f"External target {candidate.root} was not baselined "
+                f"({candidate.status}): "
+                f"{candidate.reason or 'no additional detail.'}"
+            )
+            continue
+        if candidate.project_uuid == context.project_uuid:
+            warnings.append(
+                f"External target {candidate.root} shares the origin "
+                "project UUID and is ambiguous."
+            )
+            continue
+        try:
+            targets.append(
+                _target_baseline(candidate, origin_root, source="discovered")
+            )
+        except LaunchError as exc:
+            warnings.append(
+                f"External target {candidate.root} could not be baselined: {exc}"
+            )
+    if not targets:
+        return warnings
+    manifest = ExternalWorkRunManifest(
+        origin_project_uuid=context.project_uuid,
+        origin_task_uuid=_origin_task_uuid(task),
+        implementation_run=run.run_id,
+        started_at=run.started_at,
+        updated_at=utc_now_iso(),
+        targets=tuple(sorted(targets, key=lambda item: item.target_project_uuid)),
+    )
+    try:
+        save_external_work_run(origin_root, manifest)
+    except LaunchError as exc:
+        warnings.append(f"External target baselines could not be persisted: {exc}")
+    return warnings
+
+
+def _new_manifest(
+    origin_project_uuid: str, task: TaskRecord, run: TaskRunRecord
+) -> ExternalWorkRunManifest:
+    return ExternalWorkRunManifest(
+        origin_project_uuid=origin_project_uuid,
+        origin_task_uuid=_origin_task_uuid(task),
+        implementation_run=run.run_id,
+        started_at=run.started_at,
+        updated_at=utc_now_iso(),
+    )
+
+
+def _save_manifest_target(
+    origin_root: Path,
+    manifest: ExternalWorkRunManifest,
+    target: ExternalWorkTargetBaseline,
+) -> ExternalWorkRunManifest:
+    targets = [
+        item
+        for item in manifest.targets
+        if item.target_project_uuid != target.target_project_uuid
+    ]
+    targets.append(target)
+    updated = replace(
+        manifest,
+        updated_at=utc_now_iso(),
+        targets=tuple(sorted(targets, key=lambda item: item.target_project_uuid)),
+    )
+    return save_external_work_run(origin_root, updated)
+
+
+def _record_for_target(
+    target_root: Path,
+    origin_context: TaskledgerProjectContext,
+    task: TaskRecord,
+    run: TaskRunRecord,
+    target_project_uuid: str,
+) -> tuple[ExternalWorkRecord, bool]:
+    origin_uuid = origin_context.project_uuid
+    if origin_uuid is None:
+        raise LaunchError("External work origin project has no stable UUID.")
+    task_uuid = _origin_task_uuid(task)
+    identity = (
+        origin_uuid,
+        task_uuid,
+        run.run_id,
+        target_project_uuid,
+    )
+    existing = find_external_work(target_root, identity)
+    if existing is not None:
+        return existing, False
+    prior_attempts = [
+        item
+        for item in list_external_work(target_root)
+        if item.origin.project_uuid == origin_uuid
+        and item.origin.task_uuid == task_uuid
+        and item.target_project_uuid == target_project_uuid
+    ]
+    previous_attempt = max(
+        prior_attempts,
+        key=lambda item: (item.updated_at, item.external_work_id),
+        default=None,
+    )
+    proposed = ExternalWorkRecord(
+        external_work_id=str(uuid7()),
+        origin=ExternalWorkOrigin(
+            project_uuid=origin_uuid,
+            task_uuid=task_uuid,
+            implementation_run=run.run_id,
+            project_name=str(
+                origin_context.project_name or origin_context.project_root.name
+            ),
+            task_title=task.title,
+            task_alias=task.slug,
+        ),
+        target_project_uuid=target_project_uuid,
+        status="open",
+        started_at=run.started_at,
+        previous_attempt_id=(
+            previous_attempt.external_work_id if previous_attempt is not None else None
+        ),
+        updated_at=utc_now_iso(),
+    )
+    return get_or_create_external_work(target_root, proposed)
+
+
+def resolve_external_command_target(
+    workspace_root: Path, command_cwd: Path
+) -> ExternalProjectCandidate | None:
+    """Resolve an explicit managed-command cwd to its initialized project root.
+
+    Effects:
+    filesystem-read
+    process-execution
+    """
+    origin_context = load_project_context(workspace_root)
+    if origin_context.project_uuid is None:
+        raise LaunchError(
+            "External command routing requires a stable origin project UUID."
+        )
+    origin_root = origin_context.project_root
+    raw_cwd = command_cwd.expanduser()
+    if not raw_cwd.is_absolute():
+        raw_cwd = Path.cwd() / raw_cwd
+    resolved_cwd = Path(os.path.abspath(raw_cwd))
+    candidate = resolve_external_project(resolved_cwd, origin_root=origin_root)
+    if (
+        candidate.status == "incompatible"
+        and candidate.reason is not None
+        and "does not follow symlinks" in candidate.reason
+    ):
+        raise LaunchError(
+            candidate.reason,
+            code="EXTERNAL_WORK_TARGET_NOT_ELIGIBLE",
+            details=candidate.to_dict(),
+        )
+    origin_git_root = git_root(origin_root)
+    try:
+        resolved_cwd.relative_to(origin_root.resolve())
+        inside_origin = True
+    except ValueError:
+        inside_origin = False
+    if inside_origin and candidate.status == "not_git":
+        return None
+    if inside_origin and not resolved_cwd.exists():
+        return None
+    if inside_origin and candidate.root == origin_git_root:
+        return None
+    if origin_git_root is None:
+        raise LaunchError("External command routing requires an origin Git repository.")
+    if candidate.root == origin_root:
+        return None
+    discovery = discover_external_projects(
+        origin_root, encountered_paths=(resolved_cwd,)
+    )
+    if discovery.truncated:
+        raise LaunchError(
+            "External discovery was truncated; command target identity is not safe.",
+            code="EXTERNAL_WORK_DISCOVERY_TRUNCATED",
+        )
+    discovered = next(
+        (item for item in discovery.candidates if item.root == candidate.root),
+        candidate,
+    )
+    if not discovered.eligible or discovered.project_uuid is None:
+        raise LaunchError(
+            f"External target is not eligible ({discovered.status}): "
+            f"{discovered.reason or discovered.root}.",
+            code="EXTERNAL_WORK_TARGET_NOT_ELIGIBLE",
+            details=discovered.to_dict(),
+        )
+    if discovered.project_uuid == origin_context.project_uuid:
+        raise LaunchError(
+            "External command target shares the origin project UUID.",
+            code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
+            details=discovered.to_dict(),
+        )
+    return discovered
+
+
+def touch_external_work(
+    workspace_root: Path, task_ref: str, target_path: Path
+) -> dict[str, object]:
+    """Register an initialized target and its baseline before an agent write.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-execution
+    system-time
+    """
+    task, run = _require_running_implementation_with_decision(
+        workspace_root,
+        task_ref,
+        action="register external implementation work",
+    )
+    origin_context = load_project_context(workspace_root)
+    if origin_context.project_uuid is None:
+        raise LaunchError("External work touch requires a stable origin project UUID.")
+    origin_root = origin_context.project_root
+    resolved_target_path = target_path.expanduser()
+    if not resolved_target_path.is_absolute():
+        resolved_target_path = origin_root / resolved_target_path
+    candidate = resolve_external_command_target(workspace_root, resolved_target_path)
+    if candidate is None:
+        raise LaunchError(
+            "External work target resolves to the origin project itself.",
+            code="EXTERNAL_WORK_TARGET_IS_ORIGIN",
+        )
+    target_project_uuid = candidate.project_uuid
+    if target_project_uuid is None:
+        raise LaunchError("External work target has no initialized project UUID.")
+    manifest = find_external_work_run(origin_root, run.run_id) or _new_manifest(
+        origin_context.project_uuid, task, run
+    )
+    baseline = next(
+        (
+            item
+            for item in manifest.targets
+            if item.target_project_uuid == target_project_uuid
+        ),
+        None,
+    )
+    if baseline is None:
+        baseline = _target_baseline(candidate, origin_root, source="explicit")
+    else:
+        baseline = replace(baseline, source="explicit")
+    manifest = _save_manifest_target(origin_root, manifest, baseline)
+    record, created = _record_for_target(
+        candidate.root,
+        origin_context,
+        task,
+        run,
+        target_project_uuid,
+    )
+    baseline = replace(baseline, external_work_id=record.external_work_id)
+    _save_manifest_target(origin_root, manifest, baseline)
+    return {
+        "kind": "external_work_touch",
+        "task_id": task.id,
+        "run_id": run.run_id,
+        "target_project_uuid": target_project_uuid,
+        "target_project_name": candidate.project_name,
+        "external_work_id": record.external_work_id,
+        "created": created,
+        "baseline_captured": True,
+    }
+
+
+def prepare_external_validation_record(
+    workspace_root: Path,
+    task: TaskRecord,
+    implementation_run: TaskRunRecord,
+    command_cwd: Path,
+) -> tuple[ExternalProjectCandidate, ExternalWorkRecord] | None:
+    """Resolve an external validation cwd and ensure its local record exists.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-execution
+    system-time
+    """
+    candidate = resolve_external_command_target(workspace_root, command_cwd)
+    if candidate is None:
+        return None
+    if candidate.project_uuid is None:
+        raise LaunchError("External validation target has no project UUID.")
+    origin_context = load_project_context(workspace_root)
+    record, _created = _record_for_target(
+        candidate.root,
+        origin_context,
+        task,
+        implementation_run,
+        candidate.project_uuid,
+    )
+    if record.status != "open":
+        raise LaunchError("External work record is not open for validation evidence.")
+    manifest = find_external_work_run(
+        origin_context.project_root, implementation_run.run_id
+    )
+    if manifest is not None:
+        baseline = next(
+            (
+                item
+                for item in manifest.targets
+                if item.target_project_uuid == candidate.project_uuid
+            ),
+            None,
+        )
+        if (
+            baseline is not None
+            and baseline.external_work_id != record.external_work_id
+        ):
+            _save_manifest_target(
+                origin_context.project_root,
+                manifest,
+                replace(baseline, external_work_id=record.external_work_id),
+            )
+    return candidate, record
+
+
+def recover_pending_external_work_commands(
+    workspace_root: Path, run: TaskRunRecord
+) -> list[str]:
+    """Mark target command intents with lost results as unknown, without replaying.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-execution
+    """
+    origin_root = load_project_context(workspace_root).project_root
+    manifest = find_external_work_run(origin_root, run.run_id)
+    if manifest is None:
+        return []
+    warnings: list[str] = []
+    for baseline in manifest.targets:
+        if baseline.external_work_id is None:
+            continue
+        try:
+            candidate = resolve_external_command_target(
+                workspace_root, origin_root / Path(baseline.target_locator)
+            )
+            if (
+                candidate is None
+                or candidate.project_uuid != baseline.target_project_uuid
+            ):
+                raise LaunchError("Target identity changed or is unavailable.")
+            record = load_external_work(candidate.root, baseline.external_work_id)
+            for command in record.commands:
+                if command.status == "pending":
+                    append_external_work_command(
+                        candidate.root,
+                        record.external_work_id,
+                        replace(command, status="unknown"),
+                    )
+                    warnings.append(
+                        f"External command {command.evidence_id} has unknown result; "
+                        "rerun validation, not the command."
+                    )
+        except LaunchError as exc:
+            warnings.append(
+                f"External target {baseline.target_project_uuid} recovery failed: {exc}"
+            )
+    return warnings
+
+
+def redact_external_work_output(
+    origin_root: Path, target_root: Path, output: str
+) -> str:
+    """Apply both origin and target output redaction patterns.
+
+    Effects:
+    filesystem-read
+    """
+    from taskledger.services.agent_logging import (
+        _apply_redactions,
+        _load_agent_logging_config,
+    )
+
+    patterns = tuple(
+        dict.fromkeys(
+            (
+                *_load_agent_logging_config(origin_root).redact_patterns,
+                *_load_agent_logging_config(target_root).redact_patterns,
+            )
+        )
+    )
+    return _apply_redactions(output, patterns)[0]
+
+
+def external_work_validation_issues(
+    workspace_root: Path,
+    task: TaskRecord,
+    implementation_run: TaskRunRecord,
+    validation_run: TaskRunRecord,
+) -> list[dict[str, object]]:
+    """Find changed external targets lacking current passing validation evidence.
+
+    Effects:
+    filesystem-read
+    process-execution
+    """
+    origin_root = load_project_context(workspace_root).project_root
+    manifest = find_external_work_run(origin_root, implementation_run.run_id)
+    if manifest is None:
+        return []
+    issues: list[dict[str, object]] = []
+    for baseline in manifest.targets:
+        try:
+            candidate = resolve_external_command_target(
+                workspace_root, origin_root / Path(baseline.target_locator)
+            )
+            if (
+                candidate is None
+                or candidate.project_uuid != baseline.target_project_uuid
+            ):
+                issues.append(
+                    {
+                        "target_project_uuid": baseline.target_project_uuid,
+                        "reason": "target_unavailable_or_identity_changed",
+                    }
+                )
+                continue
+            current = capture_workspace_content_snapshot(candidate.root)
+            changes = _observed_changes(
+                candidate.root, baseline, current, implementation_run.run_id
+            )
+            if baseline.source != "explicit" or baseline.external_work_id is None:
+                if changes:
+                    issues.append(
+                        {
+                            "target_project_uuid": baseline.target_project_uuid,
+                            "reason": "changed_target_has_no_explicit_record",
+                        }
+                    )
+                continue
+            record = load_external_work(candidate.root, baseline.external_work_id)
+            unknown_commands = any(
+                command.status in {"pending", "unknown"} for command in record.commands
+            )
+            if not changes and not unknown_commands:
+                continue
+            attempts = [
+                item
+                for item in record.validations
+                if item.origin_validation_run == validation_run.run_id
+            ]
+            if not attempts:
+                issues.append(
+                    {
+                        "target_project_uuid": baseline.target_project_uuid,
+                        "external_work_id": record.external_work_id,
+                        "reason": "missing_validation_attempt",
+                    }
+                )
+                continue
+            latest = max(attempts, key=lambda item: (item.timestamp, item.evidence_id))
+            if latest.result != "passed":
+                issues.append(
+                    {
+                        "target_project_uuid": baseline.target_project_uuid,
+                        "external_work_id": record.external_work_id,
+                        "reason": "latest_validation_attempt_not_passed",
+                        "result": latest.result,
+                        "evidence_id": latest.evidence_id,
+                    }
+                )
+                continue
+            if latest.snapshot_fingerprint != workspace_snapshot_fingerprint(current):
+                issues.append(
+                    {
+                        "target_project_uuid": baseline.target_project_uuid,
+                        "external_work_id": record.external_work_id,
+                        "reason": "target_snapshot_stale",
+                        "evidence_id": latest.evidence_id,
+                    }
+                )
+        except LaunchError as exc:
+            issues.append(
+                {
+                    "target_project_uuid": baseline.target_project_uuid,
+                    "reason": "target_validation_check_failed",
+                    "message": str(exc),
+                }
+            )
+    return issues
+
+
+def finish_external_work_records(
+    workspace_root: Path,
+    implementation_run: TaskRunRecord,
+    *,
+    status: ExternalWorkStatus,
+    summary: str,
+) -> list[str]:
+    """Finalize target-local records without changing the origin lifecycle.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-execution
+    system-time
+    """
+    if status == "open":
+        raise LaunchError(
+            "External work finalization requires a terminal record status."
+        )
+    origin_root = load_project_context(workspace_root).project_root
+    manifest = find_external_work_run(origin_root, implementation_run.run_id)
+    if manifest is None:
+        return []
+    warnings: list[str] = []
+    for baseline in manifest.targets:
+        if baseline.external_work_id is None:
+            continue
+        try:
+            if status == "completed" and baseline.finalization_state != "acknowledged":
+                raise LaunchError(
+                    "Target implementation finalization is not acknowledged."
+                )
+            candidate = resolve_external_command_target(
+                workspace_root, origin_root / Path(baseline.target_locator)
+            )
+            if (
+                candidate is None
+                or candidate.project_uuid != baseline.target_project_uuid
+            ):
+                raise LaunchError("Target identity changed or target is unavailable.")
+            record = load_external_work(candidate.root, baseline.external_work_id)
+            if record.status == status:
+                continue
+            if record.status != "open":
+                raise LaunchError(
+                    f"External work record is already finalized as {record.status}."
+                )
+            save_external_work(
+                candidate.root,
+                replace(
+                    record,
+                    status=status,
+                    updated_at=utc_now_iso(),
+                    finished_at=utc_now_iso(),
+                    summary=summary.strip(),
+                ),
+            )
+        except LaunchError as exc:
+            if status == "completed":
+                raise LaunchError(
+                    f"External target {baseline.target_project_uuid} "
+                    f"could not be finalized: {exc}",
+                    code="EXTERNAL_WORK_FINALIZATION_PENDING",
+                    details={"target_project_uuid": baseline.target_project_uuid},
+                ) from exc
+            warnings.append(
+                f"External target {baseline.target_project_uuid} "
+                f"could not be marked incomplete: {exc}"
+            )
+    return warnings
+
+
+def cancel_external_work_run(
+    workspace_root: Path,
+    task: TaskRecord,
+    active_run: TaskRunRecord,
+    reason: str,
+) -> list[str]:
+    """Journal cancellation and preserve reachable target evidence as incomplete.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-execution
+    system-time
+    """
+    if active_run.run_type == "implementation":
+        implementation_run = active_run
+    elif task.latest_implementation_run is not None:
+        from taskledger.storage.task_store import resolve_run
+
+        implementation_run = resolve_run(
+            workspace_root, task.id, task.latest_implementation_run
+        )
+    else:
+        return []
+    origin_root = load_project_context(workspace_root).project_root
+    manifest = find_external_work_run(origin_root, implementation_run.run_id)
+    if manifest is None:
+        return []
+    manifest = save_external_work_run(
+        origin_root,
+        replace(
+            manifest,
+            updated_at=utc_now_iso(),
+            cancellation_reason=reason.strip() or "cancelled",
+            cancelled_at=utc_now_iso(),
+        ),
+    )
+    warnings = reconcile_external_work_run(workspace_root, task, implementation_run)
+    warnings.extend(
+        finish_external_work_records(
+            workspace_root,
+            implementation_run,
+            status="incomplete",
+            summary=f"Cancelled: {reason.strip() or 'cancelled'}",
+        )
+    )
+    return warnings
+
+
+def _finalize_target(
+    target_root: Path,
+    target: ExternalWorkTargetBaseline,
+    task: TaskRecord,
+    run: TaskRunRecord,
+    origin_context: TaskledgerProjectContext,
+) -> tuple[ExternalWorkTargetBaseline, bool]:
+    current = capture_workspace_content_snapshot(target_root)
+    if origin_context.project_uuid is None:
+        raise LaunchError("External work origin project has no stable UUID.")
+    origin_uuid = origin_context.project_uuid
+    task_uuid = _origin_task_uuid(task)
+    changes = _observed_changes(target_root, target, current, run.run_id)
+    identity = (
+        origin_uuid,
+        task_uuid,
+        run.run_id,
+        target.target_project_uuid,
+    )
+    record = find_external_work(target_root, identity)
+    if record is not None and any(
+        command.status == "pending" for command in record.commands
+    ):
+        raise LaunchError(
+            "External command intent remains pending; recover before finish."
+        )
+    if not changes:
+        if (
+            record is not None
+            and not record.changes
+            and not record.commands
+            and not record.validations
+        ):
+            return replace(target, external_work_id=None), False
+        return target, False
+    if target.source != "explicit":
+        return target, True
+    if record is None:
+        record, _created = _record_for_target(
+            target_root,
+            origin_context,
+            task,
+            run,
+            target.target_project_uuid,
+        )
+    baseline_summary = _snapshot_summary(
+        WorkspaceContentSnapshot.from_dict(target.snapshot)
+    )
+    if record.baseline_ref is None:
+        baseline_artifact = write_external_work_artifact(
+            target_root,
+            record.external_work_id,
+            f"baseline-{run.run_id}",
+            baseline_summary,
+        )
+        baseline_ref = baseline_artifact.ref
+    else:
+        baseline_ref = record.baseline_ref
+    final_summary = _snapshot_summary(current)
+    fingerprint = hashlib.sha256(final_summary.encode()).hexdigest()[:16]
+    final_artifact = write_external_work_artifact(
+        target_root,
+        record.external_work_id,
+        f"final-{fingerprint}",
+        final_summary,
+    )
+    merged = {item.evidence_id: item for item in record.changes}
+    merged.update({item.evidence_id: item for item in changes})
+    updated = replace(
+        record,
+        updated_at=utc_now_iso(),
+        summary=f"Observed {len(merged)} changed target paths.",
+        changes=tuple(sorted(merged.values(), key=lambda item: item.evidence_id)),
+        baseline_ref=baseline_ref,
+        final_snapshot_ref=final_artifact.ref,
+    )
+    save_external_work(target_root, updated)
+    return replace(target, external_work_id=record.external_work_id), False
+
+
+def _save_target_finalization_state(
+    origin_root: Path,
+    manifest: ExternalWorkRunManifest,
+    project_uuid: str,
+    *,
+    state: ExternalWorkFinalizationState,
+    error: str | None,
+) -> ExternalWorkRunManifest:
+    targets = tuple(
+        replace(
+            target,
+            finalization_state=state,
+            finalization_error=error,
+        )
+        if target.target_project_uuid == project_uuid
+        else target
+        for target in manifest.targets
+    )
+    return save_external_work_run(
+        origin_root,
+        replace(manifest, updated_at=utc_now_iso(), targets=targets),
+    )
+
+
+def _reconcile_manifest_target(
+    origin_root: Path,
+    manifest: ExternalWorkRunManifest,
+    baseline: ExternalWorkTargetBaseline,
+    task: TaskRecord,
+    run: TaskRunRecord,
+    origin_context: TaskledgerProjectContext,
+    discovery: ExternalProjectDiscovery,
+) -> tuple[ExternalWorkRunManifest, str | None]:
+    project_uuid = baseline.target_project_uuid
+    candidate = resolve_external_project(
+        Path(baseline.target_locator), origin_root=origin_root
+    )
+    discovered = next(
+        (item for item in discovery.candidates if item.root == candidate.root),
+        candidate,
+    )
+    if candidate.project_uuid != project_uuid:
+        error = "target identity changed or target is unavailable"
+    elif discovery.truncated:
+        error = "bounded target discovery was truncated"
+    elif not discovered.eligible:
+        error = f"target is not eligible ({discovered.status})"
+    else:
+        error = None
+    if error is not None:
+        try:
+            manifest = _save_target_finalization_state(
+                origin_root, manifest, project_uuid, state="pending", error=error
+            )
+        except LaunchError as exc:
+            error = f"{error}; origin journal update failed: {exc}"
+        return (
+            manifest,
+            f"External target {project_uuid} is not finalized: {error}; retry finish.",
+        )
+    try:
+        updated, unresolved = _finalize_target(
+            candidate.root, baseline, task, run, origin_context
+        )
+        manifest = replace(
+            manifest,
+            targets=tuple(
+                updated if item.target_project_uuid == project_uuid else item
+                for item in manifest.targets
+            ),
+        )
+        error = "changes lack explicit touch attribution" if unresolved else None
+        manifest = _save_target_finalization_state(
+            origin_root,
+            manifest,
+            project_uuid,
+            state="pending" if unresolved else "acknowledged",
+            error=error,
+        )
+        if origin_context.project_uuid is None:
+            raise LaunchError("External work origin project has no stable UUID.")
+        if not unresolved and updated.external_work_id is None:
+            identity = (
+                origin_context.project_uuid,
+                _origin_task_uuid(task),
+                run.run_id,
+                project_uuid,
+            )
+            empty_record = find_external_work(candidate.root, identity)
+            if empty_record is not None:
+                delete_empty_external_work(
+                    candidate.root, empty_record.external_work_id
+                )
+        warning = (
+            f"External target {candidate.root} changed without explicit "
+            "touch attribution; changes were not recorded."
+            if unresolved
+            else None
+        )
+        return manifest, warning
+    except LaunchError as exc:
+        try:
+            manifest = _save_target_finalization_state(
+                origin_root,
+                manifest,
+                project_uuid,
+                state="pending",
+                error=str(exc),
+            )
+        except LaunchError as journal_error:
+            exc = LaunchError(f"{exc}; origin journal update failed: {journal_error}")
+        return (
+            manifest,
+            f"External target {candidate.root} reconciliation failed: {exc}",
+        )
+
+
+def reconcile_external_work_run(
+    workspace_root: Path, task: TaskRecord, run: TaskRunRecord
+) -> list[str]:
+    """Reconcile attributed target Git changes at implementation finish.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-execution
+    system-time
+    """
+    origin_context = load_project_context(workspace_root)
+    origin_root = origin_context.project_root
+    manifest = find_external_work_run(origin_root, run.run_id)
+    if git_root(origin_root) is None:
+        return (
+            []
+            if manifest is None
+            else ["External work finish scan requires the origin Git repository."]
+        )
+    warnings: list[str] = []
+    if manifest is not None:
+        manifest = save_external_work_run(
+            origin_root,
+            replace(
+                manifest,
+                updated_at=utc_now_iso(),
+                targets=tuple(
+                    replace(
+                        target,
+                        finalization_state="pending",
+                        finalization_error=None,
+                    )
+                    for target in manifest.targets
+                ),
+            ),
+        )
+        warnings.extend(recover_pending_external_work_commands(workspace_root, run))
+    encountered = tuple(
+        Path(target.target_locator) for target in (manifest.targets if manifest else ())
+    )
+    try:
+        discovery = discover_external_projects(
+            origin_root,
+            encountered_paths=encountered,
+        )
+    except LaunchError as exc:
+        return [f"External work finish scan failed: {exc}"]
+    if discovery.truncated:
+        warnings.append(
+            "External finish discovery was truncated; some targets may be unresolved."
+        )
+    baselines = {
+        target.target_project_uuid: target
+        for target in (manifest.targets if manifest else ())
+    }
+    if manifest is not None:
+        for baseline in manifest.targets:
+            manifest, target_warning = _reconcile_manifest_target(
+                origin_root,
+                manifest,
+                baseline,
+                task,
+                run,
+                origin_context,
+                discovery,
+            )
+            if target_warning is not None:
+                warnings.append(target_warning)
+    for candidate in discovery.candidates:
+        if candidate.root == origin_root:
+            continue
+        if candidate.project_uuid is not None and candidate.project_uuid in baselines:
+            continue
+        status = run_git(
+            candidate.root,
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            check=False,
+        )
+        if status.returncode == 0 and status.stdout.strip():
+            warnings.append(
+                f"External target {candidate.root} has changes but no "
+                "implementation baseline; "
+                f"attribution is unresolved ({candidate.status})."
+            )
+    return warnings

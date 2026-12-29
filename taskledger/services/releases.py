@@ -79,6 +79,9 @@ def tag_release(
         task_count=task_count if previous is not None else None,
         previous_version=previous.version if previous is not None else None,
     )
+    from taskledger.services.work_history import release_work_projection
+
+    work_projection = release_work_projection(workspace_root, release)
     save_release(workspace_root, release)
     event_id = _append_release_event(
         workspace_root,
@@ -97,6 +100,7 @@ def tag_release(
         "release": release.to_dict(),
         "boundary_task": _task_summary(boundary_task),
         "events": [event_id] if event_id is not None else [],
+        "work_projection": work_projection,
     }
 
 
@@ -119,10 +123,14 @@ def show_release(workspace_root: Path, version: str) -> dict[str, object]:
     boundary_task = resolve_task(
         workspace_root, release.boundary_task_uuid or release.boundary_task_id
     )
+    from taskledger.services.work_history import release_work_projection
+
+    work_projection = release_work_projection(workspace_root, release)
     return {
         "kind": "release",
         "release": release.to_dict(),
         "boundary_task": _task_summary(boundary_task),
+        "work_projection": work_projection,
     }
 
 

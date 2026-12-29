@@ -34,25 +34,17 @@ from taskledger.cli_common import (
     render_json,
     resolve_task_target,
 )
+from taskledger.cli_task_outputs import (
+    _export_command,
+    _register_task_output_commands,
+    _report_command,
+)
 from taskledger.errors import LaunchError
 from taskledger.services.actors import resolve_actor
 from taskledger.services.agent_transcripts import (
     render_task_transcript as _render_task_transcript,
 )
 from taskledger.services.change_tracking import list_events as _list_events
-from taskledger.services.task_export import (
-    TaskMarkdownExportOptions,
-)
-from taskledger.services.task_export import (
-    export_task_markdown as _export_task_markdown,
-)
-from taskledger.services.task_reports import (
-    ReportPreset,
-    TaskReportOptions,
-)
-from taskledger.services.task_reports import (
-    render_task_report as _render_task_report,
-)
 
 
 def create_command(
@@ -1066,19 +1058,14 @@ def report_command(
         typer.Option("--without", help="Remove a section. Repeatable."),
     ] = None,
     events_limit: Annotated[int, typer.Option("--events-limit")] = 50,
-    command_log_limit: Annotated[
-        int,
-        typer.Option("--command-log-limit"),
-    ] = 100,
+    command_log_limit: Annotated[int, typer.Option("--command-log-limit")] = 100,
     include_command_output: Annotated[
         bool,
         typer.Option("--include-command-output/--no-include-command-output"),
     ] = False,
     include_empty: Annotated[
         bool,
-        typer.Option(
-            "--include-empty/--no-include-empty",
-        ),
+        typer.Option("--include-empty/--no-include-empty"),
     ] = True,
 ) -> None:
     """Render a task report and optionally write it to a file.
@@ -1088,49 +1075,21 @@ def report_command(
     filesystem-write
     process-io
     """
-    state = cli_state_from_context(ctx)
-    try:
-        target = resolve_task_target(
-            state.cwd,
-            arg_ref=task_arg,
-            option_ref=task_ref,
-            command="task report",
-        )
-        task = target.task
-        payload = _render_task_report(
-            state.cwd,
-            task.id,
-            options=TaskReportOptions(
-                sections=tuple(section or ()),
-                include_sections=tuple(include or ()),
-                exclude_sections=tuple(without or ()),
-                events_limit=events_limit,
-                command_log_limit=command_log_limit,
-                include_command_output=include_command_output,
-                include_empty=include_empty,
-                preset=cast(ReportPreset, preset),
-            ),
-            format_name=format_name,
-        )
-        content = payload.get("content")
-        if output is not None:
-            if not isinstance(content, str):
-                raise LaunchError("Task report content was not rendered as text.")
-            from taskledger.cli_common import write_text_output
-
-            written = write_text_output(output, content)
-            payload = dict(payload)
-            payload["output_path"] = str(written)
-            human = f"wrote task report {task.id} to {written}"
-        else:
-            if isinstance(content, str) and format_name == "markdown":
-                human = content
-            else:
-                human = None
-    except LaunchError as exc:
-        emit_error(ctx, exc)
-        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    emit_payload(ctx, payload, human=human)
+    _report_command(
+        ctx,
+        task_arg=task_arg,
+        task_ref=task_ref,
+        output=output,
+        format_name=format_name,
+        preset=preset,
+        section=section,
+        include=include,
+        without=without,
+        events_limit=events_limit,
+        command_log_limit=command_log_limit,
+        include_command_output=include_command_output,
+        include_empty=include_empty,
+    )
 
 
 def export_command(
@@ -1145,8 +1104,7 @@ def export_command(
     source_file: Annotated[
         list[str] | None,
         typer.Option(
-            "--source-file",
-            help="Extra workspace source file to include. Repeatable.",
+            "--source-file", help="Extra workspace source file to include. Repeatable."
         ),
     ] = None,
     include_command_output: Annotated[
@@ -1169,48 +1127,23 @@ def export_command(
     filesystem-write
     process-io
     """
-    state = cli_state_from_context(ctx)
-    try:
-        target = resolve_task_target(
-            state.cwd,
-            arg_ref=task_arg,
-            option_ref=task_ref,
-            command="task export",
-        )
-        payload = _export_task_markdown(
-            state.cwd,
-            target.task.id,
-            options=TaskMarkdownExportOptions(
-                include_source_files=include_source_files,
-                extra_source_files=tuple(source_file or ()),
-                include_command_output=include_command_output,
-                command_log_limit=command_log_limit,
-                events_limit=events_limit,
-                max_source_file_bytes=max_source_file_bytes,
-                max_total_source_bytes=max_total_source_bytes,
-            ),
-        )
-        content = payload.get("content")
-        if not isinstance(content, str):
-            raise LaunchError("Task export content was not rendered as text.")
-        if output is not None:
-            from taskledger.cli_common import write_text_output
-
-            written = write_text_output(output, content)
-            payload = dict(payload)
-            payload.pop("content", None)
-            payload["output_path"] = str(written)
-            human = f"wrote task export {target.task.id} to {written}"
-        else:
-            human = content
-    except LaunchError as exc:
-        emit_error(ctx, exc)
-        raise typer.Exit(code=launch_error_exit_code(exc)) from exc
-    emit_payload(ctx, payload, human=human)
+    _export_command(
+        ctx,
+        task_arg=task_arg,
+        task_ref=task_ref,
+        output=output,
+        include_source_files=include_source_files,
+        source_file=source_file,
+        include_command_output=include_command_output,
+        command_log_limit=command_log_limit,
+        events_limit=events_limit,
+        max_source_file_bytes=max_source_file_bytes,
+        max_total_source_bytes=max_total_source_bytes,
+    )
 
 
 def register_task_commands(app: typer.Typer) -> None:
-    """Register task lifecycle, reporting, and export commands.
+    """Register task lifecycle commands.
 
     Effects:
     process-state
@@ -1232,5 +1165,4 @@ def register_task_commands(app: typer.Typer) -> None:
     app.command("events")(events_command)
     app.command("dossier")(dossier_command)
     app.command("transcript")(transcript_command)
-    app.command("report")(report_command)
-    app.command("export")(export_command)
+    _register_task_output_commands(app)

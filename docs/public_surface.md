@@ -47,6 +47,7 @@ the normal planning/approval path for agents.
 **Human-oriented entries** — interactive inspection and reporting:
 
 - `status`, `view`, `monitor`, `tree`
+- `history`
 
 **Repair and migration groups** — exceptional recovery:
 
@@ -60,6 +61,9 @@ state.
 old browser/TUI surfaces with a dependency-free snapshot view that keeps using
 the same underlying taskledger read models.
 
+`history` is an offline, project-local read surface. It combines completed tasks
+with local ExternalWork records and works without an active task or origin access.
+ExternalWork is not a task and does not change task counts or selection.
 The supported implementation lifecycle includes `implement restart --summary "..."` when a task is in `failed_validation` and `implement resume --reason "..."` when an existing running implementation run has lost its lock.
 
 Small post-completion deltas use `task follow-up PARENT_REF TITLE` to create a
@@ -69,6 +73,9 @@ Release boundaries are tracked separately from task lifecycle state with
 `release tag`, `release list`, and `release show`. Taskledger does not
 manage changelog entries or [docs/changelog.md](changelog.md); use the separate `releaseledger`
 tool for changelog entries, changelog context, and [docs/changelog.md](changelog.md) builds.
+`release show` and `release tag` results include a `work_projection` with completed
+local work for the release interval. It omits incomplete ExternalWork and avoids
+counting the same record in successive release projections.
 
 `release *`, `sync git pull/push`, sync hooks,
 `ledger fork/switch/adopt`, `migrate *`, and `repair *` are not normal task work.
@@ -94,11 +101,14 @@ They are advanced, repair/migration, or human-oriented support surfaces.
 - `task show` summarizes current task state.
 - `context` renders agent continuation context.
 - `handoff create/show/claim/close` manages durable transfer between sessions or actors.
-- `task report` supports section control including `--include command-log`
+- `task report` supports section control, including `--section external-work`
+  for origin run manifests
 - `task export` writes a full single-file LLM/archive bundle.
 - `task transcript` renders a per-task command transcript in `markdown` or `json`
 
 `task dossier` and root `view` remain advanced read surfaces; prefer `context --for planner|implementer|validator` and `handoff show` for continuation.
+
+Handoffs include origin run target states and local ExternalWork summaries when available.
 
 ## todo subcommands
 
@@ -129,6 +139,7 @@ They are advanced, repair/migration, or human-oriented support surfaces.
 - `taskledger.api.locks`
 - `taskledger.api.handoff`
 - `taskledger.api.releases`
+- `taskledger.api.work_history`
 - `taskledger.api.repair`
 - `taskledger.api.storage`
 - `taskledger.api.sync`

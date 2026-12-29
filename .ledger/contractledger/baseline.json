@@ -39,6 +39,18 @@
       },
       "signature": null
     },
+    "taskledger/api/work_history.py:release_work_history": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/api/work_history.py:release_work_history",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
     "taskledger/cli.py:cli_main": {
       "behavior": {
         "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -613,6 +625,18 @@
       },
       "signature": null
     },
+    "taskledger/cli_history.py:register_history_commands": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/cli_history.py:register_history_commands",
+      "effects": {
+        "fingerprint": "66fee2084ad95417d7c0cb052e4e14c001b27534ef0e6977c66213654acb25ec",
+        "payload": ["process-state"]
+      },
+      "signature": null
+    },
     "taskledger/cli_implement.py:artifact_command": {
       "behavior": {
         "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -850,6 +874,23 @@
       "effects": {
         "fingerprint": "120f98a6597ab1e8847149c28baa0402465fe384397d2dd7aabdcf3cc795db24",
         "payload": ["filesystem-read", "process-io"]
+      },
+      "signature": null
+    },
+    "taskledger/cli_implement.py:touch_command": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/cli_implement.py:touch_command",
+      "effects": {
+        "fingerprint": "6b3cca76d2aca9977cf91654d2a67026050cee902b5a09184c06c3d7e10f5e90",
+        "payload": [
+          "filesystem-read",
+          "filesystem-write",
+          "process-io",
+          "system-time"
+        ]
       },
       "signature": null
     },
@@ -2253,6 +2294,42 @@
       },
       "signature": null
     },
+    "taskledger/cli_task_outputs.py:_export_command": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/cli_task_outputs.py:_export_command",
+      "effects": {
+        "fingerprint": "10528ddb5dc52574cbe1d3f70e39b13ceef8047dd7bb3bf285cbad8cbca563c0",
+        "payload": ["filesystem-read", "filesystem-write", "process-io"]
+      },
+      "signature": null
+    },
+    "taskledger/cli_task_outputs.py:_register_task_output_commands": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/cli_task_outputs.py:_register_task_output_commands",
+      "effects": {
+        "fingerprint": "66fee2084ad95417d7c0cb052e4e14c001b27534ef0e6977c66213654acb25ec",
+        "payload": ["process-state"]
+      },
+      "signature": null
+    },
+    "taskledger/cli_task_outputs.py:_report_command": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/cli_task_outputs.py:_report_command",
+      "effects": {
+        "fingerprint": "10528ddb5dc52574cbe1d3f70e39b13ceef8047dd7bb3bf285cbad8cbca563c0",
+        "payload": ["filesystem-read", "filesystem-write", "process-io"]
+      },
+      "signature": null
+    },
     "taskledger/cli_todo.py:register_todo_commands": {
       "behavior": {
         "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -2798,6 +2875,282 @@
         ]
       },
       "definition": "taskledger/domain/event.py:TaskEvent.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkChange": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkChange",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkChange.from_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkChange.from_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkChange.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkChange.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkCommand": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkCommand",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkCommand.from_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkCommand.from_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkCommand.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkCommand.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkOrigin": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkOrigin",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkOrigin.from_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkOrigin.from_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkOrigin.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkOrigin.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRecord": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRecord",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRecord.from_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRecord.from_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRecord.identity_key": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRecord.identity_key",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRecord.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRecord.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRecord.validation_outcome": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRecord.validation_outcome",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRunManifest": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRunManifest",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRunManifest.from_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRunManifest.from_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkRunManifest.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkRunManifest.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkTargetBaseline": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkTargetBaseline",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkTargetBaseline.from_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkTargetBaseline.from_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkTargetBaseline.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkTargetBaseline.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkValidation": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkValidation",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkValidation.from_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkValidation.from_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/domain/external_work.py:ExternalWorkValidation.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/domain/external_work.py:ExternalWorkValidation.to_dict",
       "effects": {
         "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
         "payload": ["pure"]
@@ -6430,6 +6783,18 @@
       },
       "signature": null
     },
+    "taskledger/services/doctor_checks/external_work.py:external_work_integrity_diagnostics": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/doctor_checks/external_work.py:external_work_integrity_diagnostics",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
     "taskledger/services/doctor_checks/index_inspection.py:inspect_indexes": {
       "behavior": {
         "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -6568,6 +6933,240 @@
       "effects": {
         "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
         "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_discovery.py:ExternalProjectCandidate": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_discovery.py:ExternalProjectCandidate",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_discovery.py:ExternalProjectCandidate.eligible": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_discovery.py:ExternalProjectCandidate.eligible",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_discovery.py:ExternalProjectCandidate.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_discovery.py:ExternalProjectCandidate.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_discovery.py:ExternalProjectDiscovery": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_discovery.py:ExternalProjectDiscovery",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_discovery.py:ExternalProjectDiscovery.to_dict": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_discovery.py:ExternalProjectDiscovery.to_dict",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_discovery.py:discover_external_projects": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_discovery.py:discover_external_projects",
+      "effects": {
+        "fingerprint": "7329d56efec0520e2e1528351c65dddae0c2bdc0ddfcbe81412ffeab04c87710",
+        "payload": ["filesystem-read", "process-execution", "system-time"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_discovery.py:resolve_external_project": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_discovery.py:resolve_external_project",
+      "effects": {
+        "fingerprint": "eb1701d3ffce2684bfc60f596f86c29949eaa8e1dfe1a29bb30db43a0e0e3267",
+        "payload": ["filesystem-read", "process-execution"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:cancel_external_work_run": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:cancel_external_work_run",
+      "effects": {
+        "fingerprint": "5837714e1a6eecf5560174e161971345e793b565d2a345c02e0458f3570eb361",
+        "payload": [
+          "filesystem-read",
+          "filesystem-write",
+          "process-execution",
+          "system-time"
+        ]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:capture_external_work_baselines": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:capture_external_work_baselines",
+      "effects": {
+        "fingerprint": "5837714e1a6eecf5560174e161971345e793b565d2a345c02e0458f3570eb361",
+        "payload": [
+          "filesystem-read",
+          "filesystem-write",
+          "process-execution",
+          "system-time"
+        ]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:external_work_validation_issues": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:external_work_validation_issues",
+      "effects": {
+        "fingerprint": "eb1701d3ffce2684bfc60f596f86c29949eaa8e1dfe1a29bb30db43a0e0e3267",
+        "payload": ["filesystem-read", "process-execution"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:finish_external_work_records": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:finish_external_work_records",
+      "effects": {
+        "fingerprint": "5837714e1a6eecf5560174e161971345e793b565d2a345c02e0458f3570eb361",
+        "payload": [
+          "filesystem-read",
+          "filesystem-write",
+          "process-execution",
+          "system-time"
+        ]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:prepare_external_validation_record": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:prepare_external_validation_record",
+      "effects": {
+        "fingerprint": "5837714e1a6eecf5560174e161971345e793b565d2a345c02e0458f3570eb361",
+        "payload": [
+          "filesystem-read",
+          "filesystem-write",
+          "process-execution",
+          "system-time"
+        ]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:reconcile_external_work_run": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:reconcile_external_work_run",
+      "effects": {
+        "fingerprint": "5837714e1a6eecf5560174e161971345e793b565d2a345c02e0458f3570eb361",
+        "payload": [
+          "filesystem-read",
+          "filesystem-write",
+          "process-execution",
+          "system-time"
+        ]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:recover_pending_external_work_commands": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:recover_pending_external_work_commands",
+      "effects": {
+        "fingerprint": "a63f2eb68b638ed56cd838317057efd85805729d66d12feb8057a1b9c88875bf",
+        "payload": ["filesystem-read", "filesystem-write", "process-execution"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:redact_external_work_output": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:redact_external_work_output",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:resolve_external_command_target": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:resolve_external_command_target",
+      "effects": {
+        "fingerprint": "eb1701d3ffce2684bfc60f596f86c29949eaa8e1dfe1a29bb30db43a0e0e3267",
+        "payload": ["filesystem-read", "process-execution"]
+      },
+      "signature": null
+    },
+    "taskledger/services/external_work_tracking.py:touch_external_work": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/external_work_tracking.py:touch_external_work",
+      "effects": {
+        "fingerprint": "5837714e1a6eecf5560174e161971345e793b565d2a345c02e0458f3570eb361",
+        "payload": [
+          "filesystem-read",
+          "filesystem-write",
+          "process-execution",
+          "system-time"
+        ]
       },
       "signature": null
     },
@@ -10424,6 +11023,42 @@
       },
       "signature": null
     },
+    "taskledger/services/work_history.py:list_work_history": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/work_history.py:list_work_history",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/services/work_history.py:release_work_projection": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/work_history.py:release_work_projection",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/services/work_history.py:task_external_work_runs": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/work_history.py:task_external_work_runs",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
     "taskledger/services/worker_context.py:append_worker_contract": {
       "behavior": {
         "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -10930,6 +11565,18 @@
       "effects": {
         "fingerprint": "a63f2eb68b638ed56cd838317057efd85805729d66d12feb8057a1b9c88875bf",
         "payload": ["filesystem-read", "filesystem-write", "process-execution"]
+      },
+      "signature": null
+    },
+    "taskledger/services/workspace_snapshot.py:workspace_snapshot_fingerprint": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/services/workspace_snapshot.py:workspace_snapshot_fingerprint",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
       },
       "signature": null
     },
@@ -11543,6 +12190,210 @@
       "effects": {
         "fingerprint": "aec83df74b13b9e8cf454c956e9baaa9d70b5b22d435118928d3b6fe1040b46a",
         "payload": ["system-random"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:ExternalWorkArtifactWrite": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:ExternalWorkArtifactWrite",
+      "effects": {
+        "fingerprint": "8c85f23c9d90a839f41ae696b2a721431800fe9c706f3cc265eaaad6a4eb277d",
+        "payload": ["pure"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:_record_limit": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:_record_limit",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:append_external_work_command": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:append_external_work_command",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:append_external_work_validation": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:append_external_work_validation",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:delete_empty_external_work": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:delete_empty_external_work",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:external_work_root": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:external_work_root",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:find_external_work": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:find_external_work",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:find_external_work_run": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:find_external_work_run",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:get_or_create_external_work": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:get_or_create_external_work",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:list_external_work": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:list_external_work",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:list_external_work_runs": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:list_external_work_runs",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:load_external_work": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:load_external_work",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:read_external_work_artifact": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:read_external_work_artifact",
+      "effects": {
+        "fingerprint": "73455946548fc6294261f642c4ca31fc503c91f2d66050e584caa5036eedc618",
+        "payload": ["filesystem-read"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:restore_external_work_artifact": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:restore_external_work_artifact",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:save_external_work": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:save_external_work",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:save_external_work_run": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:save_external_work_run",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
+      },
+      "signature": null
+    },
+    "taskledger/storage/external_work.py:write_external_work_artifact": {
+      "behavior": {
+        "fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "payload": []
+      },
+      "definition": "taskledger/storage/external_work.py:write_external_work_artifact",
+      "effects": {
+        "fingerprint": "193b92f469697c6e576792f327aae60354d73a184ea7fbb0078830005b096948",
+        "payload": ["filesystem-read", "filesystem-write"]
       },
       "signature": null
     },

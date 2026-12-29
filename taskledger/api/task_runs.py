@@ -1,4 +1,5 @@
 from taskledger.services.change_tracking import add_change, scan_changes, show_task_run
+from taskledger.services.external_work_tracking import touch_external_work
 from taskledger.services.implementation_flow import (
     add_implementation_artifact,
     add_implementation_deviation,
@@ -41,6 +42,7 @@ __all__ = [
     "show_task_run",
     "start_implementation",
     "start_validation",
+    "touch_external_work",
     "validation_status",
     "waive_criterion",
 ]

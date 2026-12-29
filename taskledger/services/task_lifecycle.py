@@ -963,6 +963,16 @@ def cancel_task(
         )
 
     cancellation_reason = reason.strip() if reason and reason.strip() else "cancelled"
+    warnings: list[str] = []
+    if run is not None and run.run_type in {"implementation", "validation"}:
+        from taskledger.services.external_work_tracking import cancel_external_work_run
+
+        try:
+            warnings.extend(
+                cancel_external_work_run(workspace_root, task, run, cancellation_reason)
+            )
+        except LaunchError as exc:
+            warnings.append(f"External work cancellation recording failed: {exc}")
     if run is not None:
         now = utc_now_iso()
         save_run(
@@ -1016,7 +1026,7 @@ def cancel_task(
     return _lifecycle_payload(
         "task cancel",
         updated,
-        warnings=[],
+        warnings=warnings,
         changed=True,
     )
 

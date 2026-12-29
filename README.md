@@ -49,7 +49,7 @@ The broader command surface is organized as:
 
 **Operations and advanced overlays:**
 
-- `context`, `pipeline`, `next-action`, `can`, `actor`, `view`, `usage`, `monitor`, `storage`, `sync`, `maintenance`
+- `context`, `pipeline`, `next-action`, `can`, `actor`, `view`, `usage`, `monitor`, `history`, `storage`, `sync`, `maintenance`
 
 **Repair and inspection:**
 
@@ -97,6 +97,7 @@ If a validation run is still running after its lock expires, resume that same ru
 | Specific task summary      | `task show TASK_REF` or `task show --task TASK_REF` |
 | Project/ledger overview    | `status`, `tree`                                    |
 | Human monitor              | `monitor`                                           |
+| Offline project history    | `history`                                           |
 | Linked-file drift check    | `file status TASK_REF`                              |
 | Reviewable markdown report | `task report`                                       |
 | LLM/agent compiled export  | `task export`                                       |
@@ -390,6 +391,9 @@ release notes, changelog entries, or [docs/changelog.md](docs/changelog.md) upda
 and [docs/changelog.md](docs/changelog.md) builds. The ledgers stay isolated; load both skills when
 cross-ledger release notes are needed.
 
+`release show` includes a read-only `work_projection` of completed local work for
+its release interval. Incomplete ExternalWork is excluded, and each completed
+record appears in only one successive release projection.
 `taskledger next-action` is the preferred fresh-context entrypoint. It stays
 read-only and points at the next concrete question, todo, criterion, or repair
 step.
@@ -486,6 +490,9 @@ taskledger monitor --task task-0040
 as Termux. Agents should keep using `next-action`, `todo next`, and `--json`
 for routine automation; `monitor` is the human observation surface.
 
+`taskledger history` reads completed tasks and local ExternalWork records without
+requiring an active task or access to the origin project. ExternalWork is not
+included in task-only counts.
 File links can now capture a baseline snapshot and later report drift:
 
 ```bash

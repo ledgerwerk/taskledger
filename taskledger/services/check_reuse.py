@@ -8,10 +8,12 @@ from pathlib import Path
 
 from taskledger.domain.check import ImplementationCheckRecord
 from taskledger.domain.models import TaskRecord, TaskRunRecord
+from taskledger.errors import LaunchError
 from taskledger.services.workspace_snapshot import (
     SNAPSHOT_FORMAT,
     WorkspaceContentSnapshot,
     capture_workspace_content_snapshot,
+    workspace_snapshot_fingerprint,
 )
 from taskledger.storage.task_store import list_checks, resolve_run
 
@@ -205,6 +207,75 @@ def evaluate_implementation_check_reuse(
             ),
             snapshot_match=True,
         )
+
+    if check.external_target_project_uuid is not None:
+        if check.external_target_snapshot_fingerprint is None:
+            return _evaluation(
+                check,
+                reason_code="external_target_snapshot_missing",
+                message=(
+                    "External implementation check has no target snapshot fingerprint."
+                ),
+                snapshot_match=True,
+            )
+        from taskledger.services.external_work_tracking import (
+            resolve_external_command_target,
+        )
+        from taskledger.storage.external_work import find_external_work_run
+        from taskledger.storage.project_context import load_project_context
+
+        manifest = find_external_work_run(workspace_root, implementation_run_id)
+        baseline = next(
+            (
+                target
+                for target in (manifest.targets if manifest is not None else ())
+                if target.target_project_uuid == check.external_target_project_uuid
+            ),
+            None,
+        )
+        if baseline is None:
+            return _evaluation(
+                check,
+                reason_code="external_target_baseline_missing",
+                message="External implementation check has no target baseline.",
+                snapshot_match=True,
+            )
+        origin_root = load_project_context(workspace_root).project_root
+        try:
+            candidate = resolve_external_command_target(
+                workspace_root, origin_root / baseline.target_locator
+            )
+        except LaunchError as exc:
+            return _evaluation(
+                check,
+                reason_code="external_target_unavailable",
+                message=f"External implementation check target is unavailable: {exc}",
+                snapshot_match=True,
+            )
+        if (
+            candidate is None
+            or candidate.project_uuid != check.external_target_project_uuid
+        ):
+            return _evaluation(
+                check,
+                reason_code="external_target_identity_changed",
+                message="External implementation check target identity changed.",
+                snapshot_match=True,
+            )
+        target_state = capture_workspace_content_snapshot(candidate.root)
+        if (
+            workspace_snapshot_fingerprint(target_state)
+            != check.external_target_snapshot_fingerprint
+        ):
+            return _evaluation(
+                check,
+                reason_code="external_target_snapshot_stale",
+                message=(
+                    "External target no longer matches "
+                    "the implementation check snapshot."
+                ),
+                snapshot_match=True,
+            )
 
     return _evaluation(
         check,

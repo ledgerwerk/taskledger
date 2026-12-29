@@ -950,27 +950,14 @@ def _inspect_project_phases(workspace_root: Path) -> dict[str, object]:
         diagnostics=diagnostics,
     )
 
-    from taskledger.services.doctor_checks.artifact_checks import (
-        find_oversized_artifacts,
+    _inspect_artifacts_and_external_work(
+        workspace_root,
+        ctx,
+        errors=errors,
+        warnings=warnings,
+        repair_hints=repair_hints,
+        diagnostics=diagnostics,
     )
-
-    try:
-        with _timing.stage("artifact_policy"):
-            for diagnostic in find_oversized_artifacts(
-                ctx.paths, max_bytes=ctx.artifact_limit_bytes
-            ):
-                diagnostics.append(diagnostic)
-                errors.append(str(diagnostic["message"]))
-    except Exception as exc:  # noqa: BLE001
-        errors.append(str(exc))
-        diagnostics.append(
-            {
-                "severity": "error",
-                "code": getattr(exc, "code", "ARTIFACT_SCAN_FAILED"),
-                "phase": "artifact_policy",
-                "message": str(exc),
-            }
-        )
     _inspect_lock_consistency(ctx, errors=errors, expired_locks=expired_locks)
     try:
         with _timing.stage("migration_state"):
@@ -1070,6 +1057,54 @@ def _inspect_project_phases(workspace_root: Path) -> dict[str, object]:
         "schema_health": schema_health,
         "diagnostics": diagnostics,
     }
+
+
+def _inspect_artifacts_and_external_work(
+    workspace_root: Path,
+    ctx: DoctorScanContext,
+    errors: list[str],
+    warnings: list[str],
+    repair_hints: list[str],
+    diagnostics: list[dict[str, object]],
+) -> None:
+    from taskledger.services.doctor_checks.artifact_checks import (
+        find_oversized_artifacts,
+    )
+
+    try:
+        with _timing.stage("artifact_policy"):
+            for diagnostic in find_oversized_artifacts(
+                ctx.paths, max_bytes=ctx.artifact_limit_bytes
+            ):
+                diagnostics.append(diagnostic)
+                errors.append(str(diagnostic["message"]))
+    except Exception as exc:  # noqa: BLE001
+        errors.append(str(exc))
+        diagnostics.append(
+            {
+                "severity": "error",
+                "code": getattr(exc, "code", "ARTIFACT_SCAN_FAILED"),
+                "phase": "artifact_policy",
+                "message": str(exc),
+            }
+        )
+
+    from taskledger.services.doctor_checks.external_work import (
+        external_work_integrity_diagnostics,
+    )
+
+    for diagnostic in external_work_integrity_diagnostics(workspace_root):
+        diagnostics.append(diagnostic)
+        message = str(diagnostic.get("message", "External work integrity issue."))
+        if diagnostic.get("severity") == "error":
+            errors.append(message)
+        else:
+            warnings.append(message)
+        if diagnostic.get("code") == "EXTERNAL_WORK_FINALIZATION_PENDING":
+            repair_hints.append(
+                "Resolve the target identity issue, then resume the implementation "
+                "run and retry finish."
+            )
 
 
 def inspect_project(workspace_root: Path) -> dict[str, object]:

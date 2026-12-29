@@ -43,6 +43,8 @@ class ImplementationCheckRecord:
     workspace_entry_count: int | None = None
     workspace_snapshot_format: str | None = None
     status: Literal["passed", "failed", "unknown"] = "unknown"
+    external_target_project_uuid: str | None = None
+    external_target_snapshot_fingerprint: str | None = None
     category: Literal[
         "test", "lint", "format", "typecheck", "build", "security", "other"
     ] = "other"
@@ -79,6 +81,16 @@ class ImplementationCheckRecord:
             "workspace_paths_hash": self.workspace_paths_hash,
             "workspace_entry_count": self.workspace_entry_count,
             "workspace_snapshot_format": self.workspace_snapshot_format,
+            **(
+                {
+                    "external_target_project_uuid": self.external_target_project_uuid,
+                    "external_target_snapshot_fingerprint": (
+                        self.external_target_snapshot_fingerprint
+                    ),
+                }
+                if self.external_target_project_uuid is not None
+                else {}
+            ),
             "status": self.status,
             "category": self.category,
             "summary": self.summary,
@@ -125,6 +137,12 @@ class ImplementationCheckRecord:
             workspace_entry_count=_optional_int(data.get("workspace_entry_count")),
             workspace_snapshot_format=_optional_string(
                 data.get("workspace_snapshot_format")
+            ),
+            external_target_project_uuid=_optional_string(
+                data.get("external_target_project_uuid")
+            ),
+            external_target_snapshot_fingerprint=_optional_string(
+                data.get("external_target_snapshot_fingerprint")
             ),
             exit_code=_optional_int(data.get("exit_code")),
             status=cast(Literal["passed", "failed", "unknown"], status),

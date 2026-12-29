@@ -79,6 +79,33 @@ def test_managed_environment_prefers_inherited_virtualenv(tmp_path):
     assert resolved.env["PYTHONHOME"] == "/global"
 
 
+def test_external_target_virtualenv_overrides_inherited_virtualenv(tmp_path):
+    inherited = tmp_path / "inherited"
+    inherited_scripts = _make_virtualenv(inherited, with_config=False)
+    target = tmp_path / "target"
+    target.mkdir()
+    target_scripts = _make_virtualenv(target / ".venv")
+    environment = {
+        "PATH": f"{inherited_scripts}:/usr/bin",
+        "VIRTUAL_ENV": str(inherited),
+        "PYTHONHOME": "/global",
+    }
+
+    resolved = build_managed_command_environment(
+        workspace_root=target,
+        command_cwd=target,
+        environ=environment,
+        prefer_workspace_virtualenv=True,
+    )
+
+    assert resolved.source == "command-cwd-.venv"
+    assert resolved.virtualenv == target / ".venv"
+    assert resolved.env["VIRTUAL_ENV"] == str(target / ".venv")
+    assert str(inherited_scripts) not in resolved.env["PATH"]
+    assert str(target_scripts) == resolved.env["PATH"].split(os.pathsep)[0]
+    assert "PYTHONHOME" not in resolved.env
+
+
 def test_managed_environment_prefers_command_cwd_over_workspace(tmp_path):
     nested = tmp_path / "nested"
     nested.mkdir()

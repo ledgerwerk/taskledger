@@ -18,6 +18,7 @@ from taskledger.api.task_runs import (
     scan_changes,
     show_task_run,
     start_implementation,
+    touch_external_work,
 )
 from taskledger.api.tasks import todo_status
 from taskledger.cli_common import (
@@ -98,6 +99,38 @@ def start_command(
         ctx,
         payload,
         human=f"started implementation {payload['run_id']}",
+    )
+
+
+def touch_command(
+    ctx: typer.Context,
+    path: Annotated[str, typer.Option("--path", help="Path to the target repository.")],
+    task_ref: TaskOption = None,
+) -> None:
+    """Capture target identity and baseline before the first external write.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    system-time
+    """
+    state = cli_state_from_context(ctx)
+    payload = invoke(
+        ctx,
+        lambda: touch_external_work(
+            state.cwd,
+            resolve_cli_task(state.cwd, task_ref).id,
+            Path(path),
+        ),
+    )
+    emit_payload(
+        ctx,
+        payload,
+        human=(
+            f"registered external work {payload['external_work_id']} "
+            f"for target {payload['target_project_uuid']}"
+        ),
     )
 
 
@@ -390,6 +423,12 @@ def scan_changes_command(
 
 def command_command(
     ctx: typer.Context,
+    cwd: Annotated[
+        Path | None,
+        typer.Option(
+            "--cwd", help="Command working directory, including an external project."
+        ),
+    ] = None,
     allow_failure: Annotated[bool, typer.Option("--allow-failure")] = False,
     todo_id: Annotated[str | None, typer.Option("--todo")] = None,
     task_ref: TaskOption = None,
@@ -410,7 +449,7 @@ def command_command(
             state.cwd,
             resolve_cli_task(state.cwd, task_ref).id,
             argv=argv,
-            command_cwd=state.managed_command_cwd,
+            command_cwd=cwd or state.managed_command_cwd,
             todo_id=todo_id,
         ),
     )
@@ -717,6 +756,7 @@ def register_implement_commands(app: typer.Typer) -> None:
         "ignore_unknown_options": True,
     }
     app.command("start")(start_command)
+    app.command("touch")(touch_command)
     app.command("restart")(restart_command)
     app.command(
         "resume",

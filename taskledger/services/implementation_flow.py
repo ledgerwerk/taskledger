@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shlex
 from dataclasses import replace
 from pathlib import Path
@@ -111,10 +112,15 @@ def _start_implementation_for_task(
         "implementation.started",
         {"run_id": run.run_id},
     )
+    from taskledger.services.external_work_tracking import (
+        capture_external_work_baselines,
+    )
+
+    warnings = capture_external_work_baselines(workspace_root, updated, run)
     return _lifecycle_payload(
         "implement start",
         replace(updated, status_stage=task.status_stage),
-        warnings=[],
+        warnings=warnings,
         changed=True,
         run=run,
         lock=_require_lock(workspace_root, updated.id),
@@ -314,6 +320,11 @@ def resume_implementation(
         payload["next_command"] = f"taskledger next-action --task {task.id}"
         return payload
     lock = resumed.lock
+    from taskledger.services.external_work_tracking import (
+        recover_pending_external_work_commands,
+    )
+
+    recovery_warnings = recover_pending_external_work_commands(workspace_root, run)
     updated = replace(
         task,
         latest_implementation_run=run.run_id,
@@ -334,7 +345,7 @@ def resume_implementation(
     return _lifecycle_payload(
         "implement resume",
         replace(updated, status_stage=task.status_stage),
-        warnings=[],
+        warnings=recovery_warnings,
         changed=True,
         run=run,
         lock=lock,
@@ -468,7 +479,7 @@ def run_implementation_command(
     command_cwd: Path | None = None,
     todo_id: str | None = None,
 ) -> dict[str, object]:
-    """Execute a managed command and record its output as implementation evidence.
+    """Execute a managed command and record origin and target evidence.
 
     Effects:
     filesystem-read
@@ -476,7 +487,26 @@ def run_implementation_command(
     process-execution
     system-time
     """
+    import time
+
+    from taskledger.domain.external_work import ExternalWorkCommand
+    from taskledger.ids import uuid7
     from taskledger.services.agent_logging import record_managed_shell_command
+    from taskledger.services.external_work_tracking import (
+        redact_external_work_output,
+        resolve_external_command_target,
+        touch_external_work,
+    )
+    from taskledger.services.workspace_snapshot import (
+        SNAPSHOT_FORMAT,
+        capture_workspace_content_snapshot,
+        workspace_snapshot_fingerprint,
+    )
+    from taskledger.storage.external_work import (
+        append_external_work_command,
+        write_external_work_artifact,
+    )
+    from taskledger.timeutils import utc_now_iso
 
     if not argv:
         raise _cli_error(
@@ -490,18 +520,69 @@ def run_implementation_command(
     )
 
     focused_todo = resolve_evidence_todo(workspace_root, task.id, todo_id)
-    execution_cwd = (command_cwd or workspace_root).expanduser().resolve()
-    completed = command_runner.run_managed_command(
-        argv,
-        cwd=execution_cwd,
-        workspace_root=workspace_root,
-    )
-    from taskledger.services.workspace_snapshot import (
-        SNAPSHOT_FORMAT,
-        capture_workspace_content_snapshot,
-    )
+    execution_cwd = Path(os.path.abspath((command_cwd or workspace_root).expanduser()))
+    external_target = resolve_external_command_target(workspace_root, execution_cwd)
+    external_work_id: str | None = None
+    execution_workspace_root = workspace_root
+    pending_external_command: ExternalWorkCommand | None = None
+    if external_target is not None:
+        touched = touch_external_work(workspace_root, task.id, external_target.root)
+        work_id = touched.get("external_work_id")
+        if not isinstance(work_id, str):
+            raise LaunchError("External work touch did not return a record identity.")
+        external_work_id = work_id
+        execution_workspace_root = external_target.root
+        target_initial_snapshot = capture_workspace_content_snapshot(
+            external_target.root
+        )
+        pending_external_command = ExternalWorkCommand(
+            evidence_id=f"impl-{uuid7()}",
+            timestamp=utc_now_iso(),
+            argv=argv,
+            cwd=execution_cwd.relative_to(external_target.root).as_posix(),
+            exit_code=None,
+            duration_ms=0,
+            snapshot_fingerprint=workspace_snapshot_fingerprint(
+                target_initial_snapshot
+            ),
+            actor=run.actor,
+            harness=run.harness,
+            status="pending",
+        )
+        append_external_work_command(
+            external_target.root, external_work_id, pending_external_command
+        )
 
+    started = time.monotonic()
+    try:
+        completed = command_runner.run_managed_command(
+            argv,
+            cwd=execution_cwd,
+            workspace_root=execution_workspace_root,
+            prefer_workspace_virtualenv=external_target is not None,
+        )
+    except BaseException:
+        if (
+            external_target is not None
+            and external_work_id is not None
+            and pending_external_command is not None
+        ):
+            try:
+                append_external_work_command(
+                    external_target.root,
+                    external_work_id,
+                    replace(pending_external_command, status="unknown"),
+                )
+            except LaunchError:
+                pass
+        raise
+    duration_ms = max(0, int((time.monotonic() - started) * 1000))
     command_snapshot = capture_workspace_content_snapshot(workspace_root)
+    target_snapshot = (
+        capture_workspace_content_snapshot(external_target.root)
+        if external_target is not None
+        else None
+    )
     record_managed_shell_command(
         workspace_root,
         task_id=task.id,
@@ -523,10 +604,12 @@ def run_implementation_command(
             output,
         )
     artifact_ref = artifact_result.ref if artifact_result is not None else None
-    from taskledger.services.check_tracking import (
-        add_check,
-        classify_check_command,
+    external_snapshot_fingerprint = (
+        workspace_snapshot_fingerprint(target_snapshot)
+        if target_snapshot is not None
+        else None
     )
+    from taskledger.services.check_tracking import add_check, classify_check_command
 
     check = add_check(
         workspace_root,
@@ -544,13 +627,50 @@ def run_implementation_command(
         workspace_paths_hash=command_snapshot.paths_hash,
         workspace_entry_count=command_snapshot.entry_count,
         workspace_snapshot_format=SNAPSHOT_FORMAT,
+        external_target_project_uuid=(
+            external_target.project_uuid if external_target is not None else None
+        ),
+        external_target_snapshot_fingerprint=external_snapshot_fingerprint,
         artifact_refs=((artifact_ref,) if artifact_ref else ()),
     )
+
+    external_artifact = None
+    if (
+        external_target is not None
+        and external_work_id is not None
+        and pending_external_command is not None
+        and target_snapshot is not None
+    ):
+        target_output = redact_external_work_output(
+            workspace_root,
+            external_target.root,
+            output,
+        )
+        artifact = write_external_work_artifact(
+            external_target.root,
+            external_work_id,
+            pending_external_command.evidence_id,
+            target_output,
+        )
+        external_artifact = artifact
+        command_evidence = replace(
+            pending_external_command,
+            exit_code=completed.returncode,
+            duration_ms=duration_ms,
+            snapshot_fingerprint=workspace_snapshot_fingerprint(target_snapshot),
+            artifact_ref=artifact.ref,
+            status="recorded",
+        )
+        append_external_work_command(
+            external_target.root,
+            external_work_id,
+            command_evidence,
+        )
     if focused_todo is not None:
         append_todo_evidence_ref(
             workspace_root, task.id, focused_todo.id, check_id=check.check_id
         )
-    return {
+    result: dict[str, object] = {
         "kind": "implementation_check",
         "task_id": check.task_id,
         "check": check.to_dict(),
@@ -571,6 +691,19 @@ def run_implementation_command(
         "stdout": completed.stdout,
         "stderr": completed.stderr,
     }
+    if external_target is not None and external_artifact is not None:
+        result.update(
+            {
+                "external_work_id": external_work_id,
+                "external_target_project_uuid": external_target.project_uuid,
+                "external_artifact_path": external_artifact.ref,
+                "external_artifact_truncated": external_artifact.truncated,
+                "external_artifact_original_bytes": external_artifact.original_bytes,
+                "external_artifact_stored_bytes": external_artifact.stored_bytes,
+                "external_artifact_limit_bytes": external_artifact.limit_bytes,
+            }
+        )
+    return result
 
 
 def finish_implementation(
@@ -596,7 +729,27 @@ def finish_implementation(
     )
     warnings = _implementation_finish_warnings(workspace_root, task.id, run.run_id)
     _require_todos_complete_for_implementation_finish(workspace_root, task)
+    from taskledger.services.external_work_tracking import reconcile_external_work_run
+    from taskledger.storage.external_work import find_external_work_run
 
+    warnings.extend(reconcile_external_work_run(workspace_root, task, run))
+    manifest = find_external_work_run(workspace_root, run.run_id)
+    pending_targets = [
+        {
+            "target_project_uuid": target.target_project_uuid,
+            "reason": target.finalization_error or "target finalization is pending",
+        }
+        for target in (manifest.targets if manifest is not None else ())
+        if target.finalization_state != "acknowledged"
+    ]
+    if pending_targets:
+        raise LaunchError(
+            "External work finalization is incomplete; "
+            "resolve targets and retry finish.",
+            code="EXTERNAL_WORK_FINALIZATION_PENDING",
+            details={"targets": pending_targets},
+            remediation=["Resume the implementation run and retry `implement finish`."],
+        )
     from taskledger.services.git_utils import capture_workspace_snapshot
     from taskledger.services.workspace_snapshot import (
         SNAPSHOT_FORMAT,

@@ -56,6 +56,10 @@ from taskledger.exchange_archive_helpers import (
     _taskledger_version,
     _validate_archive_members,
 )
+from taskledger.exchange_external_work import (
+    _export_external_work_payload,
+    _import_external_work_payload,
+)
 from taskledger.ids import TASK_ID_FORMAT, parse_uuid7, slugify_project_ref
 from taskledger.storage.agent_logs import (
     append_agent_command_log,
@@ -407,8 +411,19 @@ def _export_v2_payload(
     introductions = list_introductions(workspace_root)
     if selected_task_ids is not None:
         introductions = []
+    selected_task_uuids = (
+        {task.task_uuid for task in tasks if task.task_uuid is not None}
+        if selected_task_ids is not None
+        else None
+    )
+    external_work, external_work_runs, external_work_artifacts = (
+        _export_external_work_payload(workspace_root, selected_task_uuids)
+    )
     payload: dict[str, object] = {
         "tasks": [item.to_dict() for item in tasks],
+        "external_work": external_work,
+        "external_work_runs": external_work_runs,
+        "external_work_artifacts": external_work_artifacts,
         "active_task": (
             active_state.to_dict()
             if (active_state := load_active_task_state(workspace_root)) is not None
@@ -911,6 +926,7 @@ def _import_v2_payload(  # noqa: C901
         if not replace and log_record.log_id in existing_log_ids:
             continue
         append_agent_command_log(workspace_root, log_record)
+    _import_external_work_payload(raw_v2, workspace_root)
 
 
 def _import_releases(raw_v2: dict[str, object], workspace_root: Path) -> None:

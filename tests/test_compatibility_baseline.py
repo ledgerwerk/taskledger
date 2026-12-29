@@ -16,10 +16,12 @@ def test_v0_7_8_commands_are_partitioned_by_v0_8_disposition() -> None:
     new_paths = {
         "todo start",
         "repair change-runs",
+        "history",
+        "implement touch",
     }
     historical_paths = (set(COMMAND_METADATA) - new_paths) | set(COMMAND_DISPOSITIONS)
 
-    assert len(COMMAND_METADATA) == 188
+    assert len(COMMAND_METADATA) == 190
     assert len(historical_paths) == 197
     assert len({command.split()[0] for command in historical_paths}) == 46
     assert _digest(list(historical_paths)) == (
@@ -58,10 +60,10 @@ def test_v0_8_public_api_exports_are_frozen_after_removal() -> None:
     assert "tasks.start_todo" in exports
     exports.remove("tasks.start_todo")
 
-    assert len(api.__all__) == 14
-    assert len(exports) == 147
+    assert len(api.__all__) == 15
+    assert len(exports) == 150
     assert _digest(exports) == (
-        "d8be81f39b4cfea75aa87ffdf866eb2c62b0b2e675452611148630d82ef4775b"
+        "8f07c883c7b6846d038bf9647e1000bb7b2cb5961319b02e53d2a0fde8953643"
     )
 
 
@@ -81,6 +83,7 @@ def test_supported_api_manifest_and_service_wrapper_boundaries() -> None:
         "sync",
         "task_runs",
         "tasks",
+        "work_history",
     ]
     repair_api = importlib.import_module("taskledger.api.repair")
     assert repair_api.__all__ == [

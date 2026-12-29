@@ -28,10 +28,6 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
         "Handoff lifecycle and rendering share one service boundary; contracts "
         "document durability guarantees."
     ),
-    "taskledger.services.navigation": (
-        "Action selection and navigation output stay co-located; contracts "
-        "document the read-model boundary."
-    ),
     "taskledger.storage.task_repository": (
         "Canonical task-bundle persistence remains in one repository facade; "
         "contracts record collection guarantees."
@@ -40,13 +36,12 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
 
 # Exact current sizes are ratchets. Reduce each limit when the owning module shrinks.
 MODULE_LINE_BUDGETS: dict[str, int] = {
-    "taskledger.cli_repair": 1433,
-    "taskledger.exchange": 1461,
+    "taskledger.cli_repair": 1441,
+    "taskledger.exchange": 1480,
     "taskledger.services.allocation_recovery": 1496,
-    "taskledger.services.doctor_checks.project_inspection": 1354,
+    "taskledger.services.doctor_checks.project_inspection": 1434,
     "taskledger.services.repair": 1442,
-    "taskledger.services.handoff": 1212,
-    "taskledger.services.navigation": 1213,
+    "taskledger.services.handoff": 1277,
     "taskledger.storage.task_repository": 1437,
 }
 
@@ -109,6 +104,11 @@ DEFERRED_SCC_EDGE_RATIONALES: dict[str, dict[str, str]] = {
     },
     "storage.workspace_paths": {
         "storage.project_context": "Resolve current mount paths from project context."
+    },
+    "services.implementation_flow": {
+        "services.external_work_tracking": (
+            "Capture and reconcile external targets at origin lifecycle boundaries."
+        )
     },
 }
 

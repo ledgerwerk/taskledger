@@ -434,6 +434,61 @@ def _validation_resume_commands(
     return [_command("resume", label, command, primary=True)]
 
 
+def _plan_item_commands(
+    action: str, next_item: dict[str, object]
+) -> list[dict[str, object]] | None:
+    item_kind = next_item.get("kind")
+    if item_kind == "plan":
+        version = next_item.get("version")
+        if isinstance(version, int):
+            commands = [
+                _command(
+                    "inspect",
+                    "Review proposed plan",
+                    f"taskledger plan review --version {version}",
+                    primary=True,
+                )
+            ]
+            if action == "plan-approve":
+                commands.append(
+                    _command(
+                        "accept",
+                        "Accept plan after explicit user approval",
+                        (
+                            f"taskledger plan accept --version {version} --note "
+                            '"User approved in harness."'
+                        ),
+                    )
+                )
+                commands.extend(
+                    [
+                        _command(
+                            "export",
+                            "Export editable revision draft",
+                            (
+                                "taskledger plan export "
+                                f"--version {version} --file ./plan.revision.md"
+                            ),
+                        ),
+                        _command(
+                            "check",
+                            "Check revision draft",
+                            "taskledger plan check --file ./plan.revision.md",
+                        ),
+                        _command(
+                            "revise",
+                            "Propose revised plan",
+                            (
+                                "taskledger plan upsert --auto-revise "
+                                "--file ./plan.revision.md"
+                            ),
+                        ),
+                    ]
+                )
+            return commands
+    return None
+
+
 def _commands_for_next_item(  # noqa: C901
     action: str,
     next_item: dict[str, object] | None,
@@ -537,54 +592,9 @@ def _commands_for_next_item(  # noqa: C901
             ),
             _command("context", "Show validation status", "taskledger validate status"),
         ]
-    if item_kind == "plan":
-        version = next_item.get("version")
-        if isinstance(version, int):
-            commands = [
-                _command(
-                    "inspect",
-                    "Review proposed plan",
-                    f"taskledger plan review --version {version}",
-                    primary=True,
-                )
-            ]
-            if action == "plan-approve":
-                commands.append(
-                    _command(
-                        "accept",
-                        "Accept plan after explicit user approval",
-                        (
-                            f"taskledger plan accept --version {version} --note "
-                            '"User approved in harness."'
-                        ),
-                    )
-                )
-                commands.extend(
-                    [
-                        _command(
-                            "export",
-                            "Export editable revision draft",
-                            (
-                                "taskledger plan export "
-                                f"--version {version} --file ./plan.revision.md"
-                            ),
-                        ),
-                        _command(
-                            "check",
-                            "Check revision draft",
-                            "taskledger plan check --file ./plan.revision.md",
-                        ),
-                        _command(
-                            "revise",
-                            "Propose revised plan",
-                            (
-                                "taskledger plan upsert --auto-revise "
-                                "--file ./plan.revision.md"
-                            ),
-                        ),
-                    ]
-                )
-            return commands
+    plan_commands = _plan_item_commands(action, next_item)
+    if plan_commands is not None:
+        return plan_commands
     if item_kind == "task" and isinstance(item_id, str):
         if action in ("implement-resume", "expired-lock-resume"):
             return [
