@@ -16,7 +16,11 @@ test "$(python -c 'import taskledger; print(taskledger.__version__)')" = "${VERS
 test "$(python -c 'from importlib.metadata import version; print(version("taskledger"))')" = "${VERSION}"
 ```
 
-Use a Ledgercore version satisfying the declared dependency range (`>=0.6.1,<0.7.0`).
+Use Python 3.11+ and the dependency bounds declared in `pyproject.toml`: Ledgercore
+`>=0.6.2,<0.7.0`, Typer `>=0.19.2`, and Click `>=8.2.0`. Ledgercore 0.6.2
+is the first tested release providing `ledgercore.uuids`, used for UUIDv7 IDs. The CLI
+uses `Literal` and PEP 604 parameter annotations that require the Typer floor. The CLI
+contract suite uses Click's separate stderr capture, so Click 8.2.0 is its minimum.
 Confirm that the wheel contains `taskledger/py.typed` and required runtime package
 files. Run the full test, lint, type, Sphinx, Documentledger, and SpecMason gates
 before finalizing the release or publishing artifacts. Keep planned releases undated;

@@ -222,6 +222,8 @@ python -m pip install -e .
 python -m pip install -e ".[dev]"
 ```
 
+Taskledger v0.9 requires Python 3.11 or newer. Runtime minimums include `typer>=0.19.2`, `click>=8.2.0`, and `ledgercore>=0.6.2,<0.7.0`; see `pyproject.toml` for the complete dependency set. Before upgrading an existing project, read the [v0.9 upgrade guide](docs/upgrading.md).
+
 ## Behavior specifications
 
 The retained behavior corpus uses SpecMason for Gherkin identities, pytest mappings,
@@ -493,6 +495,8 @@ for routine automation; `monitor` is the human observation surface.
 `taskledger history` reads completed tasks and local ExternalWork records without
 requiring an active task or access to the origin project. ExternalWork is not
 included in task-only counts.
+
+For work in repositories B or C, the task and plan stay in origin A while each eligible destination keeps its own ExternalWork evidence. Bounded discovery considers nearby repositories and known Git worktrees, but only exact, initialized canonical projects are eligible; Taskledger never initializes a target. Before direct editor writes, run `taskledger --root /A implement touch --path /B` once per target. Managed commands can use `--cwd /B` to capture target-local command and validation evidence. See the [cross-repository usage guide](docs/usage.md#work-across-repositories) for boundaries, history, and recovery.
 File links can now capture a baseline snapshot and later report drift:
 
 ```bash
@@ -508,8 +512,7 @@ fresh-context transfer.
 
 ## Legacy storage layout
 
-See the [storage layout support matrix](docs/storage_support.md) for supported
-migration inputs and the policy for retiring them.
+See the [storage layout support matrix](docs/storage_support.md) for supported formats and migration ownership. The [v0.9 upgrade guide](docs/upgrading.md) covers Python and dependency requirements, the Ledgermigrate handoff, current-format recovery, and rollback limits.
 
 ### Legacy branch-scoped layout (migration only)
 

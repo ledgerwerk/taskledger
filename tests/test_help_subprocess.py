@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.support.cli import normalize_help_output
+
 ROOT = str(Path(__file__).resolve().parent.parent)
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -66,6 +68,12 @@ def test_help_is_not_agent_logged(tmp_path: Path) -> None:
     _run_help(tmp_path, "plan", "--help")
     agent_logs = tmp_path / ".taskledger" / "agent-logs"
     assert not agent_logs.exists(), f"agent-logs dir exists: {agent_logs}"
+
+
+def test_task_cancel_help_explains_target_selection(tmp_path: Path) -> None:
+    result = _run_help(tmp_path, "task", "cancel", "--help")
+    assert result.returncode == 0, f"stderr: {result.stderr}"
+    assert "TASK_REF, --task, or --active" in normalize_help_output(result.stdout)
 
 
 # specmason: req=REQ-0024 ac=AC-0308

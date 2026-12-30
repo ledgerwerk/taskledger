@@ -5,7 +5,9 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+from taskledger.api.locks import load_active_locks
 from taskledger.api.task_runs import start_implementation, touch_external_work
+from taskledger.api.tasks import resolve_active_task
 from taskledger.cli import app
 from taskledger.errors import LaunchError
 from taskledger.services.external_work_tracking import reconcile_external_work_run
@@ -162,3 +164,58 @@ def test_touch_rejects_uninitialized_target_without_initializing_it(
         raise AssertionError("uninitialized target touch unexpectedly succeeded")
 
     assert not (target / ".ledger").exists()
+
+
+def test_capture_preserves_destination_active_task_and_lock(tmp_path: Path) -> None:
+    origin = _git_project(tmp_path / "origin")
+    target = _git_project(tmp_path / "target")
+    init_workspace(target)
+    target_task_id = create_approved_task(
+        target, title="Independent task", slug="independent-task"
+    )
+    start_implementation(target, target_task_id)
+    target_task_before = resolve_active_task(target)
+    locks_before = tuple(load_active_locks(target))
+    assert locks_before
+
+    init_workspace(origin)
+    origin_task_id = create_approved_task(
+        origin, title="External work", slug="external-work"
+    )
+    start_implementation(origin, origin_task_id)
+
+    assert resolve_active_task(target) == target_task_before
+    assert tuple(load_active_locks(target)) == locks_before
+    assert list_external_work(target) == []
+
+
+def test_capture_excludes_preexisting_unrelated_target_changes(
+    tmp_path: Path,
+) -> None:
+    origin = _git_project(tmp_path / "origin")
+    target = _git_project(tmp_path / "target")
+    (target / "preexisting.py").write_text("value = 1\\n", encoding="utf-8")
+    init_workspace(origin)
+    task_id = create_approved_task(origin, title="External work", slug="external-work")
+    started = start_implementation(origin, task_id)
+
+    touch_external_work(origin, task_id, Path("../target"))
+    (target / "attributable.py").write_text("value = 2\\n", encoding="utf-8")
+    task = resolve_task(origin, task_id)
+    run = resolve_run(origin, task_id, str(started["run_id"]))
+    assert reconcile_external_work_run(origin, task, run) == []
+
+    record = list_external_work(target)[0]
+    assert [change.path for change in record.changes] == ["attributable.py"]
+
+
+def test_single_project_implementation_creates_no_external_work(
+    tmp_path: Path,
+) -> None:
+    origin = _git_project(tmp_path / "origin")
+    init_workspace(origin)
+    task_id = create_approved_task(origin, title="Local work", slug="local-work")
+    started = start_implementation(origin, task_id)
+
+    assert find_external_work_run(origin, str(started["run_id"])) is None
+    assert list_external_work(origin) == []

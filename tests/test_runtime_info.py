@@ -29,7 +29,7 @@ class TestRuntimeInfo:
         assert info.ledgercore_package_file is not None
         assert info.ledgercore_module_version == info.ledgercore_version
         assert info.ledgercore_distribution_version is not None
-        assert info.ledgercore_required == ">=0.6.1,<0.7.0"
+        assert info.ledgercore_required == ">=0.6.2,<0.7.0"
         assert info.ledgercore_version_mismatch is False
 
     def test_runtime_to_dict_has_expected_keys(self) -> None:

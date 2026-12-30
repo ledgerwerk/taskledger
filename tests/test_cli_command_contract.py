@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from taskledger.cli import app
 from tests.support.builders import init_workspace
-from tests.support.cli import make_runner
+from tests.support.cli import make_runner, normalize_help_output
 
 REMOVED_COMMANDS = {
     "task new",
@@ -334,8 +334,8 @@ def test_task_cancel_accepts_positional_task_ref_and_active_flag(
 def test_lifecycle_help_explains_recovery_stages() -> None:
     cancel_help = runner.invoke(app, ["task", "cancel", "--help"])
     assert cancel_help.exit_code == 0
-    assert "TASK_REF, --task, or --active" in cancel_help.stdout
-    assert "mutually exclusive" in cancel_help.stdout
+    assert "TASK_REF, --task, or --active" in normalize_help_output(cancel_help.stdout)
+    assert "mutually exclusive" in normalize_help_output(cancel_help.stdout)
 
     uncancel_help = runner.invoke(app, ["task", "uncancel", "--help"])
     assert uncancel_help.exit_code == 0
@@ -359,6 +359,22 @@ def test_lifecycle_help_explains_recovery_stages() -> None:
     assert "required when the task is" in repair_help.stdout
     assert "cancelled" in repair_help.stdout
     assert "orphaned task run" in repair_help.stdout
+
+
+@pytest.mark.parametrize(
+    "help_text, expected",
+    [
+        ("\x1b[31mTASK_REF, --task, or --active\x1b[0m", True),
+        ("TASK_REF,\n--task, or --active", True),
+        ("Target the active task.", False),
+    ],
+)
+def test_cancel_help_target_guidance_normalizes_presentation(
+    help_text: str, expected: bool
+) -> None:
+    assert (
+        "TASK_REF, --task, or --active" in normalize_help_output(help_text)
+    ) is expected
 
 
 # specmason: req=REQ-0007 ac=AC-0084

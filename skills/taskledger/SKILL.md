@@ -295,6 +295,8 @@ The plan file should use version ids like `plan-v1`, `plan-v2` in references. Do
    - Before the first direct editor write in another repository, run `taskledger implement touch --path ../B` from the origin project. Keep the origin task and implementation run active, and repeat for each target before editing.
    - `implement touch` resolves the exact initialized Ledgercore project, captures its baseline, and idempotently creates a target-local ExternalWork record. It is not a workspace registration command.
    - If touch reports an uninitialized, incompatible, read-only, ambiguous, or truncated target, do not initialize it or silently continue under another ledger. Keep origin evidence and report the limitation.
+   - Implementation start performs bounded, read-only discovery across the origin, immediate siblings, nested repositories, known Git worktrees, and encountered targets. It never initializes projects or follows symlinks. Eligibility requires exact initialized canonical roots, unique identities, and writable data/runtime mounts; truncated or ambiguous discovery is not exhaustive.
+   - Do not create a separate ExternalWork record for each file or change. Touch each target once before direct editor writes; managed command wrappers create or reuse target-local records and capture command/validation evidence.
    - For managed commands in another repository, use `taskledger implement command --cwd ../B -- ...` or `taskledger validate command --cwd ../B -- ...`. Taskledger resolves the exact target and records target-local evidence before returning; do not rely on arbitrary shell `cd` text for attribution.
    - Failed external validation attempts remain in the target record. A target change after validation makes that evidence stale, so rerun the target validation before `validate finish`.
    - Make the code changes
@@ -391,6 +393,7 @@ project's local records. It does not resolve origin repositories or alter
 task-only counts. Use `task report TASK_REF --section external-work` for origin run
 projections. Handoff context also carries local ExternalWork records and target
 finalization state.
+Use `taskledger --root TARGET --json doctor` to diagnose invalid or missing local evidence and pending finalization. Do not replay a pending or unknown command automatically; inspect the target state and rerun validation when needed.
 `task dossier` and root `view` remain advanced read surfaces. Prefer `context --for planner|implementer|validator` and `handoff show` for agent protocols. Use `file status TASK_REF` when you need linked-file drift checks.
 
 ## Validation protocol

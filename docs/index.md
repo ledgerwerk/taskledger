@@ -9,6 +9,8 @@
 :maxdepth: 2
 
 usage
+upgrading
+storage_support
 full_task_cycle
 architecture
 architecture_taskledger_split

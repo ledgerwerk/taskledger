@@ -11,7 +11,7 @@ from typing import TypeAlias
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-LEDGERCORE_REQUIREMENT = ">=0.6.1,<0.7.0"
+LEDGERCORE_REQUIREMENT = ">=0.6.2,<0.7.0"
 _LEDGERCORE_SPECIFIER = SpecifierSet(LEDGERCORE_REQUIREMENT)
 
 

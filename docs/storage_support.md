@@ -1,24 +1,16 @@
 # Storage layout support
 
-Taskledger creates canonical Ledgercore registrations and layout-6 UUID task
-bundles. Older formats are accepted only in the roles listed below. A read or
-inspection never migrates storage or treats an index as authoritative.
+Taskledger v0.9 uses a canonical Ledgercore schema-3 manifest and Taskledger storage layout 7. Historical formats are detected, but Taskledger does not perform historical migration or recovery. A rebuildable index is never authoritative.
 
-| Source layout                                                                            | Read                            | Migrate                        | Create             | Retirement         |
-| ---------------------------------------------------------------------------------------- | ------------------------------- | ------------------------------ | ------------------ | ------------------ |
-| Canonical schema-3 manifest, layout-6 UUID bundles                                       | Normal operations               | Not needed for current layout  | Yes                | Not scheduled      |
-| Numeric layout-5 bundles in a canonical project                                          | Read-only access and inspection | Yes, reconcile before mutation | Test fixtures only | No cutoff approved |
-| Schema-2 Ledgercore manifest with existing Taskledger registration                       | Migration inspection            | Yes, to schema 3               | Test fixtures only | No cutoff approved |
-| Root `taskledger.toml` or `.taskledger.toml`, including external legacy storage pointers | Migration inspection only       | Yes                            | Test fixtures only | No cutoff approved |
-| Legacy `.taskledger/` records                                                            | Migration inspection only       | Yes                            | Test fixtures only | No cutoff approved |
+| Source layout | Taskledger behavior | Upgrade owner |
+| --- | --- | --- |
+| Canonical schema-3 manifest, layout 7 | Normal reads and writes | Taskledger |
+| Canonical layout 6, including v0.8.x projects | Reports `TASKLEDGER_MIGRATION_REQUIRED`; no historical mutation | Ledgermigrate |
+| Layout 5, older Ledgercore manifests, or legacy Taskledger roots | Detects and hands off; no local migration commands | Ledgermigrate |
+| Mixed or interrupted historical migration | Stop and preserve receipts, journals, and backups | Ledgermigrate recovery workflow |
 
-Mixed layout and interrupted migration state are recovery cases, not supported
-creation formats. Use the [backup-first recovery runbook](recovery_identity.md)
-when stored state is ambiguous. Do not copy storage manually to bypass migration.
+For an existing project, follow the [v0.9 upgrade guide](upgrading.md). Historical migration requires a reviewed Ledgermigrate plan. Do not copy task directories, create bindings by hand, or run removed `taskledger migrate` commands.
 
-A future major release may retire a source layout after an explicit product
-decision and a documented grace period. Publish the last supported release and
-migration path before removal. At that cutoff, remove only the reader, migrator,
-recovery branches, and success tests unique to the retired source. Keep a test
-that proves the unsupported-layout diagnostic directs operators to the last
-supported migration path.
+Current-format layout-7 corruption is a Taskledger repair case, not a historical migration. Run `taskledger doctor` and follow its specific repair guidance. The [identity recovery runbook](recovery_identity.md) covers backup-first recovery for identity and allocation corruption. Do not use Ledgermigrate to repair current-format records.
+
+No historical-layout retirement date is set here. Any future retirement requires a product decision, a documented supported path, and tests for the unsupported-layout diagnostic.

@@ -198,6 +198,38 @@ def test_external_work_concurrent_creation_keeps_one_mapping(tmp_path: Path) -> 
     assert len(list_external_work(root)) == 1
 
 
+def test_concurrent_distinct_origins_keep_both_external_records(
+    tmp_path: Path,
+) -> None:
+    root, target_uuid = _project(tmp_path)
+    first = _record(target_uuid)
+    second = replace(
+        _record(target_uuid),
+        origin=replace(
+            first.origin,
+            project_uuid=str(uuid7()),
+            task_uuid=str(uuid7()),
+            implementation_run="run-0002",
+        ),
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(
+            pool.map(
+                lambda proposed: get_or_create_external_work(root, proposed),
+                (first, second),
+            )
+        )
+
+    records = [record for record, _created in results]
+    assert len({record.identity_key for record in records}) == 2
+    assert {created for _record, created in results} == {True}
+    assert {record.external_work_id for record in list_external_work(root)} == {
+        first.external_work_id,
+        second.external_work_id,
+    }
+
+
 def test_external_work_artifact_is_local_and_portable(tmp_path: Path) -> None:
     root, target_uuid = _project(tmp_path)
     record, _created = get_or_create_external_work(root, _record(target_uuid))

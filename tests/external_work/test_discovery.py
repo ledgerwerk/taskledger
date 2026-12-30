@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from taskledger.services import external_work_discovery
 from taskledger.services.external_work_discovery import (
     ExternalProjectCandidate,
     ExternalProjectDiscovery,
@@ -169,3 +173,36 @@ def test_discovery_reports_bounded_scan_truncation(tmp_path: Path) -> None:
     assert [candidate.root.as_posix() for candidate in discovery.candidates] == sorted(
         candidate.root.as_posix() for candidate in discovery.candidates
     )
+
+
+def test_unregistered_project_is_not_implicitly_initialized(tmp_path: Path) -> None:
+    origin = _initialized_repo(tmp_path / "origin")
+    target = _initialized_repo(tmp_path / "target")
+    registration = target / ".ledger" / "ledger.toml"
+    registration.unlink()
+
+    candidate = resolve_external_project(Path("../target"), origin_root=origin)
+
+    assert candidate.status == "uninitialized"
+    assert "not registered at this repository root" in (candidate.reason or "")
+    assert not registration.exists()
+
+
+def test_read_only_destination_is_reported_without_writes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    origin = _initialized_repo(tmp_path / "origin")
+    target = _initialized_repo(tmp_path / "target")
+    original_access = external_work_discovery.os.access
+
+    def no_write_access(path: str | bytes | os.PathLike[str], mode: int) -> bool:
+        if mode == os.W_OK:
+            return False
+        return original_access(path, mode)
+
+    monkeypatch.setattr(external_work_discovery.os, "access", no_write_access)
+    candidate = resolve_external_project(Path("../target"), origin_root=origin)
+
+    assert candidate.status == "read_only"
+    assert "not writable" in (candidate.reason or "")
+    assert (target / ".ledger" / "ledger.toml").is_file()

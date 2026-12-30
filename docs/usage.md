@@ -90,6 +90,36 @@ taskledger doctor
 
 Historical source layouts are detected but never mutated by Taskledger. Use the
 Ledgermigrate handoff described above for migration and reviewed attribution.
+## Work across repositories
+
+Project A owns the task, plan, approval, implementation run, and validation lifecycle. Target projects B and C retain their own ExternalWork records, change evidence, command evidence, and validation attempts. ExternalWork is not converted into a Taskledger task.
+
+Implementation start performs bounded, read-only discovery of the origin repository, immediate siblings, nested repositories, known Git worktrees, and encountered targets. A target must resolve to the exact root of an initialized canonical Taskledger project with a unique project UUID and writable data and runtime mounts. Taskledger does not initialize targets or follow symlinks. Automatic discovery is not exhaustive and may be truncated. Unregistered, legacy, ambiguous, or read-only targets are not eligible.
+
+For direct editor writes in B, touch each target once before its first write:
+
+```bash
+taskledger --root /A implement touch --path /B
+```
+
+This captures a target baseline and creates or reuses its local record. Do not create a separate record for each file or change. Managed commands create or reuse target-local evidence automatically:
+
+```bash
+taskledger --root /A implement command --cwd /B -- pytest tests/ -q
+taskledger --root /A validate command --cwd /B -- pytest tests/ -q
+```
+
+`--root` keeps Taskledger state in A. `--cwd` selects only the child command directory. Validation commands record attempts but do not automatically mark acceptance criteria as passed.
+
+Inspect B's local work and integrity without opening A:
+
+```bash
+taskledger --root /B --json history
+taskledger --root /B --json doctor
+taskledger --root /A task report task-0001 --section external-work
+```
+
+History is local to B. Doctor reports malformed records, missing evidence, unknown command results, and pending finalization. The origin task report shows its external target manifests. Incomplete ExternalWork is excluded from release projections.
 Task-first workflow
 \-------------------
 
@@ -127,9 +157,8 @@ taskledger validate check --criterion ac-0001 --status pass --evidence "pytest t
 
 Taskledger always provides built-in planning guidance via `taskledger plan guidance`.
 Project-local advisory guidance can extend this with project-specific advice. Configure
-it in `.ledger/taskledger/config.toml` for canonical projects. Legacy
-`taskledger.toml` and `.taskledger.toml` files remain readable only during
-explicit migration.
+it in `.ledger/taskledger/config.toml` for canonical projects.
+Historical `taskledger.toml` and `.taskledger.toml` files are migration inputs for Ledgermigrate, not active configuration for Taskledger v0.9.
 
 Configure `[prompt_profiles.planning]` in that active config:
 
@@ -850,4 +879,4 @@ Taskledger uses a schema-3 `.ledger/ledger.toml` manifest and `.ledger/taskledge
 
 When moving a canonical checkout to another PC, copy or pull both the project and its sibling `../ledger` data store, then run `taskledger init` on that PC. Init preserves the project UUID and task numbering, creates missing runtime/log directories in the machine-local Ledgercore roots, and safely quarantines and rebuilds a non-empty unbound indexes cache.
 
-Canonical task bundles live under `<data-root>/ledgers/<ledger_ref>/tasks/<uuidv7>/`. UUIDv7 is the stable storage and relationship identity; `task-####` remains the derived CLI/display alias and is not a directory name. Existing layout-5 numeric bundles migrate deterministically and recoverably to layout 6 before the first mutation. Read-only commands do not migrate.
+Canonical task bundles live under `<data-root>/ledgers/<ledger_ref>/tasks/<uuidv7>/`. UUIDv7 is the stable storage and relationship identity; `task-####` remains the derived CLI/display alias and is not a directory name. Current canonical projects use storage layout 7. Taskledger detects historical layouts and hands them to Ledgermigrate; ordinary reads and writes do not migrate them in place.

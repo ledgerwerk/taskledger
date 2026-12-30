@@ -35,11 +35,11 @@ readme = "README.md"
 license = "Apache-2.0"
 keywords = ["cli", "durable-state", "project-state", "developer-tools", "workflows"]
 dependencies = [
-    "typer",
-    "click",
+    "typer>=0.19.2",  # Supports Literal and PEP 604 CLI parameters.
+    "click>=8.2.0",  # Adds the separate stderr capture used by the CLI contract tests.
     "PyYAML",
     "packaging>=23,<27",
-    "ledgercore>=0.6.1,<0.7.0",
+    "ledgercore>=0.6.2,<0.7.0",  # 0.6.2 provides ledgercore.uuids used for UUIDv7 IDs.
     "tomlkit>=0.13,<1",
     "filelock>=3.16,<4",
 
