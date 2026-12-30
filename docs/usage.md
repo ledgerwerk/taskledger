@@ -111,6 +111,15 @@ taskledger --root /A validate command --cwd /B -- pytest tests/ -q
 
 `--root` keeps Taskledger state in A. `--cwd` selects only the child command directory. Validation commands record attempts but do not automatically mark acceptance criteria as passed.
 
+For a known target that changed relative to the captured baseline without a prior touch, inspect the exact UUID and state first:
+
+```bash
+taskledger --root /A --json implement external list --task task-0001
+taskledger --root /A implement external resolve --task task-0001 --target TARGET_UUID --disposition not-in-scope --reason "This run did not perform work in the target."
+```
+
+Resolve only after verifying no run work or target evidence exists. Explicit targets and targets with any linked record or command/validation evidence cannot be excluded. Decisions are origin-only and fingerprint-bound. `--replace-stale` archives the prior decision before recording a reviewed new snapshot. A resolved target cannot receive implementation or validation evidence later in the same run.
+
 Inspect B's local work and integrity without opening A:
 
 ```bash

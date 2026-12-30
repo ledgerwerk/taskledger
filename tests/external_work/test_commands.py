@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Literal
 
 import pytest
 from typer.testing import CliRunner
@@ -21,14 +22,19 @@ from taskledger.api.task_runs import (
 )
 from taskledger.api.tasks import set_todo_done
 from taskledger.cli import app
+from taskledger.domain.external_work import ExternalWorkCommand, ExternalWorkValidation
 from taskledger.errors import LaunchError
-from taskledger.services import agent_logging
+from taskledger.services import agent_logging, external_work_tracking
 from taskledger.services.external_work_tracking import redact_external_work_output
 from taskledger.storage.external_work import (
+    append_external_work_command,
+    append_external_work_validation,
     list_external_work,
+    list_external_work_runs,
     read_external_work_artifact,
 )
 from taskledger.storage.init import init_canonical_project_state
+from taskledger.storage.task_store import resolve_run, resolve_task
 from tests.support.builders import create_approved_task, init_workspace
 
 
@@ -135,6 +141,141 @@ def test_managed_command_rejects_symlinked_external_target(tmp_path: Path) -> No
 
     assert error.value.code == "EXTERNAL_WORK_TARGET_NOT_ELIGIBLE"
     assert list_external_work(target) == []
+
+
+@pytest.mark.parametrize("command_status", ["pending", "unknown", "recorded"])
+def test_command_status_cannot_be_excluded_with_external_target(
+    tmp_path: Path, command_status: Literal["pending", "unknown", "recorded"]
+) -> None:
+    origin, target, task_id = _running_origin(tmp_path)
+    external_work_tracking.touch_external_work(origin, task_id, target)
+    manifest = list_external_work_runs(origin)[0]
+    target_uuid = manifest.targets[0].target_project_uuid
+    record = list_external_work(target)[0]
+    command = ExternalWorkCommand(
+        evidence_id=f"command-{command_status}",
+        timestamp="2026-12-30T12:00:00Z",
+        argv=("python", "-c", "pass"),
+        cwd=".",
+        exit_code=0 if command_status == "recorded" else None,
+        duration_ms=1,
+        snapshot_fingerprint="sha256:" + "0" * 64,
+        status=command_status,
+    )
+    before = append_external_work_command(target, record.external_work_id, command)
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Unrelated work.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_RESOLUTION_UNSAFE"
+    assert list_external_work(target) == [before]
+    assert list_external_work_runs(origin)[0].targets[0].resolution is None
+
+
+@pytest.mark.parametrize("validation_result", ["passed", "failed"])
+def test_validation_attempt_cannot_be_excluded_with_external_target(
+    tmp_path: Path, validation_result: Literal["passed", "failed"]
+) -> None:
+    origin, target, task_id = _running_origin(tmp_path)
+    external_work_tracking.touch_external_work(origin, task_id, target)
+    manifest = list_external_work_runs(origin)[0]
+    target_uuid = manifest.targets[0].target_project_uuid
+    record = list_external_work(target)[0]
+    validation = ExternalWorkValidation(
+        evidence_id=f"validation-{validation_result}",
+        timestamp="2026-12-30T12:00:00Z",
+        argv=("pytest", "-q"),
+        cwd=".",
+        result=validation_result,
+        origin_validation_run="run-0001",
+        snapshot_fingerprint="sha256:" + "0" * 64,
+    )
+    before = append_external_work_validation(
+        target, record.external_work_id, validation
+    )
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Unrelated work.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_RESOLUTION_UNSAFE"
+    assert list_external_work(target) == [before]
+    assert list_external_work_runs(origin)[0].targets[0].resolution is None
+
+
+def test_resolved_target_rejects_later_implementation_and_validation_evidence(
+    tmp_path: Path,
+) -> None:
+    origin, target, task_id = _running_origin(tmp_path)
+    manifests = list_external_work_runs(origin)
+    assert len(manifests) == 1
+    manifest = manifests[0]
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    changed = target / "unrelated.py"
+    changed.write_text("value = 1\n", encoding="utf-8")
+    external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        target_uuid,
+        disposition="not-in-scope",
+        reason="This run did not perform work in the target.",
+    )
+
+    with pytest.raises(LaunchError) as implementation_error:
+        run_implementation_command(
+            origin,
+            task_id,
+            argv=(sys.executable, "-c", "raise SystemExit('must not run')"),
+            command_cwd=target,
+        )
+    assert implementation_error.value.code == "EXTERNAL_WORK_RESOLUTION_UNSAFE"
+    assert changed.read_text(encoding="utf-8") == "value = 1\n"
+
+    set_todo_done(
+        origin, task_id, "todo-0001", done=True, evidence="resolved target audited"
+    )
+    finish_implementation(origin, task_id, summary="Finished without target work.")
+    start_validation(origin, task_id)
+    (target / "later.py").write_text("later = True\n", encoding="utf-8")
+    status_after_later_change = subprocess.check_output(
+        ["git", "-C", target.as_posix(), "status", "--porcelain"], text=True
+    )
+    with pytest.raises(LaunchError) as validation_error:
+        run_validation_command(
+            origin,
+            task_id,
+            argv=(sys.executable, "-c", "raise SystemExit('must not run')"),
+            command_cwd=target,
+        )
+    assert validation_error.value.code == "EXTERNAL_WORK_RESOLUTION_UNSAFE"
+    assert list_external_work(target) == []
+    assert (
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "status", "--porcelain"], text=True
+        )
+        == status_after_later_change
+    )
+    task = resolve_task(origin, task_id)
+    assert task.latest_implementation_run is not None
+    assert task.latest_validation_run is not None
+    implementation_run = resolve_run(origin, task_id, task.latest_implementation_run)
+    validation_run = resolve_run(origin, task_id, task.latest_validation_run)
+    issues = external_work_tracking.external_work_validation_issues(
+        origin, task, implementation_run, validation_run
+    )
+    assert any(issue["reason"] == "not_in_scope_resolution_stale" for issue in issues)
 
 
 def test_external_work_output_uses_origin_and_target_redactions(

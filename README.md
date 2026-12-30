@@ -497,6 +497,15 @@ requiring an active task or access to the origin project. ExternalWork is not
 included in task-only counts.
 
 For work in repositories B or C, the task and plan stay in origin A while each eligible destination keeps its own ExternalWork evidence. Bounded discovery considers nearby repositories and known Git worktrees, but only exact, initialized canonical projects are eligible; Taskledger never initializes a target. Before direct editor writes, run `taskledger --root /A implement touch --path /B` once per target. Managed commands can use `--cwd /B` to capture target-local command and validation evidence. See the [cross-repository usage guide](docs/usage.md#work-across-repositories) for boundaries, history, and recovery.
+
+
+Use `taskledger --root /A implement external list --task TASK` to inspect exact target UUIDs, baseline source, finalization state, identity eligibility, and prior decisions without changing the origin manifest. A discovered target whose content changed after the baseline can be resolved only after confirming that this run left no target-local work or evidence:
+
+```bash
+taskledger --root /A implement external resolve --task TASK --target TARGET_UUID --disposition not-in-scope --reason "This run did not perform work in the target."
+```
+
+This records the reason, actor, run, and snapshot fingerprints in A only. It never writes to the target. Explicitly touched targets, linked records, managed commands, validations, changes, or unverifiable identities cannot be excluded. A changed target must be touched before writes, not retroactively. A later snapshot change requires reviewed `--replace-stale`; prior decisions remain in history. A resolved target cannot receive implementation or validation evidence later in the same run.
 File links can now capture a baseline snapshot and later report drift:
 
 ```bash

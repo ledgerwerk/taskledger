@@ -10,7 +10,7 @@ from pathlib import Path
 from taskledger.api.task_runs import start_implementation
 from taskledger.services.external_work_discovery import discover_external_projects
 from taskledger.services.task_views import list_task_summaries
-from taskledger.storage.external_work import list_external_work
+from taskledger.storage.external_work import find_external_work_run, list_external_work
 from taskledger.storage.init import init_canonical_project_state
 from taskledger.storage.task_repository import list_plans
 from tests.support.builders import create_approved_task, init_workspace
@@ -166,3 +166,145 @@ def test_a_b_c_d_workflow_uses_target_local_records_and_offline_history(
     assert len(item["evidence_refs"]["changes"]) == 1
     assert not origin.exists()
     assert origin_offline.exists()
+
+
+def test_external_resolution_cli_lists_read_only_and_returns_machine_evidence(
+    tmp_path: Path,
+) -> None:
+    origin = _git_project(tmp_path / "origin")
+    target = _git_project(tmp_path / "target")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            target.as_posix(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    task_id = create_approved_task(
+        origin, title="Resolve one external target", slug="external-resolution"
+    )
+    run = start_implementation(origin, task_id)
+    run_id = str(run["run_id"])
+    manifest_before = find_external_work_run(origin, run_id)
+    assert manifest_before is not None
+    target_uuid = manifest_before.targets[0].target_project_uuid
+    list_payload = _cli_json(origin, "implement", "external", "list")
+    assert list_payload["targets"][0]["target_project_uuid"] == target_uuid
+    assert find_external_work_run(origin, run_id) == manifest_before
+
+    changed = target / "unrelated.py"
+    changed.write_text("value = 1\n", encoding="utf-8")
+    target_status = subprocess.check_output(
+        ["git", "-C", target.as_posix(), "status", "--porcelain"], text=True
+    )
+    target_head = subprocess.check_output(
+        ["git", "-C", target.as_posix(), "rev-parse", "HEAD"], text=True
+    )
+    target_registration = (target / ".ledger" / "ledger.toml").read_bytes()
+    resolved = _cli_json(
+        origin,
+        "implement",
+        "external",
+        "resolve",
+        "--task",
+        task_id,
+        "--target",
+        target_uuid,
+        "--disposition",
+        "not-in-scope",
+        "--reason",
+        "This run did not perform work in the target.",
+    )
+    assert resolved["changed"] is True
+    assert resolved["resolution"]["reason"] == (
+        "This run did not perform work in the target."
+    )
+    listed = _cli_json(origin, "implement", "external", "list")
+    assert listed["targets"][0]["finalization_state"] == "not-in-scope"
+    assert (
+        listed["targets"][0]["resolution"]["reason"] == resolved["resolution"]["reason"]
+    )
+    assert (
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "rev-parse", "HEAD"], text=True
+        )
+        == target_head
+    )
+    assert (
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "status", "--porcelain"], text=True
+        )
+        == target_status
+    )
+    assert (target / ".ledger" / "ledger.toml").read_bytes() == target_registration
+    assert list_external_work(target) == []
+
+    repository_root = Path(__file__).resolve().parents[2]
+    environment = os.environ.copy()
+    python_path = environment.get("PYTHONPATH")
+    environment["PYTHONPATH"] = os.pathsep.join(
+        item for item in (repository_root.as_posix(), python_path) if item
+    )
+    human = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "taskledger",
+            "--root",
+            origin.as_posix(),
+            "implement",
+            "external",
+            "list",
+            "--task",
+            task_id,
+        ],
+        cwd=repository_root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert human.returncode == 0, human.stdout + human.stderr
+    assert target_uuid in human.stdout
+    assert "This run did not perform work in the target." in human.stdout
+
+    invalid = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "taskledger",
+            "--root",
+            origin.as_posix(),
+            "--json",
+            "implement",
+            "external",
+            "resolve",
+            "--task",
+            task_id,
+            "--target",
+            target_uuid,
+            "--disposition",
+            "acknowledged",
+            "--reason",
+            "Unsupported disposition must fail.",
+        ],
+        cwd=repository_root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    error_payload = json.loads(invalid.stdout)
+    assert invalid.returncode != 0
+    assert error_payload["ok"] is False
+    assert error_payload["error"]["code"] == "EXTERNAL_WORK_RESOLUTION_UNSAFE"

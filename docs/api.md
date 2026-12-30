@@ -185,6 +185,9 @@ payload = plan_guidance(Path.cwd(), "task-0001")
 - `list_changes`
 
 `touch_external_work` resolves an exact initialized target and captures its baseline before direct editor writes. Implementation and validation command APIs can capture target-local records automatically when `command_cwd` points at an eligible external project. Target discovery is bounded and read-only; it does not initialize unregistered projects.
+
+
+The `taskledger implement external list` and `taskledger implement external resolve` commands manage origin-run target decisions. Resolution supports only `not-in-scope`, requires an exact target UUID and a reason, and records a snapshot-bound user decision in the origin manifest. It does not create destination work or modify target files. Explicit or evidence-bearing targets must use normal ExternalWork finalization, and implementation finish rechecks each resolution against current target identity, snapshot, and evidence.
 ### `taskledger.api.reviews`
 
 - `record_code_review`

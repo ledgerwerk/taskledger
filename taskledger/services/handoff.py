@@ -663,6 +663,19 @@ def _append_external_work(lines: list[str], payload: object) -> None:
             label = target.get("project_name") or target.get("target_project_uuid", "?")
             state = target.get("finalization_state", "unknown")
             lines.append(f"  - {label}: {state}")
+            resolution = target.get("resolution")
+            if isinstance(resolution, dict):
+                actor = resolution.get("actor")
+                actor_name = (
+                    actor.get("actor_name", "unknown")
+                    if isinstance(actor, dict)
+                    else "unknown"
+                )
+                lines.append(
+                    f"    resolution: {resolution.get('disposition', 'unknown')} "
+                    f"by {actor_name} at {resolution.get('resolved_at', 'unknown')}"
+                )
+                lines.append(f"    reason: {resolution.get('reason', 'unknown')}")
             error = target.get("finalization_error")
             if error:
                 lines.append(f"    unresolved: {error}")

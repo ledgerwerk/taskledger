@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal, cast
 from uuid import UUID
@@ -568,7 +570,141 @@ class ExternalWorkRecord:
 
 
 ExternalWorkBaselineSource = Literal["discovered", "explicit"]
-ExternalWorkFinalizationState = Literal["pending", "acknowledged"]
+ExternalWorkFinalizationState = Literal["pending", "acknowledged", "not-in-scope"]
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalWorkTargetResolution:
+    """Audited origin-only disposition for one external target snapshot.
+
+    Effects:
+    pure
+    """
+
+    target_project_uuid: str
+    project_name: str | None
+    origin_project_uuid: str
+    origin_task_uuid: str
+    origin_task_id: str
+    implementation_run: str
+    baseline_fingerprint: str
+    current_fingerprint: str
+    actor: ActorRef
+    resolved_at: str
+    reason: str
+    disposition: Literal["not-in-scope"] = "not-in-scope"
+    schema_version: int = 1
+
+    def __post_init__(self) -> None:
+
+        if self.schema_version != 1:
+            raise LaunchError("Unsupported external work resolution schema version.")
+        if self.disposition != "not-in-scope":
+            raise LaunchError(
+                f"Unsupported external work resolution disposition: "
+                f"{self.disposition!r}."
+            )
+        _canonical_uuid(self.target_project_uuid, "resolution target project")
+        _canonical_uuid(self.origin_project_uuid, "resolution origin project")
+        try:
+            parsed_task_uuid = parse_uuid7(self.origin_task_uuid)
+        except ValueError as exc:
+            raise LaunchError(
+                "Invalid origin task UUIDv7 in external work resolution."
+            ) from exc
+        if str(parsed_task_uuid) != self.origin_task_uuid:
+            raise LaunchError("Origin task UUIDv7 in resolution must be canonical.")
+        required = (
+            self.origin_task_id,
+            self.implementation_run,
+            self.baseline_fingerprint,
+            self.current_fingerprint,
+            self.resolved_at,
+        )
+        if any(not value or value != value.strip() for value in required):
+            raise LaunchError("External work resolution identity fields are required.")
+        if self.project_name is not None and (
+            not self.project_name.strip() or len(self.project_name) > 256
+        ):
+            raise LaunchError("External work resolution project name is invalid.")
+        if len(self.reason.strip()) == 0 or len(self.reason) > 2000:
+            raise LaunchError(
+                "External work resolution reason must contain 1 to 2000 characters."
+            )
+        if self.reason != self.reason.strip():
+            raise LaunchError("External work resolution reason must be trimmed.")
+        for fingerprint in (self.baseline_fingerprint, self.current_fingerprint):
+            if re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint) is None:
+                raise LaunchError(
+                    "Invalid workspace snapshot fingerprint in resolution."
+                )
+        try:
+            timestamp = datetime.fromisoformat(self.resolved_at)
+        except ValueError as exc:
+            raise LaunchError("Invalid external work resolution timestamp.") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() != UTC.utcoffset(
+            timestamp
+        ):
+            raise LaunchError("External work resolution timestamp must be UTC.")
+        if not isinstance(self.actor, ActorRef) or not self.actor.actor_name.strip():
+            raise LaunchError("External work resolution actor identity is required.")
+
+    def to_dict(self) -> dict[str, object]:
+        """Serialize the reviewed resolution without changing its identity.
+
+        Effects:
+        pure
+
+        post[]: __return__["schema_version"] == self.schema_version
+        post[]: __return__["disposition"] == self.disposition
+        """
+        return {
+            "schema_version": self.schema_version,
+            "disposition": self.disposition,
+            "target_project_uuid": self.target_project_uuid,
+            "project_name": self.project_name,
+            "origin_project_uuid": self.origin_project_uuid,
+            "origin_task_uuid": self.origin_task_uuid,
+            "origin_task_id": self.origin_task_id,
+            "implementation_run": self.implementation_run,
+            "baseline_fingerprint": self.baseline_fingerprint,
+            "current_fingerprint": self.current_fingerprint,
+            "actor": self.actor.to_dict(),
+            "resolved_at": self.resolved_at,
+            "reason": self.reason,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object]) -> ExternalWorkTargetResolution:
+        """Parse a persisted resolution and enforce its canonical disposition.
+
+        Effects:
+        pure
+
+        post[]: __return__.disposition == "not-in-scope"
+        post[]: __return__.target_project_uuid == data["target_project_uuid"]
+        """
+        disposition = _string_value(data, "disposition")
+        if disposition != "not-in-scope":
+            raise LaunchError(
+                f"Unsupported external work resolution disposition: {disposition!r}."
+            )
+        actor_data = _object(data.get("actor"), "external work resolution actor")
+        return cls(
+            schema_version=_int_value(data, "schema_version"),
+            disposition="not-in-scope",
+            target_project_uuid=_string_value(data, "target_project_uuid"),
+            project_name=_optional_string(data.get("project_name")),
+            origin_project_uuid=_string_value(data, "origin_project_uuid"),
+            origin_task_uuid=_string_value(data, "origin_task_uuid"),
+            origin_task_id=_string_value(data, "origin_task_id"),
+            implementation_run=_string_value(data, "implementation_run"),
+            baseline_fingerprint=_string_value(data, "baseline_fingerprint"),
+            current_fingerprint=_string_value(data, "current_fingerprint"),
+            actor=ActorRef.from_dict(actor_data),
+            resolved_at=_string_value(data, "resolved_at"),
+            reason=_string_value(data, "reason"),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -588,6 +724,9 @@ class ExternalWorkTargetBaseline:
     finalization_state: ExternalWorkFinalizationState = "pending"
     finalization_error: str | None = None
 
+    resolution: ExternalWorkTargetResolution | None = None
+    resolution_history: tuple[ExternalWorkTargetResolution, ...] = ()
+
     def __post_init__(self) -> None:
         _canonical_uuid(self.target_project_uuid, "target project")
         locator = self.target_locator
@@ -605,10 +744,29 @@ class ExternalWorkTargetBaseline:
             raise LaunchError(
                 f"Unsupported external work baseline source: {self.source!r}."
             )
-        if self.finalization_state not in {"pending", "acknowledged"}:
+        if self.finalization_state not in {"pending", "acknowledged", "not-in-scope"}:
             raise LaunchError(
                 f"Unsupported external work finalization state: "
                 f"{self.finalization_state!r}."
+            )
+        if (self.finalization_state == "not-in-scope") != (self.resolution is not None):
+            raise LaunchError(
+                "External work exclusion state and resolution evidence must be paired."
+            )
+        if self.resolution is not None and (
+            self.resolution.target_project_uuid != self.target_project_uuid
+            or self.resolution.project_name != self.project_name
+        ):
+            raise LaunchError(
+                "External work resolution target identity does not match baseline."
+            )
+        if any(
+            resolution.target_project_uuid != self.target_project_uuid
+            or resolution.project_name != self.project_name
+            for resolution in self.resolution_history
+        ):
+            raise LaunchError(
+                "External work resolution history target identity mismatch."
             )
         if self.snapshot.get("format") != "worktree-content:v1":
             raise LaunchError(
@@ -637,6 +795,10 @@ class ExternalWorkTargetBaseline:
             "external_work_id": self.external_work_id,
             "finalization_state": self.finalization_state,
             "finalization_error": self.finalization_error,
+            "resolution": self.resolution.to_dict() if self.resolution else None,
+            "resolution_history": [
+                resolution.to_dict() for resolution in self.resolution_history
+            ],
         }
 
     @classmethod
@@ -661,7 +823,38 @@ class ExternalWorkTargetBaseline:
                 _optional_string(data.get("finalization_state")) or "acknowledged",
             ),
             finalization_error=_optional_string(data.get("finalization_error")),
+            resolution=(
+                ExternalWorkTargetResolution.from_dict(
+                    _object(data.get("resolution"), "external work target resolution")
+                )
+                if data.get("resolution") is not None
+                else None
+            ),
+            resolution_history=tuple(
+                ExternalWorkTargetResolution.from_dict(item)
+                for item in _object_list(
+                    data.get("resolution_history"),
+                    "external work target resolution history",
+                )
+            ),
         )
+
+
+def external_work_target_is_finalized(target: ExternalWorkTargetBaseline) -> bool:
+    """Return whether the target has a validated terminal disposition.
+
+    Effects:
+    pure
+    """
+    return (
+        target.finalization_state == "acknowledged"
+        and target.finalization_error is None
+    ) or (
+        target.finalization_state == "not-in-scope"
+        and target.resolution is not None
+        and target.resolution.disposition == "not-in-scope"
+        and target.finalization_error is None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -709,6 +902,20 @@ class ExternalWorkRunManifest:
             raise LaunchError(
                 "External work run targets must have unique project UUIDs."
             )
+        for target in self.targets:
+            resolutions = list(target.resolution_history)
+            if target.resolution is not None:
+                resolutions.append(target.resolution)
+            for resolution in resolutions:
+                if (
+                    resolution.origin_project_uuid != self.origin_project_uuid
+                    or resolution.origin_task_uuid != self.origin_task_uuid
+                    or resolution.implementation_run != self.implementation_run
+                ):
+                    raise LaunchError(
+                        "External work resolution identity does not match its origin "
+                        "manifest."
+                    )
 
     def to_dict(self) -> dict[str, object]:
         """Serialize run-scoped external work metadata.

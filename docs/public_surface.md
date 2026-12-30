@@ -103,6 +103,7 @@ They are advanced, repair/migration, or human-oriented support surfaces.
 - `handoff create/show/claim/close` manages durable transfer between sessions or actors.
 - `task report` supports section control, including `--section external-work`
   for origin run manifests
+- `implement external list/resolve` inspects exact origin-run target baselines and records an audited `not-in-scope` decision for one verified discovered target; it never creates or mutates a destination task.
 - `task export` writes a full single-file LLM/archive bundle.
 - `task transcript` renders a per-task command transcript in `markdown` or `json`
 

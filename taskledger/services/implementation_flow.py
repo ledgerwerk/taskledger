@@ -5,6 +5,7 @@ import shlex
 from dataclasses import replace
 from pathlib import Path
 
+from taskledger.domain.external_work import external_work_target_is_finalized
 from taskledger.domain.models import ActorRef, HarnessRef, TaskRecord, TaskRunRecord
 from taskledger.domain.policies import implementation_mutation_decision
 from taskledger.domain.states import (
@@ -493,6 +494,7 @@ def run_implementation_command(
     from taskledger.ids import uuid7
     from taskledger.services.agent_logging import record_managed_shell_command
     from taskledger.services.external_work_tracking import (
+        ensure_external_target_not_excluded,
         redact_external_work_output,
         resolve_external_command_target,
         touch_external_work,
@@ -522,6 +524,10 @@ def run_implementation_command(
     focused_todo = resolve_evidence_todo(workspace_root, task.id, todo_id)
     execution_cwd = Path(os.path.abspath((command_cwd or workspace_root).expanduser()))
     external_target = resolve_external_command_target(workspace_root, execution_cwd)
+    if external_target is not None and external_target.project_uuid is not None:
+        ensure_external_target_not_excluded(
+            workspace_root, run.run_id, external_target.project_uuid
+        )
     external_work_id: str | None = None
     execution_workspace_root = workspace_root
     pending_external_command: ExternalWorkCommand | None = None
@@ -734,14 +740,39 @@ def finish_implementation(
 
     warnings.extend(reconcile_external_work_run(workspace_root, task, run))
     manifest = find_external_work_run(workspace_root, run.run_id)
-    pending_targets = [
-        {
-            "target_project_uuid": target.target_project_uuid,
-            "reason": target.finalization_error or "target finalization is pending",
-        }
-        for target in (manifest.targets if manifest is not None else ())
-        if target.finalization_state != "acknowledged"
-    ]
+    pending_targets = []
+    for target in manifest.targets if manifest is not None else ():
+        if external_work_target_is_finalized(target):
+            continue
+        reason = target.finalization_error or "target finalization is pending"
+        if target.source == "explicit" or target.external_work_id is not None:
+            allowed_action = (
+                "Finalize the existing target work evidence and retry finish; "
+                "this target cannot be excluded."
+            )
+        elif "changes lack explicit touch attribution" in reason:
+            allowed_action = (
+                "After verifying no work from this run was performed there, use "
+                f"`taskledger implement external resolve --task {task.id} "
+                f"--target {target.target_project_uuid} --disposition not-in-scope "
+                '--reason "<truthful reason>"`. Do not touch retroactively; a clean '
+                "commit does not remove a baseline content delta."
+            )
+        else:
+            allowed_action = (
+                "Restore and verify the exact target identity, then retry finish; "
+                "do not use an exclusion for unresolved identity or evidence."
+            )
+        pending_targets.append(
+            {
+                "target_project_uuid": target.target_project_uuid,
+                "project_name": target.project_name,
+                "source": target.source,
+                "finalization_state": target.finalization_state,
+                "reason": reason,
+                "allowed_action": allowed_action,
+            }
+        )
     if pending_targets:
         raise LaunchError(
             "External work finalization is incomplete; "

@@ -494,7 +494,11 @@ def list_external_work_runs(workspace_root: Path) -> list[ExternalWorkRunManifes
 
 
 def save_external_work_run(
-    workspace_root: Path, manifest: ExternalWorkRunManifest
+    workspace_root: Path,
+    manifest: ExternalWorkRunManifest,
+    *,
+    expected_manifest: ExternalWorkRunManifest | None = None,
+    compare_expected: bool = False,
 ) -> ExternalWorkRunManifest:
     """Atomically create or update one origin-local run baseline manifest.
 
@@ -526,6 +530,7 @@ def save_external_work_run(
             raise LaunchError(
                 f"External work run manifest must not be a symlink: {path}."
             )
+        existing: ExternalWorkRunManifest | None = None
         if path.exists():
             metadata, _body = read_markdown_front_matter(path)
             existing = ExternalWorkRunManifest.from_dict(metadata)
@@ -537,6 +542,11 @@ def save_external_work_run(
                 raise LaunchError(
                     "External work run manifest identity cannot be changed."
                 )
+        if compare_expected and existing != expected_manifest:
+            raise LaunchError(
+                "External work run manifest changed during target resolution.",
+                code="EXTERNAL_WORK_RESOLUTION_STALE",
+            )
         write_markdown_front_matter(
             path,
             manifest.to_dict(),

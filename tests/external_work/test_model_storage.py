@@ -6,13 +6,16 @@ from pathlib import Path
 
 import pytest
 
+from taskledger.domain.actor import ActorRef
 from taskledger.domain.external_work import (
     ExternalWorkChange,
     ExternalWorkOrigin,
     ExternalWorkRecord,
     ExternalWorkRunManifest,
     ExternalWorkTargetBaseline,
+    ExternalWorkTargetResolution,
     ExternalWorkValidation,
+    external_work_target_is_finalized,
 )
 from taskledger.errors import LaunchError
 from taskledger.ids import uuid7
@@ -278,3 +281,110 @@ def test_external_work_rejects_artifact_path_traversal(tmp_path: Path) -> None:
 
     with pytest.raises(LaunchError, match="Invalid external work artifact reference"):
         read_external_work_artifact(root, "external-work/artifacts/../secrets.log")
+
+
+def test_target_resolution_round_trip_and_legacy_default() -> None:
+    snapshot = {
+        "format": "worktree-content:v1",
+        "git_commit": "abc123",
+        "dirty": False,
+        "content_hash": None,
+        "paths_hash": None,
+        "entry_count": 0,
+        "captured_at": "2026-12-29T12:00:00+00:00",
+        "entries": [],
+    }
+    target_uuid = "00000000-0000-4000-8000-000000000002"
+    target = ExternalWorkTargetBaseline(
+        target_project_uuid=target_uuid,
+        target_locator="../dependency",
+        project_name="dependency",
+        source="discovered",
+        snapshot=snapshot,
+    )
+    legacy_data = target.to_dict()
+    legacy_data.pop("finalization_state")
+    legacy_data.pop("resolution")
+    assert ExternalWorkTargetBaseline.from_dict(legacy_data).finalization_state == (
+        "acknowledged"
+    )
+    assert external_work_target_is_finalized(
+        ExternalWorkTargetBaseline.from_dict(legacy_data)
+    )
+
+    resolution = ExternalWorkTargetResolution(
+        target_project_uuid=target_uuid,
+        project_name="dependency",
+        origin_project_uuid=_ORIGIN_PROJECT_UUID,
+        origin_task_uuid=_ORIGIN_TASK_UUID,
+        origin_task_id="task-0001",
+        implementation_run="run-0001",
+        baseline_fingerprint="sha256:" + "a" * 64,
+        current_fingerprint="sha256:" + "b" * 64,
+        actor=ActorRef(actor_type="agent", actor_name="pi", role="implementer"),
+        resolved_at="2026-12-29T12:00:00+00:00",
+        reason="No work from this run was performed in the target.",
+    )
+    prior_resolution = replace(resolution, reason="Prior resolution reason.")
+    excluded = replace(
+        target,
+        finalization_state="not-in-scope",
+        resolution=resolution,
+        resolution_history=(prior_resolution,),
+    )
+    manifest = ExternalWorkRunManifest(
+        origin_project_uuid=_ORIGIN_PROJECT_UUID,
+        origin_task_uuid=_ORIGIN_TASK_UUID,
+        implementation_run="run-0001",
+        started_at="2026-12-29T12:00:00+00:00",
+        updated_at="2026-12-29T12:00:00+00:00",
+        targets=(excluded,),
+    )
+
+    restored = ExternalWorkRunManifest.from_dict(manifest.to_dict())
+
+    assert restored == manifest
+    assert restored.targets[0].resolution == resolution
+    assert restored.targets[0].resolution_history == (prior_resolution,)
+    assert external_work_target_is_finalized(restored.targets[0])
+    with pytest.raises(LaunchError, match="must be paired"):
+        replace(target, finalization_state="not-in-scope")
+
+
+def test_target_resolution_rejects_malformed_and_mismatched_identity() -> None:
+    resolution = ExternalWorkTargetResolution(
+        target_project_uuid="00000000-0000-4000-8000-000000000002",
+        project_name="dependency",
+        origin_project_uuid=_ORIGIN_PROJECT_UUID,
+        origin_task_uuid=_ORIGIN_TASK_UUID,
+        origin_task_id="task-0001",
+        implementation_run="run-0001",
+        baseline_fingerprint="sha256:" + "a" * 64,
+        current_fingerprint="sha256:" + "b" * 64,
+        actor=ActorRef(actor_type="agent", actor_name="pi", role="implementer"),
+        resolved_at="2026-12-29T12:00:00+00:00",
+        reason="No work from this run was performed in the target.",
+    )
+    invalid = resolution.to_dict()
+    invalid["reason"] = "  "
+    with pytest.raises(LaunchError, match="reason"):
+        ExternalWorkTargetResolution.from_dict(invalid)
+
+    target = ExternalWorkTargetBaseline(
+        target_project_uuid=resolution.target_project_uuid,
+        target_locator="../dependency",
+        project_name="dependency",
+        source="discovered",
+        snapshot={"format": "worktree-content:v1"},
+        finalization_state="not-in-scope",
+        resolution=resolution,
+    )
+    with pytest.raises(LaunchError, match="origin manifest"):
+        ExternalWorkRunManifest(
+            origin_project_uuid=_ORIGIN_PROJECT_UUID,
+            origin_task_uuid=_ORIGIN_TASK_UUID,
+            implementation_run="run-0002",
+            started_at="2026-12-29T12:00:00+00:00",
+            updated_at="2026-12-29T12:00:00+00:00",
+            targets=(target,),
+        )

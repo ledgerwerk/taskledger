@@ -11,12 +11,14 @@ from taskledger.api.task_runs import start_implementation
 from taskledger.api.tasks import reindex
 from taskledger.api.work_history import list_work_history, release_work_history
 from taskledger.cli import app
+from taskledger.domain.actor import ActorRef
 from taskledger.domain.external_work import (
     ExternalWorkChange,
     ExternalWorkOrigin,
     ExternalWorkRecord,
     ExternalWorkRunManifest,
     ExternalWorkTargetBaseline,
+    ExternalWorkTargetResolution,
 )
 from taskledger.domain.release import ReleaseRecord
 from taskledger.ids import uuid7
@@ -131,12 +133,30 @@ def test_task_report_and_dashboard_project_run_history_without_resolving_targets
         updated_at="2025-01-01T11:00:00Z",
     )
     save_external_work_run(root, manifest)
+    save_external_work_run(root, manifest)
+    target_uuid = str(uuid7())
+    fingerprint = "sha256:" + "b" * 64
+    resolution = ExternalWorkTargetResolution(
+        target_project_uuid=target_uuid,
+        project_name="unavailable-target",
+        origin_project_uuid=project_uuid,
+        origin_task_uuid=task.task_uuid,
+        origin_task_id=task.id,
+        implementation_run=str(started["run_id"]),
+        baseline_fingerprint=fingerprint,
+        current_fingerprint=fingerprint,
+        actor=ActorRef(actor_type="user", actor_name="Operator"),
+        resolved_at="2025-01-01T11:00:00+00:00",
+        reason="No work from this run was performed in the target.",
+    )
     target = ExternalWorkTargetBaseline(
-        target_project_uuid=str(uuid7()),
+        target_project_uuid=target_uuid,
         target_locator="../unavailable-target",
         project_name="unavailable-target",
         source="discovered",
         snapshot={"format": "worktree-content:v1"},
+        finalization_state="not-in-scope",
+        resolution=resolution,
     )
     save_external_work_run(root, replace(manifest, targets=(target,)))
 
@@ -145,6 +165,9 @@ def test_task_report_and_dashboard_project_run_history_without_resolving_targets
     assert isinstance(external, dict)
     assert external["origin_runs"][0]["targets"][0]["target_project_uuid"] == (
         target.target_project_uuid
+    )
+    assert external["origin_runs"][0]["targets"][0]["resolution"] == (
+        resolution.to_dict()
     )
 
     report = render_task_report_markdown(
@@ -155,7 +178,8 @@ def test_task_report_and_dashboard_project_run_history_without_resolving_targets
         )
     )
     assert "## External Work" in report
-    assert "unavailable-target: pending" in report
+    assert "unavailable-target: not-in-scope" in report
+    assert "No work from this run was performed in the target." in report
     local_record = _record(
         target_uuid=project_uuid,
         origin_uuid=str(uuid7()),
@@ -166,6 +190,8 @@ def test_task_report_and_dashboard_project_run_history_without_resolving_targets
     assert isinstance(handoff, str)
     assert local_record.external_work_id in handoff
     assert "Local external work" in handoff
+    assert "Operator" in handoff
+    assert "No work from this run was performed in the target." in handoff
     assert not (tmp_path / "unavailable-target").exists()
 
 
@@ -224,6 +250,42 @@ def test_release_projection_windows_external_work_without_duplicate_counts(
     for record in (first, second, incomplete):
         save_external_work(root, record)
 
+    excluded_target_uuid = str(uuid7())
+    origin_task_uuid = str(uuid7())
+    fingerprint = "sha256:" + "c" * 64
+    resolution = ExternalWorkTargetResolution(
+        target_project_uuid=excluded_target_uuid,
+        project_name="excluded-target",
+        origin_project_uuid=target_uuid,
+        origin_task_uuid=origin_task_uuid,
+        origin_task_id=task_ids[0],
+        implementation_run="run-excluded-target",
+        baseline_fingerprint=fingerprint,
+        current_fingerprint=fingerprint,
+        actor=ActorRef(actor_type="user", actor_name="Operator"),
+        resolved_at="2025-01-01T12:15:00+00:00",
+        reason="No work from this run was performed in the target.",
+    )
+    excluded_target = ExternalWorkTargetBaseline(
+        target_project_uuid=excluded_target_uuid,
+        target_locator="../excluded-target",
+        project_name="excluded-target",
+        source="discovered",
+        snapshot={"format": "worktree-content:v1"},
+        finalization_state="not-in-scope",
+        resolution=resolution,
+    )
+    save_external_work_run(
+        root,
+        ExternalWorkRunManifest(
+            origin_project_uuid=target_uuid,
+            origin_task_uuid=origin_task_uuid,
+            implementation_run="run-excluded-target",
+            started_at="2025-01-01T12:15:00Z",
+            updated_at="2025-01-01T12:15:00Z",
+            targets=(excluded_target,),
+        ),
+    )
     v2 = release_work_history(root, "v2")
     v3 = release_work_history(root, "v3")
     assert v2["counts"] == {"tasks": 1, "external_work": 1, "total": 2}
@@ -255,12 +317,37 @@ def test_project_archive_preserves_external_records_and_artifact_bytes(
     )
     save_external_work(source, replace(record, baseline_ref=artifact.ref))
     origin_task_uuid = str(uuid7())
+    resolved_target_uuid = str(uuid7())
+    fingerprint = "sha256:" + "a" * 64
+    resolution = ExternalWorkTargetResolution(
+        target_project_uuid=resolved_target_uuid,
+        project_name="unavailable-target",
+        origin_project_uuid=project_uuid,
+        origin_task_uuid=origin_task_uuid,
+        origin_task_id="task-0001",
+        implementation_run="run-portable-1",
+        baseline_fingerprint=fingerprint,
+        current_fingerprint=fingerprint,
+        actor=ActorRef(actor_type="user", actor_name="Operator"),
+        resolved_at="2025-01-01T11:00:00+00:00",
+        reason="No work from this run was performed in the target.",
+    )
+    resolved_target = ExternalWorkTargetBaseline(
+        target_project_uuid=resolved_target_uuid,
+        target_locator="../unavailable-target",
+        project_name="unavailable-target",
+        source="discovered",
+        snapshot={"format": "worktree-content:v1"},
+        finalization_state="not-in-scope",
+        resolution=resolution,
+    )
     run_manifest = ExternalWorkRunManifest(
         origin_project_uuid=project_uuid,
         origin_task_uuid=origin_task_uuid,
         implementation_run="run-portable-1",
         started_at="2025-01-01T11:00:00Z",
         updated_at="2025-01-01T11:00:00Z",
+        targets=(resolved_target,),
     )
     save_external_work_run(source, run_manifest)
     reindex_result = reindex(source)
@@ -290,6 +377,8 @@ def test_project_archive_preserves_external_records_and_artifact_bytes(
         read_external_work_artifact(destination, artifact.ref)
         == "exact baseline evidence\n"
     )
-    assert [
-        item.implementation_run for item in list_external_work_runs(destination)
-    ] == ["run-portable-1"]
+    imported_runs = list_external_work_runs(destination)
+    assert len(imported_runs) == 1
+    assert imported_runs[0].implementation_run == "run-portable-1"
+    assert imported_runs[0].targets[0].resolution == resolution
+    assert imported_runs[0].targets[0].finalization_state == "not-in-scope"

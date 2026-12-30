@@ -36,6 +36,10 @@ from taskledger.cli_common import (
 )
 from taskledger.cli_todo import _evidence_lines
 from taskledger.errors import LaunchError
+from taskledger.services.external_work_tracking import (
+    list_external_work_targets,
+    resolve_external_work_target,
+)
 from taskledger.storage.task_store import list_checks, load_todos
 
 
@@ -130,6 +134,106 @@ def touch_command(
         human=(
             f"registered external work {payload['external_work_id']} "
             f"for target {payload['target_project_uuid']}"
+        ),
+    )
+
+
+def external_list_command(
+    ctx: typer.Context,
+    task_ref: TaskOption = None,
+) -> None:
+    """List persisted external target baselines without mutating projects.
+
+    Effects:
+    filesystem-read
+    process-io
+    """
+    state = cli_state_from_context(ctx)
+    payload = invoke(
+        ctx,
+        lambda: list_external_work_targets(
+            state.cwd, resolve_cli_task(state.cwd, task_ref).id
+        ),
+    )
+    targets = cast(list[dict[str, object]], payload["targets"])
+    lines = [
+        (
+            f"External targets for {payload['task_id']} "
+            f"(run {payload['run_id'] or 'none'}):"
+        )
+    ]
+    if not targets:
+        lines.append("No external target baselines recorded.")
+    for target in targets:
+        target_uuid = str(target["target_project_uuid"])
+        project_name = str(target.get("project_name") or target_uuid)
+        eligibility = "eligible" if target["eligible"] else "unavailable"
+        lines.append(
+            f"- {project_name} [{target_uuid}] source={target['source']} "
+            f"state={target['finalization_state']} {eligibility}"
+        )
+        error = target.get("finalization_error") or target.get("eligibility_reason")
+        if error:
+            lines.append(f"  status: {error}")
+        resolution = target.get("resolution")
+        if isinstance(resolution, dict):
+            lines.append(f"  resolution: {resolution['reason']}")
+    emit_payload(
+        ctx,
+        payload,
+        result_type="external_work_targets",
+        human="\n".join(lines),
+    )
+
+
+def external_resolve_command(
+    ctx: typer.Context,
+    target_uuid: Annotated[
+        str, typer.Option("--target", help="Exact target project UUID from list.")
+    ],
+    disposition: Annotated[
+        str, typer.Option("--disposition", help="Only not-in-scope is supported.")
+    ],
+    reason: Annotated[str, typer.Option("--reason", help="Audited decision reason.")],
+    task_ref: TaskOption = None,
+    replace_stale: Annotated[
+        bool,
+        typer.Option(
+            "--replace-stale",
+            help="Supersede a stale decision after reviewing the new snapshot.",
+        ),
+    ] = False,
+) -> None:
+    """Record an exact target disposition in the origin run manifest.
+
+    Effects:
+    filesystem-read
+    filesystem-write
+    process-io
+    process-execution
+    system-time
+    """
+    state = cli_state_from_context(ctx)
+    payload = invoke(
+        ctx,
+        lambda: resolve_external_work_target(
+            state.cwd,
+            resolve_cli_task(state.cwd, task_ref).id,
+            target_uuid,
+            disposition=disposition,
+            reason=reason,
+            replace_stale=replace_stale,
+        ),
+    )
+    resolution = cast(dict[str, object], payload["resolution"])
+    action = "Recorded" if payload["changed"] else "Already recorded"
+    emit_payload(
+        ctx,
+        payload,
+        result_type="external_work_resolution",
+        human=(
+            f"{action} {payload['finalization_state']} for target {target_uuid} "
+            f"in {payload['run_id']}.\nReason: {resolution['reason']}"
         ),
     )
 
@@ -779,6 +883,10 @@ def register_implement_commands(app: typer.Typer) -> None:
     app.command("show")(show_command)
     app.command("status")(status_command)
     app.command("checklist")(checklist_command)
+    external_app = typer.Typer(no_args_is_help=True)
+    external_app.command("list")(external_list_command)
+    external_app.command("resolve")(external_resolve_command)
+    app.add_typer(external_app, name="external")
     snapshot_app = typer.Typer(no_args_is_help=True)
     snapshot_app.command("refresh")(snapshot_refresh_command)
     app.add_typer(snapshot_app, name="snapshot")

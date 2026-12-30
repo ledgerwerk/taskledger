@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from taskledger.domain.external_work import external_work_target_is_finalized
 from taskledger.errors import LaunchError
 from taskledger.storage.external_work import (
     list_external_work,
@@ -128,6 +129,21 @@ def external_work_integrity_diagnostics(
                         "target_project_uuid": target.target_project_uuid,
                         "message": target.finalization_error
                         or "External target finalization is pending.",
+                    }
+                )
+            elif (
+                target.resolution is not None
+                and not external_work_target_is_finalized(target)
+            ):
+                diagnostics.append(
+                    {
+                        "severity": "warning",
+                        "code": "EXTERNAL_WORK_RESOLUTION_STALE",
+                        "phase": "external_work",
+                        "implementation_run": manifest.implementation_run,
+                        "target_project_uuid": target.target_project_uuid,
+                        "message": target.finalization_error
+                        or "External target resolution must be reviewed again.",
                     }
                 )
     return diagnostics

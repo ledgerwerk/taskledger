@@ -622,6 +622,19 @@ def _append_external_work(
             target_state = target.get("finalization_state", "unknown")
             lines.append(f"  - {target_name}: {target_state}")
             error = target.get("finalization_error")
+            resolution = target.get("resolution")
+            if isinstance(resolution, dict):
+                actor = resolution.get("actor")
+                actor_name = (
+                    actor.get("actor_name", "unknown")
+                    if isinstance(actor, dict)
+                    else "unknown"
+                )
+                lines.append(
+                    f"    resolution: {resolution.get('disposition', 'unknown')} "
+                    f"by {actor_name} at {resolution.get('resolved_at', 'unknown')}"
+                )
+                lines.append(f"    reason: {resolution.get('reason', 'unknown')}")
             if error:
                 lines.append(f"    unresolved: {error}")
     lines.append("")
