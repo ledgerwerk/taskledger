@@ -40,10 +40,10 @@ class TestVersionCheck:
 
     def test_supported_version_succeeds(self) -> None:
         with (
-            patch("ledgercore.__version__", "0.6.1"),
+            patch("ledgercore.__version__", "0.6.2"),
             patch(
                 "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
-                return_value="0.6.1",
+                return_value="0.6.2",
             ),
         ):
             require_supported_ledgercore()
@@ -62,16 +62,16 @@ class TestVersionCheck:
 
     def test_version_probe_reports_module_distribution_and_path(self) -> None:
         with (
-            patch("ledgercore.__version__", "0.6.1"),
+            patch("ledgercore.__version__", "0.6.2"),
             patch(
                 "taskledger.ledgercore_adapter.runtime.importlib_metadata.version",
-                return_value="0.6.1",
+                return_value="0.6.2",
             ),
         ):
             info = inspect_ledgercore_version()
 
-        assert info.module_version == "0.6.1"
-        assert info.distribution_version == "0.6.1"
+        assert info.module_version == "0.6.2"
+        assert info.distribution_version == "0.6.2"
         assert info.package_file
         assert info.version_mismatch is False
         assert ledgercore_is_compatible(info) is True
@@ -97,11 +97,13 @@ class TestVersionCheck:
         ("version", "compatible"),
         [
             ("0.6.0", False),
-            ("0.6.1.dev1", False),
-            ("0.6.1rc1", False),
-            ("0.6.1", True),
-            ("0.6.1.post1", True),
-            ("0.6.1+local", True),
+            ("0.6.1", False),
+            ("0.6.1.post1", False),
+            ("0.6.2.dev1", False),
+            ("0.6.2rc1", False),
+            ("0.6.2", True),
+            ("0.6.2.post1", True),
+            ("0.6.2+local", True),
             ("0.6.9", True),
             ("0.7.0.dev1", False),
             ("0.7.0", False),

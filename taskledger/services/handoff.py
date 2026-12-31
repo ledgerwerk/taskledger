@@ -26,6 +26,10 @@ from taskledger.services.check_reuse import (
     plan_command_matches_check,
     reusable_implementation_checks,
 )
+from taskledger.services.handoff_review_rendering import (
+    _append_code_quality_review,
+    _append_spec_review,
+)
 from taskledger.services.task_views import build_task_relationship_payload
 from taskledger.services.worker_context import (
     append_worker_contract as _append_worker_contract,
@@ -1089,32 +1093,6 @@ def _append_required_commands(
     else:
         lines.append("- none")
     lines.append("")
-
-
-def _append_spec_review(lines: list[str]) -> None:
-    lines.extend(
-        [
-            "## Spec Compliance Review",
-            "",
-            "- Check every acceptance criterion against the focused run evidence.",
-            "- Call out deviations_from_plan.",
-            "- Mark unclear items when evidence is missing.",
-            "",
-        ]
-    )
-
-
-def _append_code_quality_review(lines: list[str]) -> None:
-    lines.extend(
-        [
-            "## Code Quality Review",
-            "",
-            "- Check correctness and maintainability risks.",
-            "- Call out unsafe or brittle changes.",
-            "- Check test coverage gaps.",
-            "",
-        ]
-    )
 
 
 def _append_required_output(lines: list[str], context_for: str) -> None:
