@@ -29,7 +29,11 @@ from taskledger.services.external_work_discovery import (
     ExternalProjectCandidate,
     ExternalProjectDiscovery,
     discover_external_projects,
+    duplicate_identity_error,
+    identity_verification_incomplete_error,
     resolve_external_project,
+    resolve_locator_path,
+    verify_worktree_identities,
 )
 from taskledger.services.git_utils import git_root, run_git
 from taskledger.services.implementation_flow import (
@@ -273,13 +277,14 @@ def _validate_exact_external_candidate(
         same_identity = [
             item
             for item in discovery.candidates
-            if item.project_uuid == candidate.project_uuid
+            if candidate.project_uuid is not None
+            and item.project_uuid == candidate.project_uuid
+            and item.root != candidate.root
         ]
-        if any(item.root != candidate.root for item in same_identity):
-            raise LaunchError(
-                "External target identity is ambiguous across repository roots.",
-                code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
-                details={"candidates": [item.to_dict() for item in same_identity]},
+        if same_identity:
+            raise duplicate_identity_error(
+                candidate.project_uuid or "",
+                [candidate.root, *(item.root for item in same_identity)],
             )
         if exact is not None:
             candidate = exact
@@ -296,22 +301,7 @@ def _validate_exact_external_candidate(
             code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
             details=candidate.to_dict(),
         )
-    if discovery is None or discovery.truncated:
-        worktrees = run_git(
-            candidate.root, "worktree", "list", "--porcelain", check=False
-        )
-        if worktrees.returncode == 0:
-            roots = {
-                Path(line.removeprefix("worktree ")).resolve()
-                for line in worktrees.stdout.splitlines()
-                if line.startswith("worktree ")
-            }
-            if len(roots) > 1:
-                raise LaunchError(
-                    "External target identity is ambiguous across Git worktrees.",
-                    code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
-                    details={"target_root": candidate.root.as_posix()},
-                )
+    verify_worktree_identities(candidate.root, candidate.project_uuid)
     return candidate
 
 
@@ -533,6 +523,117 @@ def list_external_work_targets(
     }
 
 
+def _verify_exact_target_identity(
+    baseline: ExternalWorkTargetBaseline,
+    target_project_uuid: str,
+    origin_root: Path,
+) -> ExternalProjectCandidate:
+    """Verify the manifest locator, exact initialized root, and identity uniqueness.
+
+    Effects:
+    filesystem-read
+    process-execution
+    """
+    locator = Path(baseline.target_locator)
+    try:
+        locator_path = resolve_locator_path(locator, base=origin_root)
+    except LaunchError as exc:
+        if exc.details.get("failure") == "path_missing":
+            raise LaunchError(
+                f"Exact manifest locator {baseline.target_locator} is "
+                "unavailable; restore the expected checkout.",
+                details={
+                    "target_project_uuid": target_project_uuid,
+                    "failure": "target_unavailable",
+                },
+                code="EXTERNAL_WORK_RESOLUTION_STALE",
+            ) from exc
+        raise LaunchError(
+            "External target locator or one of its path components is a "
+            "prohibited symlink; use the supported canonical root "
+            f"configuration. {exc}",
+            details={
+                "target_project_uuid": target_project_uuid,
+                "failure": "locator_symlink",
+            },
+            code="EXTERNAL_WORK_RESOLUTION_STALE",
+        ) from exc
+    candidate = resolve_external_project(locator, origin_root=origin_root)
+    if (
+        candidate.project_uuid is not None
+        and candidate.project_uuid != target_project_uuid
+    ):
+        raise LaunchError(
+            f"External target identity changed: expected project UUID "
+            f"{target_project_uuid}, observed {candidate.project_uuid}. "
+            "Restore the correct target identity.",
+            details={
+                "target_project_uuid": target_project_uuid,
+                "observed_project_uuid": candidate.project_uuid,
+                "failure": "identity_changed",
+            },
+            code="EXTERNAL_WORK_RESOLUTION_STALE",
+        )
+    if not candidate.eligible or candidate.project_uuid is None:
+        raise LaunchError(
+            "External target identity is unavailable or no longer eligible.",
+            details={
+                "target_project_uuid": target_project_uuid,
+                "source": baseline.source,
+                "status": candidate.status,
+                "reason": candidate.reason,
+            },
+            code="EXTERNAL_WORK_RESOLUTION_STALE",
+        )
+    if locator_path != candidate.root:
+        raise LaunchError(
+            "External target locator is not the exact initialized root: "
+            f"expected {locator_path.as_posix()}, observed "
+            f"{candidate.root.as_posix()}.",
+            details={
+                "target_project_uuid": target_project_uuid,
+                "failure": "locator_not_exact_root",
+                "locator_path": locator_path.as_posix(),
+                "observed_root": candidate.root.as_posix(),
+            },
+            code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
+        )
+    discovery = discover_external_projects(origin_root, encountered_paths=(locator,))
+    if discovery.truncated:
+        raise identity_verification_incomplete_error(
+            f"project discovery reached a configured limit after "
+            f"{discovery.scanned_entries} entries"
+        )
+    same_uuid_roots = [
+        discovered.root
+        for discovered in discovery.candidates
+        if discovered.project_uuid == target_project_uuid
+        and discovered.root != candidate.root
+    ]
+    if same_uuid_roots:
+        raise duplicate_identity_error(
+            target_project_uuid, [candidate.root, *same_uuid_roots]
+        )
+    exact = next(
+        (item for item in discovery.candidates if item.root == candidate.root), None
+    )
+    if exact is not None and not exact.eligible:
+        raise LaunchError(
+            f"External target root {candidate.root.as_posix()} is not an "
+            f"eligible project in discovery ({exact.status}): "
+            f"{exact.reason or 'identity is ambiguous'}.",
+            details={
+                "target_project_uuid": target_project_uuid,
+                "source": baseline.source,
+                "status": exact.status,
+                "reason": exact.reason,
+            },
+            code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
+        )
+    verify_worktree_identities(candidate.root, target_project_uuid)
+    return candidate
+
+
 def resolve_external_work_target(
     workspace_root: Path,
     task_ref: str,
@@ -610,51 +711,9 @@ def resolve_external_work_target(
             code="EXTERNAL_WORK_RESOLUTION_UNSAFE",
         )
 
-    candidate = resolve_external_project(
-        Path(baseline.target_locator), origin_root=origin_root
+    candidate = _verify_exact_target_identity(
+        baseline, target_project_uuid, origin_root
     )
-    if not candidate.eligible or candidate.project_uuid != target_project_uuid:
-        raise LaunchError(
-            "External target identity is unavailable or no longer eligible.",
-            details={
-                "target_project_uuid": target_project_uuid,
-                "source": baseline.source,
-                "status": candidate.status,
-                "reason": candidate.reason,
-            },
-            code="EXTERNAL_WORK_RESOLUTION_STALE",
-        )
-    discovery = discover_external_projects(
-        origin_root, encountered_paths=(Path(baseline.target_locator),)
-    )
-    for discovered in discovery.candidates:
-        if (
-            discovered.project_uuid == target_project_uuid
-            and discovered.root != candidate.root
-        ) or (discovered.root == candidate.root and not discovered.eligible):
-            raise LaunchError(
-                "External target identity is ambiguous across local repository roots.",
-                details={
-                    "target_project_uuid": target_project_uuid,
-                    "source": baseline.source,
-                    "discovery_truncated": discovery.truncated,
-                },
-                code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
-            )
-    worktrees = run_git(candidate.root, "worktree", "list", "--porcelain", check=False)
-    worktree_roots = [
-        Path(line.removeprefix("worktree ")).resolve()
-        for line in worktrees.stdout.splitlines()
-        if line.startswith("worktree ")
-    ]
-    if worktrees.returncode != 0 or any(
-        root != candidate.root.resolve() for root in worktree_roots
-    ):
-        raise LaunchError(
-            "External target has unresolved Git worktree identity ambiguity.",
-            details={"target_project_uuid": target_project_uuid},
-            code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
-        )
 
     identity = (
         manifest.origin_project_uuid,
@@ -708,7 +767,7 @@ def resolve_external_work_target(
             and existing.baseline_fingerprint == baseline_fingerprint
             and existing.current_fingerprint == current_fingerprint
             and existing.reason == reason
-            and existing.actor == actor
+            and existing.actor.identity_equals(actor)
         )
         if same_decision:
             return {

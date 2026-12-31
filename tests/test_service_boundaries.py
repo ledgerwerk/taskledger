@@ -24,6 +24,10 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
         "Handoff lifecycle and rendering share one service boundary; contracts "
         "document durability guarantees."
     ),
+    "taskledger/services/external_work_tracking.py": (
+        "External-work discovery, tracking, and finalization share one "
+        "service boundary; contracts document origin-only evidence guarantees."
+    ),
     "taskledger/storage/task_repository.py": (
         "Canonical task-bundle persistence remains in one repository facade; "
         "contracts record collection guarantees."
@@ -38,6 +42,7 @@ MODULE_LINE_BUDGETS: dict[str, int] = {
     "taskledger/services/doctor_checks/project_inspection.py": 1434,
     "taskledger/services/repair.py": 1442,
     "taskledger/services/handoff.py": 1277,
+    "taskledger/services/external_work_tracking.py": 1569,
     "taskledger/storage/task_repository.py": 1437,
 }
 
@@ -67,6 +72,9 @@ CLI_SERVICES_IMPORT_WHITELIST: dict[str, str] = {
     ),
     "taskledger/cli_common.py:taskledger.services.agent_logging": (
         "CLI common emits recorder task/payload/error notes."
+    ),
+    "taskledger/cli_implement.py:taskledger.services.external_work_tracking": (
+        "Implement external resolve and list dispatch external-work tracking."
     ),
     "taskledger/cli_implement.py:taskledger.services.agent_logging": (
         "Implement command wrapper records managed-shell command failures."

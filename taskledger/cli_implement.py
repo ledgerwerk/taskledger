@@ -200,7 +200,10 @@ def external_resolve_command(
         bool,
         typer.Option(
             "--replace-stale",
-            help="Supersede a stale decision after reviewing the new snapshot.",
+            help=(
+                "Supersede a stale decision after reviewing the new snapshot; "
+                "identity verification still applies."
+            ),
         ),
     ] = False,
 ) -> None:

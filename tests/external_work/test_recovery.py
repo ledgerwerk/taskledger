@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -1018,3 +1020,852 @@ def test_resolution_retry_recovers_after_atomic_save_before_error(
     assert retry["changed"] is False
     assert retry["resolution"] == first_decision.to_dict()
     assert list_external_work(target) == []
+
+
+def _add_linked_worktree(repo: Path, worktree: Path, branch: str) -> Path:
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            repo.as_posix(),
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            branch,
+            worktree.as_posix(),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    return worktree
+
+
+def _worktree_listing(repo: Path) -> str:
+    return subprocess.check_output(
+        ["git", "-C", repo.as_posix(), "worktree", "list", "--porcelain"],
+        text=True,
+    )
+
+
+def _target_bytes(target: Path) -> tuple[str, str, bytes]:
+    return (
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "status", "--porcelain"], text=True
+        ),
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "rev-parse", "HEAD"], text=True
+        ),
+        (target / ".ledger" / "ledger.toml").read_bytes(),
+    )
+
+
+def test_resolution_succeeds_despite_unrelated_and_stale_worktrees(
+    tmp_path: Path,
+) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text(
+        "value = 'outside this run'\n", encoding="utf-8"
+    )
+
+    snapshot = _add_linked_worktree(
+        target, tmp_path / "target-snapshot", "docs-snapshot"
+    )
+    second = _add_linked_worktree(
+        target, tmp_path / "target-snapshot-2", "docs-snapshot-2"
+    )
+    stale = _add_linked_worktree(target, tmp_path / "target-stale", "docs-stale")
+    shutil.rmtree(stale)
+
+    assert (
+        external_work_tracking.resolve_external_project(
+            snapshot, origin_root=origin
+        ).status
+        == "uninitialized"
+    )
+    assert (
+        external_work_tracking.resolve_external_project(
+            second, origin_root=origin
+        ).status
+        == "uninitialized"
+    )
+    listing_before = _worktree_listing(target)
+    assert "prunable" in listing_before
+    target_before = _target_bytes(target)
+
+    result = external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        target_uuid,
+        disposition="not-in-scope",
+        reason="Out-of-scope target work was not made as part of this run.",
+    )
+
+    assert result["changed"] is True
+    assert result["finalization_state"] == "not-in-scope"
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    decision = stored.targets[0].resolution
+    assert decision is not None
+    assert decision.target_project_uuid == target_uuid
+    assert decision.implementation_run == run_id
+    assert stored.targets[0].finalization_state == "not-in-scope"
+    assert list_external_work(target) == []
+    assert not (snapshot / ".ledger").exists()
+    assert _worktree_listing(target) == listing_before
+    assert _target_bytes(target) == target_before
+
+
+def test_resolution_rejects_duplicate_identity_linked_worktree(
+    tmp_path: Path,
+) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text(
+        "value = 'outside this run'\n", encoding="utf-8"
+    )
+
+    duplicate = _add_linked_worktree(
+        target, tmp_path / "target-duplicate", "duplicate-identity"
+    )
+    init_canonical_project_state(
+        duplicate,
+        project_name="target-duplicate",
+        project_uuid=target_uuid,
+        data_storage="project",
+    )
+    listing_before = _worktree_listing(target)
+    target_before = _target_bytes(target)
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_TARGET_AMBIGUOUS"
+    assert "multiple distinct roots" in str(error.value)
+    assert set(error.value.details.get("roots") or []) == {
+        target.resolve().as_posix(),
+        duplicate.resolve().as_posix(),
+    }
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].resolution is None
+    assert stored == manifest
+    assert list_external_work(target) == []
+    assert list_external_work(duplicate) == []
+    assert _worktree_listing(target) == listing_before
+    assert _target_bytes(target) == target_before
+
+
+def test_stale_replacement_verifies_identity_despite_auxiliary_worktrees(
+    tmp_path: Path,
+) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    request = {
+        "disposition": "not-in-scope",
+        "reason": "This run did not perform work in the target.",
+    }
+    external_work_tracking.resolve_external_work_target(
+        origin, task_id, target_uuid, **request
+    )
+    first_manifest = find_external_work_run(origin, run_id)
+    assert first_manifest is not None
+    first_decision = first_manifest.targets[0].resolution
+    assert first_decision is not None
+    (target / "later.py").write_text("later = True\n", encoding="utf-8")
+    _add_linked_worktree(target, tmp_path / "target-snapshot", "docs-snapshot")
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin, task_id, target_uuid, **request
+        )
+    assert error.value.code == "EXTERNAL_WORK_RESOLUTION_STALE"
+
+    external_work_tracking.resolve_external_work_target(
+        origin, task_id, target_uuid, **request, replace_stale=True
+    )
+    updated = find_external_work_run(origin, run_id)
+    assert updated is not None
+    assert updated.targets[0].resolution_history == (first_decision,)
+    assert updated.targets[0].resolution != first_decision
+    assert updated.targets[0].finalization_state == "not-in-scope"
+
+
+def test_replace_stale_cannot_bypass_identity_verification(
+    tmp_path: Path,
+) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    request = {
+        "disposition": "not-in-scope",
+        "reason": "This run did not perform work in the target.",
+    }
+    external_work_tracking.resolve_external_work_target(
+        origin, task_id, target_uuid, **request
+    )
+    first_manifest = find_external_work_run(origin, run_id)
+    assert first_manifest is not None
+    first_decision = first_manifest.targets[0].resolution
+    assert first_decision is not None
+    (target / "later.py").write_text("later = True\n", encoding="utf-8")
+    duplicate = _add_linked_worktree(
+        target, tmp_path / "target-duplicate", "duplicate-identity"
+    )
+    init_canonical_project_state(
+        duplicate,
+        project_name="target-duplicate",
+        project_uuid=target_uuid,
+        data_storage="project",
+    )
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin, task_id, target_uuid, **request, replace_stale=True
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_TARGET_AMBIGUOUS"
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].resolution == first_decision
+    assert stored.targets[0].resolution_history == ()
+    assert list_external_work(duplicate) == []
+
+
+def test_resolution_failure_names_missing_locator(tmp_path: Path) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    unavailable = tmp_path / "target-unavailable"
+    target.rename(unavailable)
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_RESOLUTION_STALE"
+    assert "Exact manifest locator" in str(error.value)
+    assert "unavailable; restore the expected checkout" in str(error.value)
+    assert error.value.details.get("failure") == "target_unavailable"
+    unavailable.rename(target)
+
+
+def test_resolution_failure_names_changed_identity(tmp_path: Path) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    previous = tmp_path / "target-previous"
+    target.rename(previous)
+    replacement = _git_project(tmp_path / "target")
+    replacement_uuid = external_work_tracking.resolve_external_project(
+        replacement, origin_root=origin
+    ).project_uuid
+    assert replacement_uuid is not None
+    assert replacement_uuid != target_uuid
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_RESOLUTION_STALE"
+    assert "External target identity changed" in str(error.value)
+    assert target_uuid in str(error.value)
+    assert replacement_uuid in str(error.value)
+    assert error.value.details.get("failure") == "identity_changed"
+
+
+def test_resolution_rejects_symlinked_locator_with_guidance(tmp_path: Path) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    real = tmp_path / "target-real"
+    target.rename(real)
+    target.symlink_to(real, target_is_directory=True)
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_RESOLUTION_STALE"
+    assert "prohibited symlink" in str(error.value)
+    assert error.value.details.get("failure") == "locator_symlink"
+
+
+def test_resolution_rejects_nested_locator(tmp_path: Path) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    (target / "pkg").mkdir()
+    nested = replace(
+        manifest.targets[0], target_locator=(Path("..") / "target" / "pkg").as_posix()
+    )
+    save_external_work_run(
+        origin,
+        replace(manifest, targets=(nested,)),
+        expected_manifest=manifest,
+        compare_expected=True,
+    )
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_TARGET_AMBIGUOUS"
+    assert "not the exact initialized root" in str(error.value)
+    assert error.value.details.get("failure") == "locator_not_exact_root"
+    assert error.value.details.get("observed_root") == target.resolve().as_posix()
+
+
+def test_resolution_fails_closed_when_discovery_is_truncated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    original_discovery = external_work_tracking.discover_external_projects
+
+    def truncated_discovery(*args, **kwargs):
+        return replace(original_discovery(*args, **kwargs), truncated=True)
+
+    monkeypatch.setattr(
+        external_work_tracking, "discover_external_projects", truncated_discovery
+    )
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_TARGET_AMBIGUOUS"
+    assert "identity verification is incomplete" in str(error.value)
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].resolution is None
+
+
+def test_resolution_rejects_prunable_flagged_live_duplicate(tmp_path: Path) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    duplicate = _add_linked_worktree(
+        target, tmp_path / "target-duplicate", "duplicate-identity"
+    )
+    init_canonical_project_state(
+        duplicate,
+        project_name="target-duplicate",
+        project_uuid=target_uuid,
+        data_storage="project",
+    )
+    (duplicate / ".git").unlink()
+    listing_before = _worktree_listing(target)
+    assert "prunable" in listing_before
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_TARGET_AMBIGUOUS"
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].resolution is None
+    assert _worktree_listing(target) == listing_before
+
+
+def test_resolution_rejects_independent_duplicate_identity(tmp_path: Path) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    duplicate = tmp_path / "duplicate-target"
+    duplicate.mkdir()
+    subprocess.run(["git", "init", "-q", duplicate.as_posix()], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            duplicate.as_posix(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    init_canonical_project_state(
+        duplicate,
+        project_name="duplicate-target",
+        project_uuid=target_uuid,
+        data_storage="project",
+    )
+
+    with pytest.raises(LaunchError) as error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+
+    assert error.value.code == "EXTERNAL_WORK_TARGET_AMBIGUOUS"
+    assert "multiple distinct roots" in str(error.value)
+    assert error.value.details.get("failure") == "duplicate_identity"
+    assert set(error.value.details.get("roots") or []) == {
+        target.resolve().as_posix(),
+        duplicate.resolve().as_posix(),
+    }
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].resolution is None
+    assert list_external_work(duplicate) == []
+
+
+def test_resolution_ignores_auxiliary_root_with_different_identity(
+    tmp_path: Path,
+) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    auxiliary = _add_linked_worktree(
+        target, tmp_path / "target-other", "other-identity"
+    )
+    init_canonical_project_state(
+        auxiliary,
+        project_name="target-other",
+        data_storage="project",
+    )
+    auxiliary_uuid = external_work_tracking.resolve_external_project(
+        auxiliary, origin_root=origin
+    ).project_uuid
+    assert auxiliary_uuid is not None
+    assert auxiliary_uuid != target_uuid
+
+    result = external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        target_uuid,
+        disposition="not-in-scope",
+        reason="Out-of-scope target work was not made as part of this run.",
+    )
+
+    assert result["changed"] is True
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].finalization_state == "not-in-scope"
+    assert list_external_work(auxiliary) == []
+
+
+def test_doctor_and_listing_agree_after_worktree_resolution(tmp_path: Path) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    _add_linked_worktree(target, tmp_path / "target-snapshot", "docs-snapshot")
+    external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        target_uuid,
+        disposition="not-in-scope",
+        reason="Out-of-scope target work was not made as part of this run.",
+    )
+
+    diagnostics = external_work_integrity_diagnostics(origin)
+    assert [item for item in diagnostics if item.get("severity") == "error"] == []
+    listed = external_work_tracking.list_external_work_targets(origin, task_id)
+    targets = listed["targets"]
+    assert isinstance(targets, list) and len(targets) == 1
+    assert targets[0]["finalization_state"] == "not-in-scope"
+    assert targets[0]["eligible"] is True
+
+
+def _tree_hashes(root: Path) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        relative = path.relative_to(root).as_posix()
+        if relative == ".git/index" or relative.endswith(".lock"):
+            continue
+        hashes[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
+
+
+def test_resolution_ignores_worktree_with_uninitialized_project_metadata(
+    tmp_path: Path,
+) -> None:
+    origin = _git_project(tmp_path / "origin")
+    target = tmp_path / "target"
+    target.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", target.as_posix()], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            target.as_posix(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    init_canonical_project_state(
+        target,
+        project_name="target",
+        create_sibling_store=True,
+        data_storage="external",
+    )
+    subprocess.run(["git", "-C", target.as_posix(), "add", "-f", ".ledger"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            target.as_posix(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-m",
+            "register project",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    init_workspace(origin)
+    task_id = create_approved_task(origin, title="External work", slug="external-work")
+    run = start_implementation(origin, task_id)
+    run_id = str(run["run_id"])
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+
+    checkout = tmp_path / "deep" / "place" / "target-snapshot"
+    checkout.parent.mkdir(parents=True)
+    _add_linked_worktree(target, checkout, "docs-snapshot")
+    candidate = external_work_tracking.resolve_external_project(
+        checkout, origin_root=origin
+    )
+    assert candidate.eligible is False
+
+    result = external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        target_uuid,
+        disposition="not-in-scope",
+        reason="Out-of-scope target work was not made as part of this run.",
+    )
+
+    assert result["changed"] is True
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].finalization_state == "not-in-scope"
+    assert not (checkout / "ledger").exists()
+
+
+def test_resolution_succeeds_when_target_is_linked_worktree(tmp_path: Path) -> None:
+    main = tmp_path / "main"
+    main.mkdir()
+    subprocess.run(["git", "init", "-q", main.as_posix()], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            main.as_posix(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    target = tmp_path / "target"
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            main.as_posix(),
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "target-work",
+            target.as_posix(),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    init_canonical_project_state(target, project_name="target", data_storage="project")
+
+    origin = _git_project(tmp_path / "origin")
+    init_workspace(origin)
+    task_id = create_approved_task(origin, title="External work", slug="external-work")
+    run = start_implementation(origin, task_id)
+    run_id = str(run["run_id"])
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    assert [item.project_name for item in manifest.targets] == ["target"]
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+
+    result = external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        target_uuid,
+        disposition="not-in-scope",
+        reason="Out-of-scope target work was not made as part of this run.",
+    )
+
+    assert result["changed"] is True
+    stored = find_external_work_run(origin, run_id)
+    assert stored is not None
+    assert stored.targets[0].finalization_state == "not-in-scope"
+
+
+def test_two_external_targets_resolve_independently_and_finish(
+    tmp_path: Path,
+) -> None:
+    origin, targets, task_id, run_id = _running_origin(
+        tmp_path, ("target-b", "target-c")
+    )
+    first, second = targets
+    (first / "b-change.py").write_text("value = 1\n", encoding="utf-8")
+    (second / "c-change.py").write_text("value = 2\n", encoding="utf-8")
+    _add_linked_worktree(first, tmp_path / "b-snapshot", "docs-snapshot")
+    stale = _add_linked_worktree(first, tmp_path / "b-stale", "docs-stale")
+    shutil.rmtree(stale)
+
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    first_uuid = next(
+        item.target_project_uuid
+        for item in manifest.targets
+        if item.project_name == "target-b"
+    )
+    second_uuid = next(
+        item.target_project_uuid
+        for item in manifest.targets
+        if item.project_name == "target-c"
+    )
+    first_before = _tree_hashes(first)
+    second_before = _tree_hashes(second)
+    first_listing = _worktree_listing(first)
+
+    _complete_todo(origin, task_id)
+    with pytest.raises(LaunchError) as error:
+        finish_implementation(origin, task_id, summary="Premature finish.")
+    assert error.value.code == "EXTERNAL_WORK_FINALIZATION_PENDING"
+
+    pending = find_external_work_run(origin, run_id)
+    assert pending is not None
+    pending_states = {item.target_project_uuid: item for item in pending.targets}
+    assert pending_states[first_uuid].finalization_state == "pending"
+    assert "changes lack explicit touch attribution" in str(
+        pending_states[first_uuid].finalization_error
+    )
+    assert pending_states[second_uuid].finalization_state == "pending"
+
+    external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        second_uuid,
+        disposition="not-in-scope",
+        reason="This run did not perform work in target-c.",
+    )
+    after_c = find_external_work_run(origin, run_id)
+    assert after_c is not None
+    first_after_c = next(
+        item for item in after_c.targets if item.target_project_uuid == first_uuid
+    )
+    assert first_after_c.resolution is None
+    assert first_after_c.finalization_state == "pending"
+
+    b_reason = "Documentation snapshot work in the target is unrelated to this run."
+    external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        first_uuid,
+        disposition="not-in-scope",
+        reason=b_reason,
+    )
+    repeat = external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        first_uuid,
+        disposition="not-in-scope",
+        reason=b_reason,
+    )
+    assert repeat["changed"] is False
+
+    resolved = find_external_work_run(origin, run_id)
+    assert resolved is not None
+    decisions = {item.target_project_uuid: item.resolution for item in resolved.targets}
+    assert decisions[first_uuid] is not None
+    assert decisions[second_uuid] is not None
+    assert decisions[first_uuid].reason == b_reason
+    assert decisions[second_uuid].reason != b_reason
+    histories = {
+        item.target_project_uuid: item.resolution_history for item in resolved.targets
+    }
+    assert histories == {first_uuid: (), second_uuid: ()}
+
+    finish_implementation(origin, task_id, summary="Both external targets resolved.")
+    finalized = find_external_work_run(origin, run_id)
+    assert finalized is not None
+    assert [item.finalization_state for item in finalized.targets] == [
+        "not-in-scope",
+        "not-in-scope",
+    ]
+
+    assert _tree_hashes(first) == first_before
+    assert _tree_hashes(second) == second_before
+    assert _worktree_listing(first) == first_listing
+    assert list_external_work(first) == []
+    assert list_external_work(second) == []
+
+
+def test_duplicate_root_keeps_target_unresolved_until_fixture_removes_conflict(
+    tmp_path: Path,
+) -> None:
+    origin, (target,), task_id, run_id = _running_origin(tmp_path)
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    duplicate = tmp_path / "duplicate-target"
+    duplicate.mkdir()
+    subprocess.run(["git", "init", "-q", duplicate.as_posix()], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            duplicate.as_posix(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    init_canonical_project_state(
+        duplicate,
+        project_name="duplicate-target",
+        project_uuid=target_uuid,
+        data_storage="project",
+    )
+    duplicate_before = _tree_hashes(duplicate)
+    target_before = _tree_hashes(target)
+    _complete_todo(origin, task_id)
+
+    with pytest.raises(LaunchError) as resolve_error:
+        external_work_tracking.resolve_external_work_target(
+            origin,
+            task_id,
+            target_uuid,
+            disposition="not-in-scope",
+            reason="Out-of-scope target work was not made as part of this run.",
+        )
+    assert resolve_error.value.code == "EXTERNAL_WORK_TARGET_AMBIGUOUS"
+    with pytest.raises(LaunchError) as finish_error:
+        finish_implementation(origin, task_id, summary="Blocked by duplicate identity.")
+    assert finish_error.value.code == "EXTERNAL_WORK_FINALIZATION_PENDING"
+    blocked = find_external_work_run(origin, run_id)
+    assert blocked is not None
+    assert blocked.targets[0].resolution is None
+    assert _tree_hashes(target) == target_before
+    assert _tree_hashes(duplicate) == duplicate_before
+
+    shutil.rmtree(duplicate)
+    external_work_tracking.resolve_external_work_target(
+        origin,
+        task_id,
+        target_uuid,
+        disposition="not-in-scope",
+        reason="Out-of-scope target work was not made as part of this run.",
+    )
+    finish_implementation(origin, task_id, summary="Resolved after conflict removal.")
+    finalized = find_external_work_run(origin, run_id)
+    assert finalized is not None
+    assert finalized.targets[0].finalization_state == "not-in-scope"

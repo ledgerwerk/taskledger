@@ -35,6 +35,7 @@ it shrinks, and split only when ownership becomes clearer.
 - `taskledger/services/doctor_checks/project_inspection.py` (1354): Project inspection coordinates ordered read-only diagnostics.
 - `taskledger/services/repair.py` (1442): Repair facade coordinates domain-specific flows.
 - `taskledger/services/handoff.py` (1212): Handoff lifecycle and rendering share one service boundary; contracts document durability guarantees.
+- `taskledger/services/external_work_tracking.py` (1569): External-work discovery, tracking, and finalization share one service boundary; contracts document origin-only evidence guarantees.
 - `taskledger/services/navigation.py` (1213): Action selection and navigation output stay co-located; contracts document the read-model boundary.
 - `taskledger/storage/task_repository.py` (1437): Canonical task-bundle persistence remains in one repository facade; contracts record collection guarantees.
 
@@ -61,6 +62,7 @@ Current sanctioned imports:
   actor/harness context for event metadata.
 - `taskledger/cli_common.py:taskledger.services.agent_logging` — CLI common
   emits recorder task/payload/error notes.
+- `taskledger/cli_implement.py:taskledger.services.external_work_tracking` — Implement external resolve and list dispatch external-work tracking.
 - `taskledger/cli_implement.py:taskledger.services.agent_logging` — Implement
   command wrapper records managed-shell command failures.
 - `taskledger/cli_validate.py:taskledger.services.agent_logging` — Validation

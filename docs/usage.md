@@ -90,6 +90,7 @@ taskledger doctor
 
 Historical source layouts are detected but never mutated by Taskledger. Use the
 Ledgermigrate handoff described above for migration and reviewed attribution.
+
 ## Work across repositories
 
 Project A owns the task, plan, approval, implementation run, and validation lifecycle. Target projects B and C retain their own ExternalWork records, change evidence, command evidence, and validation attempts. ExternalWork is not converted into a Taskledger task.
@@ -119,6 +120,8 @@ taskledger --root /A implement external resolve --task task-0001 --target TARGET
 ```
 
 Resolve only after verifying no run work or target evidence exists. Explicit targets and targets with any linked record or command/validation evidence cannot be excluded. Decisions are origin-only and fingerprint-bound. `--replace-stale` archives the prior decision before recording a reviewed new snapshot. A resolved target cannot receive implementation or validation evidence later in the same run.
+
+Target identity is verified exactly before any decision is recorded: the stored locator must resolve to the exact initialized canonical project root with the expected project UUID. A Git worktree is not automatically an initialized Taskledger project: unrelated linked worktrees and confirmed stale or prunable worktree metadata do not block resolution and are never pruned or repaired. Distinct initialized roots carrying the same expected UUID, changed or missing targets, symlinked or nested locators, and incomplete identity verification fail closed. Correct the project identity configuration or restore the expected checkout, then retry. `--replace-stale` applies only to stale snapshot decisions and never bypasses identity verification.
 
 Inspect B's local work and integrity without opening A:
 

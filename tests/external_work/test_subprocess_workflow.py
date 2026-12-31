@@ -308,3 +308,150 @@ def test_external_resolution_cli_lists_read_only_and_returns_machine_evidence(
     assert invalid.returncode != 0
     assert error_payload["ok"] is False
     assert error_payload["error"]["code"] == "EXTERNAL_WORK_RESOLUTION_UNSAFE"
+
+
+def test_external_resolution_cli_succeeds_despite_target_linked_worktrees(
+    tmp_path: Path,
+) -> None:
+    origin = _git_project(tmp_path / "origin")
+    target = _git_project(tmp_path / "target")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            target.as_posix(),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "initial",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    task_id = create_approved_task(
+        origin, title="Resolve external target", slug="external-resolution"
+    )
+    run = start_implementation(origin, task_id)
+    run_id = str(run["run_id"])
+    manifest = find_external_work_run(origin, run_id)
+    assert manifest is not None
+    target_uuid = manifest.targets[0].target_project_uuid
+
+    (target / "unrelated.py").write_text("value = 1\n", encoding="utf-8")
+    for branch, worktree_name in (
+        ("docs-snapshot", "target-snapshot"),
+        ("docs-snapshot-2", "target-snapshot-2"),
+    ):
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                target.as_posix(),
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                (tmp_path / worktree_name).as_posix(),
+            ],
+            check=True,
+            capture_output=True,
+        )
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            target.as_posix(),
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "docs-stale",
+            (tmp_path / "target-stale").as_posix(),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    shutil.rmtree(tmp_path / "target-stale")
+    listing_before = subprocess.check_output(
+        ["git", "-C", target.as_posix(), "worktree", "list", "--porcelain"], text=True
+    )
+    assert "prunable" in listing_before
+    target_status = subprocess.check_output(
+        ["git", "-C", target.as_posix(), "status", "--porcelain"], text=True
+    )
+    target_head = subprocess.check_output(
+        ["git", "-C", target.as_posix(), "rev-parse", "HEAD"], text=True
+    )
+    target_registration = (target / ".ledger" / "ledger.toml").read_bytes()
+
+    request = (
+        "implement",
+        "external",
+        "resolve",
+        "--task",
+        task_id,
+        "--target",
+        target_uuid,
+        "--disposition",
+        "not-in-scope",
+        "--reason",
+        "Out-of-scope target work was not made as part of this run.",
+    )
+    resolved = _cli_json(origin, *request)
+    assert resolved["changed"] is True
+    assert resolved["finalization_state"] == "not-in-scope"
+    repeat = _cli_json(origin, *request)
+    assert repeat["changed"] is False
+
+    listed = _cli_json(origin, "implement", "external", "list")
+    assert listed["targets"][0]["finalization_state"] == "not-in-scope"
+    assert listed["targets"][0]["resolution"]["reason"] == (
+        "Out-of-scope target work was not made as part of this run."
+    )
+
+    _cli_json(
+        origin,
+        "todo",
+        "done",
+        "todo-0001",
+        "--task",
+        task_id,
+        "--evidence",
+        "Resolved the external target exclusion.",
+    )
+    _cli_json(
+        origin,
+        "implement",
+        "finish",
+        "--task",
+        task_id,
+        "--summary",
+        "Finished with the reviewed not-in-scope decision.",
+    )
+
+    assert (
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "status", "--porcelain"], text=True
+        )
+        == target_status
+    )
+    assert (
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "rev-parse", "HEAD"], text=True
+        )
+        == target_head
+    )
+    assert (target / ".ledger" / "ledger.toml").read_bytes() == target_registration
+    assert (
+        subprocess.check_output(
+            ["git", "-C", target.as_posix(), "worktree", "list", "--porcelain"],
+            text=True,
+        )
+        == listing_before
+    )
+    assert list_external_work(target) == []

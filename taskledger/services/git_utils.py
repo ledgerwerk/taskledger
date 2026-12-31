@@ -74,6 +74,7 @@ def run_git(
     check: bool = True,
     env: Mapping[str, str] | None = None,
     suppress_taskledger_hooks: bool = False,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run Git with explicit root, environment, and failure policy.
 
@@ -87,13 +88,20 @@ def run_git(
         if command_env is None:
             command_env = dict(os.environ)
         command_env["TASKLEDGER_GIT_HOOK"] = "1"
-    result = subprocess.run(
-        ["git", "-C", root.as_posix(), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=command_env,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "-C", root.as_posix(), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=command_env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise LaunchError(
+            f"git {' '.join(args)} timed out in {root.as_posix()} after "
+            f"{timeout} seconds."
+        ) from exc
     if check and result.returncode != 0:
         stderr = result.stderr.strip() or result.stdout.strip()
         raise LaunchError(

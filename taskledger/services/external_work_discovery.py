@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -118,11 +119,15 @@ def _path_without_symlinks(path: Path, *, base: Path | None = None) -> Path:
             cursor = cursor / part
             if cursor.is_symlink():
                 raise LaunchError(
-                    f"Repository discovery does not follow symlinks: {cursor}."
+                    f"Repository discovery does not follow symlinks: {cursor}.",
+                    details={"failure": "path_symlink", "path": str(cursor)},
                 )
     resolved = Path(os.path.abspath(raw))
     if not resolved.exists():
-        raise LaunchError(f"Repository path does not exist: {resolved}.")
+        raise LaunchError(
+            f"Repository path does not exist: {resolved}.",
+            details={"failure": "path_missing", "path": str(resolved)},
+        )
     return resolved
 
 
@@ -246,6 +251,363 @@ def resolve_external_project(
     return _candidate_for_root(repository_root)
 
 
+_WORKTREE_ENUMERATION_TIMEOUT_SECONDS = 10.0
+
+
+@dataclass(frozen=True, slots=True)
+class WorktreeEntry:
+    """One read-only ``git worktree list`` record.
+
+    Effects:
+    pure
+    """
+
+    root: Path
+    prunable: bool = False
+    locked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class WorktreeIdentityObservation:
+    """One classified worktree root for external target identity checks.
+
+    Effects:
+    pure
+    """
+
+    root: Path
+    status: Literal["target", "ignored", "absent", "conflict", "indeterminate"]
+    project_uuid: str | None = None
+    reason: str | None = None
+
+
+def identity_verification_incomplete_error(reason: str) -> LaunchError:
+    """Build the shared failure for incomplete identity verification.
+
+    Effects:
+    pure
+    """
+    return LaunchError(
+        f"External target identity verification is incomplete: {reason}",
+        code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
+        details={"failure": "identity_verification_incomplete"},
+    )
+
+
+def duplicate_identity_error(
+    target_project_uuid: str, roots: Sequence[Path]
+) -> LaunchError:
+    """Build the shared failure listing every root carrying the expected UUID.
+
+    Effects:
+    pure
+    """
+    unique = sorted({path.resolve().as_posix() for path in roots})
+    return LaunchError(
+        f"Expected project UUID {target_project_uuid} is initialized at "
+        f"multiple distinct roots: {', '.join(unique)}. Correct the project "
+        "identity configuration so the UUID identifies one root before "
+        "resolving this target.",
+        code="EXTERNAL_WORK_TARGET_AMBIGUOUS",
+        details={
+            "failure": "duplicate_identity",
+            "target_project_uuid": target_project_uuid,
+            "roots": unique,
+        },
+    )
+
+
+def resolve_locator_path(path: Path, *, base: Path | None = None) -> Path:
+    """Resolve a persisted locator to its exact path without following symlinks.
+
+    Effects:
+    filesystem-read
+    """
+    return _path_without_symlinks(path, base=base)
+
+
+def parse_worktree_listing(text: str) -> tuple[WorktreeEntry, ...]:
+    """Parse ``git worktree list --porcelain`` output into exact entries.
+
+    Effects:
+    pure
+    """
+    pieces = text.split("\0") if "\0" in text else text.splitlines()
+    records: list[list[str]] = []
+    current: list[str] = []
+    for piece in pieces:
+        if piece == "":
+            if current:
+                records.append(current)
+                current = []
+            continue
+        current.append(piece)
+    if current:
+        records.append(current)
+    entries: list[WorktreeEntry] = []
+    for record in records:
+        head = record[0]
+        if not head.startswith("worktree "):
+            raise LaunchError(
+                "Git worktree listing is malformed: a record does not start "
+                "with a worktree entry."
+            )
+        root_text = head.removeprefix("worktree ")
+        if not root_text:
+            raise LaunchError(
+                "Git worktree listing is malformed: a worktree entry has an empty path."
+            )
+        prunable = False
+        locked = False
+        for attribute in record[1:]:
+            keyword = attribute.split(" ", 1)[0]
+            if keyword not in {
+                "bare",
+                "detached",
+                "branch",
+                "HEAD",
+                "locked",
+                "prunable",
+            }:
+                raise LaunchError(
+                    f"Git worktree listing is malformed: unknown attribute "
+                    f"{attribute!r}."
+                )
+            if keyword == "locked":
+                locked = True
+            elif keyword == "prunable":
+                prunable = True
+        entries.append(
+            WorktreeEntry(root=Path(root_text), prunable=prunable, locked=locked)
+        )
+    return tuple(entries)
+
+
+def enumerate_worktree_entries(root: Path) -> tuple[WorktreeEntry, ...]:
+    """Enumerate a repository's worktrees read-only with a bounded runtime.
+
+    Effects:
+    process-execution
+    """
+    try:
+        result = run_git(
+            root,
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+            check=False,
+            timeout=_WORKTREE_ENUMERATION_TIMEOUT_SECONDS,
+        )
+        if result.returncode != 0:
+            result = run_git(
+                root,
+                "worktree",
+                "list",
+                "--porcelain",
+                check=False,
+                timeout=_WORKTREE_ENUMERATION_TIMEOUT_SECONDS,
+            )
+    except LaunchError as exc:
+        raise identity_verification_incomplete_error(str(exc)) from exc
+    if result.returncode != 0:
+        stderr = result.stderr.strip() or result.stdout.strip()
+        raise identity_verification_incomplete_error(
+            f"Git worktree enumeration failed in {root.as_posix()}: "
+            f"{stderr or f'exit {result.returncode}'}"
+        )
+    try:
+        entries = parse_worktree_listing(result.stdout)
+    except LaunchError as exc:
+        raise identity_verification_incomplete_error(str(exc)) from exc
+    if not entries:
+        raise identity_verification_incomplete_error(
+            f"Git worktree enumeration returned no entries for {root.as_posix()}."
+        )
+    return entries
+
+
+def _classify_auxiliary_root(
+    safe_path: Path, target_project_uuid: str
+) -> WorktreeIdentityObservation:
+    """Classify one auxiliary worktree root by its initialized project identity.
+
+    Effects:
+    filesystem-read
+    """
+    try:
+        with os.scandir(safe_path):
+            pass
+    except OSError as exc:
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="indeterminate",
+            reason=f"Worktree checkout is unreadable: {exc}",
+        )
+    try:
+        probe = probe_taskledger_project(safe_path)
+    except LaunchError as exc:
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="indeterminate",
+            reason=str(exc),
+        )
+    if probe.source == "none" or probe.project_root != safe_path.resolve():
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="ignored",
+            reason="Live auxiliary checkout has no initialized project.",
+        )
+    if probe.source == "legacy":
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="indeterminate",
+            reason="Legacy Taskledger identity cannot be verified.",
+        )
+    if not probe.registration_present:
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="ignored",
+            reason="Taskledger is not registered at this auxiliary root.",
+        )
+    try:
+        context = load_project_context(safe_path, require_initialized=True)
+    except LaunchError as exc:
+        try:
+            load_project_context(safe_path, require_initialized=False)
+        except LaunchError:
+            return WorktreeIdentityObservation(
+                root=safe_path,
+                status="indeterminate",
+                reason=str(exc),
+            )
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="ignored",
+            reason=(
+                "Live auxiliary checkout carries project metadata but is "
+                "not an initialized project."
+            ),
+        )
+    if context.project_root != safe_path.resolve() or context.project_uuid is None:
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="indeterminate",
+            reason="Auxiliary project identity does not bind exactly to this root.",
+        )
+    if context.project_uuid == target_project_uuid:
+        return WorktreeIdentityObservation(
+            root=safe_path,
+            status="conflict",
+            project_uuid=context.project_uuid,
+            reason="Distinct initialized root carries the expected project UUID.",
+        )
+    return WorktreeIdentityObservation(
+        root=safe_path,
+        status="ignored",
+        project_uuid=context.project_uuid,
+        reason="Auxiliary root is an initialized project with a different identity.",
+    )
+
+
+def classify_worktree_identities(
+    target_root: Path, target_project_uuid: str
+) -> tuple[WorktreeIdentityObservation, ...]:
+    """Classify every worktree root of a verified target repository.
+
+    Auxiliary checkouts without an initialized project are ignored, confirmed
+    absent checkouts are ignored without touching their metadata, and unreadable
+    or symlinked roots stay indeterminate.
+
+    Effects:
+    filesystem-read
+    process-execution
+    """
+    target_resolved = target_root.resolve()
+    observations: list[WorktreeIdentityObservation] = []
+    seen: set[str] = set()
+    for entry in enumerate_worktree_entries(target_root):
+        resolved = Path(os.path.abspath(entry.root)).resolve()
+        if resolved.as_posix() in seen:
+            continue
+        seen.add(resolved.as_posix())
+        if resolved == target_resolved:
+            observations.append(
+                WorktreeIdentityObservation(root=resolved, status="target")
+            )
+            continue
+        try:
+            entry.root.lstat()
+        except FileNotFoundError:
+            observations.append(
+                WorktreeIdentityObservation(
+                    root=entry.root,
+                    status="absent",
+                    reason="Worktree checkout is absent; stale metadata is preserved.",
+                )
+            )
+            continue
+        except OSError as exc:
+            observations.append(
+                WorktreeIdentityObservation(
+                    root=entry.root,
+                    status="indeterminate",
+                    reason=f"Worktree checkout is unreadable: {exc}",
+                )
+            )
+            continue
+        try:
+            safe_path = _path_without_symlinks(entry.root)
+        except LaunchError as exc:
+            observations.append(
+                WorktreeIdentityObservation(
+                    root=entry.root,
+                    status="indeterminate",
+                    reason=str(exc),
+                )
+            )
+            continue
+        observations.append(_classify_auxiliary_root(safe_path, target_project_uuid))
+    return tuple(observations)
+
+
+def verify_worktree_identities(
+    target_root: Path,
+    target_project_uuid: str,
+    *,
+    additional_same_uuid_roots: Iterable[Path] = (),
+) -> tuple[WorktreeIdentityObservation, ...]:
+    """Refuse duplicate or indeterminate identities among a target's worktrees.
+
+    Effects:
+    filesystem-read
+    process-execution
+    """
+    observations = classify_worktree_identities(target_root, target_project_uuid)
+    target_resolved = target_root.resolve()
+    conflicts: dict[str, Path] = {}
+    for observation in observations:
+        if observation.status == "conflict":
+            conflicts.setdefault(
+                observation.root.resolve().as_posix(), observation.root.resolve()
+            )
+    for root in additional_same_uuid_roots:
+        resolved = Path(os.path.abspath(root)).resolve()
+        if resolved != target_resolved:
+            conflicts.setdefault(resolved.as_posix(), resolved)
+    if conflicts:
+        raise duplicate_identity_error(
+            target_project_uuid, [target_resolved, *conflicts.values()]
+        )
+    for observation in observations:
+        if observation.status == "indeterminate":
+            raise identity_verification_incomplete_error(
+                f"worktree root {observation.root.as_posix()} could not be "
+                f"classified ({observation.reason or 'identity is indeterminate'})"
+            )
+    return observations
+
+
 @dataclass(slots=True)
 class _DiscoveryState:
     started: float
@@ -336,18 +698,18 @@ class _DiscoveryState:
     def scan_worktrees(self, origin_root: Path) -> None:
         if self.truncated:
             return
-        worktrees = run_git(origin_root, "worktree", "list", "--porcelain", check=False)
-        if worktrees.returncode != 0:
+        try:
+            entries = enumerate_worktree_entries(origin_root)
+        except LaunchError as exc:
+            self.warnings.append(
+                f"Could not enumerate worktrees of {origin_root.as_posix()}: {exc}"
+            )
             return
-        count = 0
-        for line in worktrees.stdout.splitlines():
-            if not line.startswith("worktree "):
-                continue
-            count += 1
+        for count, entry in enumerate(entries, start=1):
             if count > self.max_candidates:
                 self.truncated = True
                 break
-            self.add_root(Path(line.removeprefix("worktree ")))
+            self.add_root(entry.root)
 
     def add_encountered(self, paths: tuple[Path, ...], *, base: Path) -> None:
         for path in paths:

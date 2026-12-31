@@ -100,6 +100,26 @@ class ActorRef:
             pid_scope=pid_scope,
         )
 
+    def identity_equals(self, other: ActorRef) -> bool:
+        """Compare actor identity while ignoring process-scoped pid metadata.
+
+        Effects:
+        pure
+
+        post[]: not __return__ or self.actor_type == other.actor_type
+        post[]: not __return__ or self.actor_name == other.actor_name
+        """
+        return (
+            self.actor_type == other.actor_type
+            and self.actor_name == other.actor_name
+            and self.tool == other.tool
+            and self.session_id == other.session_id
+            and self.host == other.host
+            and self.actor_id == other.actor_id
+            and self.role == other.role
+            and self.harness_id == other.harness_id
+        )
+
 
 @dataclass(slots=True, frozen=True)
 class HarnessRef:

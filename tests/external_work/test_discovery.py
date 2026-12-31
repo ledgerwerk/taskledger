@@ -6,12 +6,17 @@ from pathlib import Path
 
 import pytest
 
+from taskledger.errors import LaunchError
 from taskledger.services import external_work_discovery
 from taskledger.services.external_work_discovery import (
     ExternalProjectCandidate,
     ExternalProjectDiscovery,
+    WorktreeEntry,
     discover_external_projects,
+    enumerate_worktree_entries,
+    parse_worktree_listing,
     resolve_external_project,
+    verify_worktree_identities,
 )
 from taskledger.storage.init import init_canonical_project_state
 
@@ -206,3 +211,106 @@ def test_read_only_destination_is_reported_without_writes(
     assert candidate.status == "read_only"
     assert "not writable" in (candidate.reason or "")
     assert (target / ".ledger" / "ledger.toml").is_file()
+
+
+def test_parse_worktree_listing_supports_unusual_paths() -> None:
+    nul_text = (
+        "worktree /tmp/a dir\0HEAD 1234\0branch refs/heads/main\0\0"
+        "worktree /tmp/b\nc\0prunable gitdir file points to non-existent location\0"
+    )
+    entries = parse_worktree_listing(nul_text)
+    assert [entry.root.as_posix() for entry in entries] == ["/tmp/a dir", "/tmp/b\nc"]
+    assert entries[0].prunable is False
+    assert entries[1].prunable is True
+
+    line_text = (
+        "worktree /tmp/a dir\n"
+        "branch refs/heads/main\n"
+        "\n"
+        "worktree /tmp/b\n"
+        "locked waiting for user\n"
+    )
+    entries = parse_worktree_listing(line_text)
+    assert [entry.root.as_posix() for entry in entries] == ["/tmp/a dir", "/tmp/b"]
+    assert entries[1].locked is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "garbage without a worktree record\n",
+        "worktree \0HEAD 1234\0",
+        "worktree /tmp/x\0unexpected attribute\0",
+    ],
+)
+def test_parse_worktree_listing_rejects_malformed_output(text: str) -> None:
+    with pytest.raises(LaunchError, match="malformed"):
+        parse_worktree_listing(text)
+
+
+def test_enumerate_worktree_entries_reports_git_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail_git(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args=[], returncode=128, stdout="", stderr="boom"
+        )
+
+    monkeypatch.setattr(external_work_discovery, "run_git", fail_git)
+
+    with pytest.raises(LaunchError, match="identity verification is incomplete"):
+        enumerate_worktree_entries(tmp_path)
+
+
+def test_enumerate_worktree_entries_rejects_empty_listing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def empty_git(*args, **kwargs):
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(external_work_discovery, "run_git", empty_git)
+
+    with pytest.raises(LaunchError, match="no entries"):
+        enumerate_worktree_entries(tmp_path)
+
+
+def test_verify_worktree_identities_refuses_unreadable_auxiliary_root(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    auxiliary = tmp_path / "auxiliary"
+    auxiliary.mkdir()
+    monkeypatch.setattr(
+        external_work_discovery,
+        "enumerate_worktree_entries",
+        lambda _root: (WorktreeEntry(root=target), WorktreeEntry(root=auxiliary)),
+    )
+    real_scandir = os.scandir
+
+    def guarded_scandir(path):
+        if Path(path) == auxiliary:
+            raise PermissionError("denied")
+        return real_scandir(path)
+
+    monkeypatch.setattr(external_work_discovery.os, "scandir", guarded_scandir)
+
+    with pytest.raises(LaunchError, match="could not be classified"):
+        verify_worktree_identities(target, "expected-uuid")
+
+
+def test_verify_worktree_identities_deduplicates_observed_roots(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    entry = WorktreeEntry(root=target)
+    monkeypatch.setattr(
+        external_work_discovery,
+        "enumerate_worktree_entries",
+        lambda _root: (entry, entry),
+    )
+
+    observations = verify_worktree_identities(target, "expected-uuid")
+
+    assert [observation.status for observation in observations] == ["target"]

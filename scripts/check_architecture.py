@@ -28,6 +28,10 @@ MODULE_LINE_WHITELIST: dict[str, str] = {
         "Handoff lifecycle and rendering share one service boundary; contracts "
         "document durability guarantees."
     ),
+    "taskledger.services.external_work_tracking": (
+        "External-work discovery, tracking, and finalization share one "
+        "service boundary; contracts document origin-only evidence guarantees."
+    ),
     "taskledger.storage.task_repository": (
         "Canonical task-bundle persistence remains in one repository facade; "
         "contracts record collection guarantees."
@@ -42,6 +46,7 @@ MODULE_LINE_BUDGETS: dict[str, int] = {
     "taskledger.services.doctor_checks.project_inspection": 1434,
     "taskledger.services.repair": 1442,
     "taskledger.services.handoff": 1277,
+    "taskledger.services.external_work_tracking": 1569,
     "taskledger.storage.task_repository": 1437,
 }
 
